@@ -20,7 +20,8 @@ record=$(request --json "$payload" "$api")
 scan=$(jq -er '.scan_id | select(type == "string" and test("^scan-[a-zA-Z0-9-]+$"))' <<< "$record")
 echo "Devin Security scan for $GITHUB_SHA: https://app.devin.ai/code-scan/${scan#scan-}"
 
-while true; do
+# Leave time to report the scan URL before the three-hour runner timeout.
+while (( SECONDS < 175 * 60 )); do
   record=$(request --retry 3 "$api/$scan")
   status=$(jq -er --arg id "$scan" --arg repo "$GITHUB_REPOSITORY" \
     'select(.scan_id == $id and .repo_name == $repo and .scan_type == "security") | .status' <<< "$record")
@@ -31,6 +32,10 @@ while true; do
     *) echo "Unexpected scan status '$status'. Check the scan link above." >&2; exit 1 ;;
   esac
 done
+if [[ $status != completed ]]; then
+  echo "Release stopped after 175 minutes waiting for the scan. Check the scan link above." >&2
+  exit 1
+fi
 
 # One result is enough to block the release. The scan page has the full inventory.
 findings=$(request --retry 3 --get --data-urlencode "scan_id=$scan" \
