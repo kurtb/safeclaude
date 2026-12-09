@@ -23,9 +23,12 @@ chmod +x "$tmp/bin/incus"
 export PATH="$tmp/bin:$PATH" DEVVM_TEST_GUEST="$tmp/guest"
 pull() { "$vm/drivers/incus-editor.sh" cp devvm-cp-test "$vm" pull "$@"; }
 must_fail() { if "$@" 2>"$tmp/err"; then echo "unexpected success: $*" >&2; exit 1; fi; }
+no_staging() {
+  if compgen -G "$tmp/out/.devvm-pull.*" >/dev/null; then echo 'staging dir left behind' >&2; exit 1; fi
+}
 no_output() {
   [[ ! -e $1 && ! -L $1 ]] || { echo "host file left behind: $1" >&2; exit 1; }
-  if compgen -G "$tmp/out/.devvm-pull.*" >/dev/null; then echo 'staging dir left behind' >&2; exit 1; fi
+  no_staging
 }
 
 head -c 16 /dev/urandom > "$tmp/guest/at-cap"
@@ -34,7 +37,7 @@ head -c 17 /dev/urandom > "$tmp/guest/over-cap"
 DEVVM_CP_MAX=16 pull /at-cap "$tmp/out/at-cap"
 cmp "$tmp/guest/at-cap" "$tmp/out/at-cap"
 [ "$(stat -c %a "$tmp/out/at-cap")" = 600 ]
-no_output "$tmp/out/unused"
+no_staging
 
 DEVVM_CP_MAX=16 must_fail pull /over-cap "$tmp/out/over-cap"
 grep -F 'larger than DEVVM_CP_MAX (16 bytes)' "$tmp/err" >/dev/null

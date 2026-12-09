@@ -74,15 +74,16 @@ copy_file() (
       die 'pull requires a regular guest file, not a directory or symlink'
     # Stage in a private directory. Never install a symlink, mode or recursive
     # tree supplied by the guest, and never overwrite a file on the host. The
-    # guest controls the bytes (sparse files, endless streams), so stop reading
-    # one byte past the cap rather than trusting a size reported in the guest.
+    # guest controls the bytes (sparse files, endless streams, or a swap after
+    # the check above), so stop reading one byte past the cap rather than
+    # trusting a size reported in the guest.
     local tmp
+    umask 077
     tmp="$(mktemp -d -- "$(dirname -- "$host")/.devvm-pull.XXXXXXXX")"
     trap 'rm -rf -- "$tmp"' EXIT
-    umask 077
     incus exec -T "$name" -- cat -- "$guest" </dev/null | head -c "$((max + 1))" > "$tmp/file" ||
       status=$?
-    size="$(stat -c %s -- "$tmp/file")"
+    size="$(stat -c %s -- "$tmp/file")" || die 'pull failed; no host file was written'
     [ "$size" -le "$max" ] ||
       die "pull refused: guest file is larger than DEVVM_CP_MAX ($max bytes); no host file was written"
     [ "$status" = 0 ] || die 'pull failed; no host file was written'
