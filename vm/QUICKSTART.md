@@ -192,7 +192,7 @@ Remote-SSH runs the VS Code server inside the guest, so code in the VM can talk 
 code --user-data-dir ~/.config/devvm-vscode --extensions-dir ~/.config/devvm-vscode/extensions
 ```
 
-In that instance, check that the **Accounts** menu lists no accounts. Decline any sign-in prompt while you're connected to a VM. Set these values in its user settings (Command Palette, then **Preferences: Open User Settings (JSON)**, which opens `~/.config/devvm-vscode/User/settings.json`):
+In that instance, check that the **Accounts** menu lists no accounts. Set these defaults in its user settings (Command Palette, then **Preferences: Open User Settings (JSON)**, which opens `~/.config/devvm-vscode/User/settings.json`):
 
 ```jsonc
 {
@@ -203,7 +203,13 @@ In that instance, check that the **Accounts** menu lists no accounts. Decline an
 }
 ```
 
-Set them on the host, not in Remote settings, because the guest controls the remote machine's settings. Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line about these values. It never fails on them, and it can't tell which instance or profile a connection uses or which accounts are signed in. Only the instance you actually connect from counts. In a guest terminal, `GIT_ASKPASS` and `VSCODE_GIT_IPC_HANDLE` should be unset. Forward a guest port only when you started it yourself, and close it in the **Ports** view when you are done. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
+These values are defaults, not enforcement. While you're connected, VS Code applies the guest's Remote settings and the clone's `.vscode/settings.json` after your user settings, and the Git and GitHub extensions that read the `git.*` and `github.*` values run in the VS Code server inside the guest. Code in the VM can override any of them. Treat the guest as untrusted and rely on what stays on the host side:
+
+- Connect only from the separate instance, with no accounts signed in. Then the host has no stored sign-in for the guest to take.
+- Decline every sign-in, Git credential or account prompt while you're connected to a VM.
+- Forward a guest port only when you started it yourself. Close any port you didn't start in the **Ports** view, and close each port you started when you're done.
+
+Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line that reports only whether a host profile sets these defaults. It never fails on them, doesn't read guest settings, and can't tell which instance or profile a connection uses or which accounts are signed in. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
 
 For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH.
 
