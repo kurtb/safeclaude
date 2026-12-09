@@ -12,7 +12,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt_update() { apt-get -o APT::Update::Error-Mode=any update; }
 apt_install() { apt-get --no-remove install -y "$@"; }
 apt_update
-apt_install ca-certificates curl gpg python3-apt
+apt_install ca-certificates curl gpg gpgv python3-apt
 
 # Reuse a configured stable repository (including a site-specific Signed-By
 # path). Otherwise configure the publisher's repository with a scoped key.

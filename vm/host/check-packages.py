@@ -97,6 +97,8 @@ def apt_keyrings(signed_by):
 
 def release_signers(target, keys):
     """Primary-key fingerprints of good signatures on the Release file APT fetched for target."""
+    if not Path("/usr/bin/gpgv").is_file():
+        raise ValueError("gpgv is needed to check APT signatures; sudo apt install gpgv")
     lists = Path(apt_pkg.config.find_dir("Dir::State::lists"))
     release = lists / apt_pkg.uri_to_filename(target.base + "InRelease")
     files = [release]
