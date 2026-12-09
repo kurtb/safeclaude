@@ -179,6 +179,7 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 
 | Command | Effect |
 |---|---|
+| `devvm clean [--yes]` | Preview all recognized SafeClaude VMs and their dedicated bridges in the current local Incus project. Add `--yes` to remove them, including VM snapshots. |
 | `devvm list` | List project VMs and their state. |
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |

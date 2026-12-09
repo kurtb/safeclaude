@@ -55,6 +55,7 @@ Usage: devvm [COMMAND] [--name PROJECT]
   shell              Enter a running VM
   stop               Stop the VM
   rm                 Delete the VM and all of its snapshots
+  clean [--yes]      Preview all local project VM and bridge removals; --yes deletes them
   list               List devvm VMs and their states in the current Incus project
   snapshot LABEL     Save a disk snapshot
   restore LABEL      Replace the VM disk with a snapshot (reboots a running VM)
@@ -195,6 +196,10 @@ devvm() (
   verb="${1:-up}"
   if [ "$#" -gt 0 ]; then shift; fi
   case "$verb" in
+    clean)
+      if [[ -n $raw || $# -gt 1 || ( $# -eq 1 && $1 != --yes ) ]]; then
+        echo "usage: devvm clean [--yes]" >&2; return 2
+      fi ;;
     snapshot|restore)
       if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
         echo "usage: devvm $verb LABEL [--name PROJECT] (letters, digits, dots, underscores, hyphens)" >&2
