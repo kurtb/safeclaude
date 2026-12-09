@@ -24,7 +24,7 @@ If your host requires the full `dnsmasq` package (for example, a DGX dashboard d
 
 ### Verify a release
 
-Releases after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. The piped install doesn't check attestations.
+Releases after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. Releases up to v1.2.0 have no attestations, so `gh attestation verify` fails for them. The piped install doesn't check attestations.
 
 To verify a release before anything runs as root, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Download **devvm.tar.gz** and **devvm.tar.gz.sha256** from the release, then run:
 

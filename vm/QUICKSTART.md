@@ -32,7 +32,7 @@ sudo usermod -aG incus-admin "$USER"
 
 To upgrade the host later, rerun the same command. To inspect the installer first, download `install.sh` from the [latest GitHub release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. Both paths trust GitHub release contents over HTTPS and resolve the latest stable version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
-Releases after v1.2.0 carry GitHub build provenance attestations, which the piped install doesn't check. The checksum comes from the same release, so it detects corruption but not a replaced release. To verify a release before anything runs as root, download `devvm.tar.gz` and `devvm.tar.gz.sha256` from it and run, with a signed-in [GitHub CLI](https://cli.github.com/):
+Releases after v1.2.0 carry GitHub build provenance attestations, which the piped install doesn't check. Verification fails for v1.2.0 and older releases. The checksum comes from the same release, so it detects corruption but not a replaced release. To verify a release before anything runs as root, download `devvm.tar.gz` and `devvm.tar.gz.sha256` from it and run, with a signed-in [GitHub CLI](https://cli.github.com/):
 
 ```bash
 tag=vX.Y.Z   # the release you downloaded
