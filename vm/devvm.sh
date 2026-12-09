@@ -48,6 +48,23 @@ _devvm_name() {
   _devvm_sanitize "$slug" "$(_devvm_hash "$ident")"
 }
 
+# Print a Git origin URL without userinfo (user:token@) in its authority, so
+# credentials never reach a child process's argv. Runs only bash builtins.
+_devvm_origin_url() {
+  local url="$1" scheme rest auth
+  if [[ $url =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    auth="${rest%%[/?#]*}"
+    if [[ $auth == *@* ]]; then
+      if [[ $scheme == [Hh][Tt][Tt][Pp]://* || $scheme == [Hh][Tt][Tt][Pp][Ss]://* || ${auth%@*} == *:* ]]; then
+        echo "devvm: removed credentials from the origin URL before using it. Keep Git tokens in a credential helper, not in the remote URL." >&2
+      fi
+      url="$scheme${auth##*@}${rest:${#auth}}"
+    fi
+  fi
+  printf '%s' "$url"
+}
+
 _devvm_help() {
   cat <<'HELP'
 Usage: devvm [COMMAND] [--name PROJECT]
@@ -217,6 +234,7 @@ devvm() (
   # Clone-only: hand the driver the repo to clone (empty => guest starts bare).
   if [ "$verb" = up ]; then
     repo="$(git -C "$PWD" remote get-url origin 2>/dev/null || true)"
+    repo="$(_devvm_origin_url "$repo")"
     "$drv" ensure "$name" "$repo" "$_DEVVM_HERE" || return
     verb=shell
   fi

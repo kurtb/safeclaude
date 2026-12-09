@@ -89,7 +89,9 @@ toolchain is the project's job — give the repo a bootstrap command.
 **devvm never handles credentials.** Once setup has run, a public repo is cloned
 for you. For a private one the clone is skipped (not fatal): inside the VM run
 `gh-auth-setup` with a token scoped to what *that VM* should be able to do,
-then `git clone`. Run `claude login` inside the VM as well.
+then `git clone`. Run `claude login` inside the VM as well. If the host
+origin URL embeds credentials (`https://user:token@host/...`), `devvm up` warns
+and removes them before passing the URL to the driver or the guest.
 VS Code Remote-SSH is the exception you control: the host VS Code client can
 pass its own GitHub sign-in and port forwards to the guest. Connect from a
 separate VS Code user data directory with no accounts signed in and the
