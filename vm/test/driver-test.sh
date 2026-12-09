@@ -33,9 +33,12 @@ case "$1" in
     jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" \
       --slurpfile extra /run/extra-device --slurpfile config /run/extra-config '
       [{ $name, profiles: ["default"],
-         expanded_config: ({"limits.cpu": "4", "boot.autostart": "false"} + $config[0]),
+         expanded_config: (if ($config[0] | type) == "object"
+                           then {"limits.cpu": "4", "boot.autostart": "false"} + $config[0]
+                           else $config[0] end),
          expanded_devices: ({eth0: {type: "nic", network: $net},
-                             root: {type: "disk", path: "/", pool: "default"}} + $extra[0]) }]' ;;
+                             root: {type: "disk", path: "/", pool: "default"}} + $extra[0]) }
+       | if $config[0] == "missing" then del(.expanded_config) else . end]' ;;
   start) echo 'Status: RUNNING' > /run/state ;;
   stop) echo 'Status: STOPPED' > /run/state ;;
   delete) rm /run/state ;;
@@ -70,6 +73,13 @@ for key in raw.qemu raw.qemu.conf raw.qemu.scriptlet raw.apparmor; do
   : > incus-calls
   if "$cli" up --name driver 2> up-error; then echo "accepted inherited $key"; exit 1; fi
   grep -F "$key" up-error
+  if grep -q '^start ' incus-calls; then exit 1; fi
+done
+for config in null '"missing"'; do
+  echo "$config" > extra-config
+  : > incus-calls
+  if "$cli" up --name driver 2> up-error; then echo "accepted unreadable expanded_config ($config)"; exit 1; fi
+  grep -F 'Could not read the effective config' up-error
   if grep -q '^start ' incus-calls; then exit 1; fi
 done
 echo '{"user.note": "benign", "cloud-init.user-data": "#cloud-config", "security.secureboot": "true"}' > extra-config

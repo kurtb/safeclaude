@@ -135,9 +135,12 @@ check_project_devices() {
     echo "Expected one managed root disk and only the project NIC on $net. Inspect: incus config show $name --expanded" >&2
     return 1
   fi
-  raw="$(jq -r '.expanded_config // {} | keys[] | select(startswith("raw."))' <<<"$instance")" || return 1
+  if ! raw="$(jq -er '.expanded_config | objects | [keys[] | select(startswith("raw."))] | join(", ")' <<<"$instance")"; then
+    echo "Could not read the effective config of $name. Inspect: incus config show $name --expanded" >&2
+    return 1
+  fi
   if [[ -n $raw ]]; then
-    echo "$name has raw Incus config devvm cannot check: ${raw//$'\n'/, }. Remove it from the instance or its profiles. Inspect: incus config show $name --expanded" >&2
+    echo "$name has raw Incus config devvm cannot check: $raw. Remove it from the instance or its profiles. Inspect: incus config show $name --expanded" >&2
     return 1
   fi
 }
