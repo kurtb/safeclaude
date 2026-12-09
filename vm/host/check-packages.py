@@ -109,7 +109,7 @@ def check_dnsmasq_service(cache):
     state = subprocess.check_output([
         "/usr/bin/systemctl", "show", "--property=LoadState,ActiveState,UnitFileState",
         "dnsmasq.service",
-    ], text=True)
+    ], text=True, timeout=10)
     properties = set(state.splitlines())
     if properties != {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
         fix = "if unused, run sudo systemctl mask --now dnsmasq.service"
@@ -145,7 +145,7 @@ def main(*, candidates=False):
             failed = True
     try:
         print(f"OK   dnsmasq: {check_dnsmasq_service(cache)}")
-    except (ValueError, OSError, subprocess.CalledProcessError) as err:
+    except (ValueError, OSError, subprocess.SubprocessError) as err:
         print(f"FAIL dnsmasq: {err}")
         failed = True
     return int(failed)

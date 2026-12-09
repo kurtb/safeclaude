@@ -46,6 +46,6 @@ systemctl daemon-reload
 if [ "$unit_changed" = 1 ]; then systemctl try-restart devvm-proxy.service || true; fi
 
 echo "Installed to $DEST (root-owned). The driver runs $DEST/host-egress.sh via sudo."
-echo "Requires: haproxy + nftables. DNS is served by Incus's own dnsmasq (dnsmasq-base)"
-echo "— a packaged standalone dnsmasq.service must stay inactive and masked. The distro's haproxy.service is not"
-echo "used or modified: devvm runs its own instance, devvm-proxy.service."
+echo "Requires haproxy and nftables. Incus serves DNS using dnsmasq-base."
+echo "A packaged standalone dnsmasq.service must stay inactive and masked."
+echo "devvm runs its own HAProxy instance through devvm-proxy.service."

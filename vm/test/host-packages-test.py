@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Offline host preflight regression tests: /usr/bin/python3 -B vm/test/host-packages-test.py"""
+import contextlib
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
@@ -94,6 +96,17 @@ class PackageTests(unittest.TestCase):
                         preflight.check_dnsmasq_service(cache)
                     if active == "failed":
                         self.assertIn("systemctl reset-failed dnsmasq.service", str(error.exception))
+
+    def test_unavailable_systemctl_fails_preflight(self):
+        cache = {"dnsmasq": Record(is_installed=True)}
+        for error in [preflight.subprocess.TimeoutExpired("systemctl", 10),
+                      preflight.subprocess.CalledProcessError(1, "systemctl")]:
+            with self.subTest(error=error), patch.object(preflight.apt, "Cache", return_value=cache), \
+                    patch.object(preflight, "check_package", return_value="available"), \
+                    patch.object(preflight.subprocess, "check_output", side_effect=error), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(preflight.main(), 1)
+                self.assertIn("FAIL dnsmasq:", output.getvalue())
 
     def test_unowned_or_modified_command_not_executed(self):
         pkg = Record(name="incus-client", fullname="incus-client:amd64")
