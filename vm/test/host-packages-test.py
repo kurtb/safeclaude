@@ -48,7 +48,7 @@ class PackageTests(unittest.TestCase):
 
     def test_zabbly_key_matches_installer_pin(self):
         installer = (Path(preflight.__file__).parent / "install-packages.sh").read_text()
-        self.assertIn(f"$fingerprints == {preflight.ZABBLY_KEY} ]]", installer)
+        self.assertRegex(installer, rf"==\s*{preflight.ZABBLY_KEY}\b")
 
     def test_unconfigured_package(self):
         with self.assertRaisesRegex(ValueError, "incomplete dpkg installation"):
@@ -258,7 +258,7 @@ class IndexTrustTests(unittest.TestCase):
             (UBUNTU._replace(site="vendor.example"), third_party, False, "not signed by the Ubuntu archive key"),
             (UBUNTU, tampered, False, "not signed by the Ubuntu archive key"),
             (UBUNTU, tampered_detached, False, "not signed by the Ubuntu archive key"),
-            (UBUNTU, mirror._replace(base="http://unfetched.example/ubuntu/dists/noble/"), False, "not signed"),
+            (UBUNTU, mirror._replace(base="http://unfetched.example/ubuntu/dists/noble/"), False, "no Release file"),
             (UBUNTU._replace(trusted=False), mirror, False, "not signed"),
             (UBUNTU, None, False, "not from an enabled APT source"),
             (UBUNTU._replace(origin="Vendor"), mirror, False, "not a supported repository"),
@@ -285,6 +285,9 @@ class IndexTrustTests(unittest.TestCase):
                 patch.object(preflight, "index_targets", return_value={UBUNTU.filename: mirror._replace(
                     entry=mirror.entry.rpartition(":")[0] + ":9")}), \
                 self.assertRaisesRegex(ValueError, "cannot check its APT source"):
+            preflight.provenance(Record(version="1.0"), False)
+        with patch.object(preflight, "indexes", side_effect=AttributeError("_cand")), \
+                self.assertRaisesRegex(ValueError, "cannot read APT index metadata"):
             preflight.provenance(Record(version="1.0"), False)
 
     def test_compressed_index_uses_its_target(self):

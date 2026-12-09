@@ -78,7 +78,7 @@ def source_options(entry):
 
 
 def dearmor(data):
-    """Binary OpenPGP packets from a binary or ASCII-armored keyring; gpgv 2.2 reads only binary."""
+    """Binary OpenPGP packets from a binary keyring or armored public key blocks; gpgv 2.2 reads only binary."""
     if b"-----BEGIN PGP" not in data:
         return data
     blocks = re.findall(rb"-----BEGIN PGP PUBLIC KEY BLOCK-----(.*?)-----END PGP PUBLIC KEY BLOCK-----",
@@ -100,7 +100,7 @@ def apt_keyrings(signed_by):
 
 
 def release_signers(target, keys):
-    """Primary-key fingerprints of good signatures on the Release file APT fetched for target."""
+    """Primary-key fingerprints of good signatures on the Release file APT fetched for target, or None."""
     if not Path("/usr/bin/gpgv").is_file():
         raise ValueError("gpgv is needed to check APT signatures; sudo apt install gpgv")
     lists = Path(apt_pkg.config.find_dir("Dir::State::lists"))
@@ -109,6 +109,8 @@ def release_signers(target, keys):
     if not release.exists():
         release = lists / apt_pkg.uri_to_filename(target.base + "Release")
         files = [release.with_name(release.name + ".gpg"), release]
+    if not release.exists():
+        return None
     with tempfile.TemporaryDirectory() as home:
         keyring = Path(home, "keyring.gpg")
         keyring.write_bytes(b"".join(dearmor(key) for key in keys))
@@ -148,6 +150,8 @@ def index_problem(index, target, incus):
     else:
         return "not a supported repository"
     signers = release_signers(target, keys)
+    if signers is None:
+        return f"no Release file for {target.base} in the APT lists; run sudo apt update"
     if not signers or (wanted and not signers & wanted):
         return f"{target.base} is not signed by the {publisher} archive key"
     return None
@@ -155,7 +159,10 @@ def index_problem(index, target, incus):
 
 def provenance(version, incus):
     """Indexes offering version; each must be signed by its distro or the pinned Zabbly key."""
-    found = indexes(version)
+    try:
+        found = indexes(version)
+    except AttributeError as err:  # indexes() reads python3-apt internals.
+        raise ValueError(f"cannot read APT index metadata from this python3-apt ({err})") from err
     if not found:
         raise ValueError(f"{version.version} not offered by a supported repository (no enabled APT index); "
                          "restore the supported APT source")
