@@ -56,7 +56,7 @@ def source_options(entry):
     if not path.endswith(".sources"):
         match = re.match(r"\s*deb(?:-src)?\s+\[([^]]*)\]", lines[int(number) - 1])
         options = match.group(1).split() if match else []
-        return {key.lower(): value for key, _, value in (o.partition("=") for o in options)}
+        return {key.lower(): value.strip('"') for key, _, value in (o.partition("=") for o in options)}
     # APT counts stanzas with a field, including disabled ones; comment lines are not fields.
     stanzas, fields, key = [], {}, None
     for line in [line for line in lines if not line.startswith("#")] + [""]:

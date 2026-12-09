@@ -217,8 +217,8 @@ class IndexTrustTests(unittest.TestCase):
         self.release(security.base, "archive", detached=True)
         debian = UBUNTU._replace(site="deb.example", origin="Debian", label="Debian-Security")
         self.assertIsNone(preflight.index_problem(debian, security, False))
-        for signed_by in [self.root / "archive.asc", self.root / "archive.gpg"]:
-            with self.subTest(signed_by=signed_by.name):
+        for signed_by in [self.root / "archive.asc", self.root / "archive.gpg", f'"{self.root / "archive.asc"}"']:
+            with self.subTest(signed_by=signed_by):
                 zabbly = self.zabbly(f"[ arch=amd64 signed-by={signed_by} ]")
                 self.release(zabbly.base, "archive")
                 self.assertIsNone(preflight.index_problem(ZABBLY, zabbly, True))
