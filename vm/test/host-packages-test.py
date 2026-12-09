@@ -46,6 +46,10 @@ class PackageTests(unittest.TestCase):
                              if target and index in [UBUNTU, ZABBLY] else "not a supported repository"):
             return preflight.check_package({"incus": pkg}, "incus", minimum="7.5.1")
 
+    def test_zabbly_key_matches_installer_pin(self):
+        installer = (Path(preflight.__file__).parent / "install-packages.sh").read_text()
+        self.assertIn(f"$fingerprints == {preflight.ZABBLY_KEY} ]]", installer)
+
     def test_unconfigured_package(self):
         with self.assertRaisesRegex(ValueError, "incomplete dpkg installation"):
             self.check(package(version("7.6", ZABBLY)), state="unpacked ok")
@@ -243,11 +247,14 @@ class IndexTrustTests(unittest.TestCase):
         self.release(tampered.base, "archive", tamper=True)
         tampered_detached = mirror._replace(base="http://detached.example/ubuntu/dists/noble/")
         self.release(tampered_detached.base, "archive", detached=True, tamper=True)
+        trusted_plus = self.source("plus.list", "deb [trusted+=yes] http://mirror.example/ubuntu noble main\n",
+                                   1, "http://mirror.example/ubuntu/")
         http_zabbly = self.zabbly(f"[signed-by={self.root / 'archive.asc'}]", "http://pkgs.zabbly.com/incus/stable/")
         self.release(http_zabbly.base, "archive")
         for index, target, incus, reason in [
             (UBUNTU, trusted_list, False, "trusted=yes"),
             (UBUNTU, trusted_sources, False, "trusted=yes"),
+            (UBUNTU, trusted_plus, False, "trusted=yes"),
             (UBUNTU._replace(site="vendor.example"), third_party, False, "not signed by the Ubuntu archive key"),
             (UBUNTU, tampered, False, "not signed by the Ubuntu archive key"),
             (UBUNTU, tampered_detached, False, "not signed by the Ubuntu archive key"),
@@ -268,6 +275,17 @@ class IndexTrustTests(unittest.TestCase):
             self.assertRegex(preflight.index_problem(ZABBLY, self.zabbly(), True), "not signed by the Zabbly")
         finally:
             (self.root / "trusted.gpg.d" / "other.gpg").unlink()
+
+    def test_unreadable_trust_inputs_fail_cleanly(self):
+        mirror = self.ubuntu_mirror()
+        self.release(mirror.base, "archive")
+        with patch.dict(preflight.DISTRO_KEYRINGS, Ubuntu=str(self.root / "absent.gpg")):
+            self.assertRegex(preflight.index_problem(UBUNTU, mirror, False), "absent.gpg is missing; .*-keyring")
+        with patch.object(preflight, "indexes", return_value=[UBUNTU]), \
+                patch.object(preflight, "index_targets", return_value={UBUNTU.filename: mirror._replace(
+                    entry=mirror.entry.rpartition(":")[0] + ":9")}), \
+                self.assertRaisesRegex(ValueError, "cannot check its APT source"):
+            preflight.provenance(Record(version="1.0"), False)
 
     def test_compressed_index_uses_its_target(self):
         mirror = self.ubuntu_mirror()

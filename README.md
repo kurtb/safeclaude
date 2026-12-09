@@ -10,7 +10,7 @@ On the Linux host, run as your normal user:
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-Rerun the same command to upgrade the host. The script resolves the latest stable release, downloads its bundle and checks its SHA-256 checksum as your user. It then uses sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its host-configured trust settings.
+Rerun the same command to upgrade the host. The script resolves the latest stable release, downloads its bundle and checks its SHA-256 checksum as your user. It then uses sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources.
 
 This command trusts the SafeClaude GitHub release and HTTPS. The bundle and checksum come from the same release. To inspect the script first, download `install.sh` from the [latest release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 

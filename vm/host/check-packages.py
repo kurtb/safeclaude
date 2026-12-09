@@ -2,6 +2,7 @@
 
 import base64
 import collections
+import functools
 import hashlib
 import os
 import re
@@ -22,6 +23,7 @@ ZABBLY_REPOSITORY = "https://pkgs.zabbly.com/incus/stable/"
 ZABBLY_KEY = "4EFC590696CB15B87C73A3AD82CC8797C838DCFD"  # As pinned in install-packages.sh.
 DISTRO_KEYRINGS = {"Ubuntu": "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
                    "Debian": "/usr/share/keyrings/debian-archive-keyring.gpg"}
+KEYRING_PACKAGES = {"Ubuntu": "ubuntu-keyring", "Debian": "debian-archive-keyring"}
 DISTRO_LABELS = {("Ubuntu", "Ubuntu"), ("Debian", "Debian"), ("Debian", "Debian-Security")}
 APT_FALSE = {"no", "false", "without", "off", "disable", "0"}
 Index = collections.namedtuple("Index", "filename site origin label archive trusted")
@@ -39,6 +41,7 @@ def indexes(version):
     return found
 
 
+@functools.lru_cache(maxsize=None)
 def index_targets():
     """Each configured index file with its source entry, repository and Release directory."""
     listing = subprocess.check_output([
@@ -56,7 +59,8 @@ def source_options(entry):
     if not path.endswith(".sources"):
         match = re.match(r"\s*deb(?:-src)?\s+\[([^]]*)\]", lines[int(number) - 1])
         options = match.group(1).split() if match else []
-        return {key.lower(): value.strip('"') for key, _, value in (o.partition("=") for o in options)}
+        # Fold "key+=value" and "key-=value" into the key so trusted+=yes is still seen.
+        return {key.lower().rstrip("+-"): value.strip('"') for key, _, value in (o.partition("=") for o in options)}
     # APT counts stanzas with a field, including disabled ones; comment lines are not fields.
     stanzas, fields, key = [], {}, None
     for line in [line for line in lines if not line.startswith("#")] + [""]:
@@ -133,7 +137,10 @@ def index_problem(index, target, incus):
     if options.get("trusted", "no").lower() not in APT_FALSE:
         return f"{target.entry} skips signature checks (trusted=yes)"
     if (index.origin, index.label) in DISTRO_LABELS:
-        keys, wanted, publisher = [Path(DISTRO_KEYRINGS[index.origin]).read_bytes()], None, index.origin
+        keyring = Path(DISTRO_KEYRINGS[index.origin])
+        if not keyring.is_file():
+            return f"{keyring} is missing; sudo apt install {KEYRING_PACKAGES[index.origin]}"
+        keys, wanted, publisher = [keyring.read_bytes()], None, index.origin
     elif incus and (index.site, index.origin, index.label) == ("pkgs.zabbly.com", "pkgs.zabbly.com", "incus-stable"):
         if target.repository != ZABBLY_REPOSITORY:
             return f"{target.repository} is not {ZABBLY_REPOSITORY}"
@@ -158,7 +165,10 @@ def provenance(version, incus):
         stem, _, suffix = index.filename.rpartition(".")
         target = targets.get(index.filename) or (
             targets.get(stem) if suffix in {"gz", "xz", "bz2", "lzma", "lz4", "zst"} else None)
-        problem = index_problem(index, target, incus)
+        try:
+            problem = index_problem(index, target, incus)
+        except (IndexError, OSError, subprocess.SubprocessError) as err:
+            problem = f"cannot check its APT source: {err}"
         if problem:
             raise ValueError(f"{version.version} not unambiguously offered by a supported repository "
                              f"({index.site or index.filename}: {problem}); "
