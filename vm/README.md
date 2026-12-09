@@ -71,7 +71,7 @@ it connected to: `journalctl -u devvm-proxy`.
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
-in-guest with `devvm shell`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. See the [editor setup](QUICKSTART.md#edit-from-the-host).
+in-guest with `devvm shell`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
 
 **The guest is a fresh dev machine.** A new VM boots **bare** — nothing is
 installed at boot, and `devvm` drops you into a root shell. Exit and run

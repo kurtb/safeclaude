@@ -72,6 +72,7 @@ Usage: devvm [COMMAND] [--name PROJECT]
 By default the current directory identifies the VM. Use the same --name on later
 commands to select a named VM. For a new VM, set DEVVM_CPUS (default 4),
 DEVVM_MEMORY (8GiB) or DEVVM_DISK (40GiB). Existing VMs keep their sizing.
+cp pull refuses guest files over DEVVM_CP_MAX bytes (default 1073741824).
 With the installed CLI, set DEVVM_CHECKOUT to a safeclaude checkout for
 doctor to compare its base allowlist against the installed one.
 HELP
