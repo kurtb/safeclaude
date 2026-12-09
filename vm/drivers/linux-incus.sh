@@ -177,7 +177,7 @@ clone_repo() {
     *) echo "origin '$repo' is not https://; skipping clone (use the HTTPS URL)." >&2; return 0 ;;
   esac
   # Strip any embedded userinfo (user:token@host) so creds don't reach the guest/argv.
-  repo="$(printf '%s' "$repo" | sed -E 's#^https://[^/@]*@#https://#')"
+  repo="$(printf '%s' "$repo" | sed -E 's#^https://[^/?\#]*@#https://#')"
   local base; base="$(basename "${repo%.git}")"
   [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$base" != . ] && [ "$base" != .. ] \
     || { echo "refusing odd repo dir name derived from origin: '$base'" >&2; return 1; }

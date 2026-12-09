@@ -14,6 +14,7 @@ python3 -B "$vm/test/guest-personal-test.py"
 python3 -B "$vm/test/host-vscode-settings-test.py"
 "$vm/test/guest-doctor-test.sh"
 "$vm/test/editor-cp-test.sh"
+"$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '
   /^[[:space:]]*(#|$)/ { next }
