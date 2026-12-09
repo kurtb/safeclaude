@@ -316,5 +316,6 @@ case "$verb" in
   ssh-config|cp) exec "$VMDIR/drivers/incus-editor.sh" "$verb" "$name" "$VMDIR" "${@:5}" ;;
   stop)   need; incus stop "$name" ;;
   rm)     need; remove_project ;;
+  clean)  need; exec /usr/bin/python3 -IB "$VMDIR/lib/clean.py" "${@:5}" ;;
   *) echo "unknown verb: $verb" >&2; exit 1 ;;
 esac

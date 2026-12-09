@@ -3,7 +3,11 @@
 # Container mode pre-creates a stopped instance on the driver's legacy bridge.
 # This exercises normal migration and start without a container switch in devvm.
 set -euo pipefail
-mode=${1:?usage: incus-integration.sh vm|container}
+mode=${1:-}
+case "$#:$mode:${2:-}" in
+  1:vm:|1:container:|2:vm:--test-clean) ;;
+  *) echo "usage: incus-integration.sh vm [--test-clean] | container" >&2; exit 2 ;;
+esac
 case "$mode" in vm) test -c /dev/kvm ;; container) ;; *) exit 2 ;; esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=$(mktemp -d)
@@ -50,8 +54,21 @@ if [[ $mode == vm ]]; then
     "$root/vm/test/guest-tools-live.sh" "$name"
   fi
 fi
-devvm stop
-devvm rm
+if [[ $mode == vm && ${2:-} == --test-clean ]]; then
+  # Exercise bulk deletion only on a disposable runner with exactly our resources.
+  devvm snapshot before-clean
+  preview=$(devvm clean)
+  targets=$(awk '/^  (VM|bridge) /' <<<"$preview")
+  [[ $targets == "$(printf '  VM %s (including all snapshots)\n  bridge %s' "$name" "$net")" ]] || {
+    echo "Unexpected cleanup preview; leaving all resources in place:" >&2
+    echo "$preview" >&2; exit 1
+  }
+  devvm clean --yes
+  devvm clean --yes | grep -F 'No SafeClaude resources to remove.'
+else
+  devvm stop
+  devvm rm
+fi
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Project resources survived removal" >&2; exit 1
 fi
