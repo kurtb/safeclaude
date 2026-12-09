@@ -110,9 +110,12 @@ def check_dnsmasq_service(cache):
         "/usr/bin/systemctl", "show", "--property=LoadState,ActiveState,UnitFileState",
         "dnsmasq.service",
     ], text=True)
-    if set(state.splitlines()) != {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
-        raise ValueError("standalone dnsmasq.service must be inactive and persistently masked; "
-                         "if unused, run sudo systemctl mask --now dnsmasq.service")
+    properties = set(state.splitlines())
+    if properties != {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
+        fix = "if unused, run sudo systemctl mask --now dnsmasq.service"
+        if "ActiveState=failed" in properties:
+            fix += " and clear its failed state with sudo systemctl reset-failed dnsmasq.service"
+        raise ValueError(f"standalone dnsmasq.service must be inactive and persistently masked; {fix}")
     return "standalone service inactive and persistently masked"
 
 

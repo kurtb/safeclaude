@@ -79,6 +79,7 @@ class PackageTests(unittest.TestCase):
         for loaded, active, unit, accepted in [
             ("masked", "inactive", "masked", True),
             ("masked", "active", "masked", False),
+            ("masked", "failed", "masked", False),
             ("masked", "inactive", "masked-runtime", False),
             ("loaded", "inactive", "disabled", False),
             ("loaded", "active", "enabled", False),
@@ -89,8 +90,10 @@ class PackageTests(unittest.TestCase):
                 if accepted:
                     self.assertIn("persistently masked", preflight.check_dnsmasq_service(cache))
                 else:
-                    with self.assertRaisesRegex(ValueError, "must be inactive and persistently masked"):
+                    with self.assertRaisesRegex(ValueError, "must be inactive and persistently masked") as error:
                         preflight.check_dnsmasq_service(cache)
+                    if active == "failed":
+                        self.assertIn("systemctl reset-failed dnsmasq.service", str(error.exception))
 
     def test_unowned_or_modified_command_not_executed(self):
         pkg = Record(name="incus-client", fullname="incus-client:amd64")
