@@ -32,6 +32,12 @@ jobs:
       - name: Check hosted KVM
         if: matrix.guest == 'vm'
         run: sudo test -c /dev/kvm && ls -l /dev/kvm
+      - name: Exercise a vendor-required standalone dnsmasq package
+        if: matrix.guest == 'vm'
+        run: |
+          sudo systemctl mask dnsmasq.service
+          sudo apt-get update
+          sudo apt-get install -y dnsmasq
       - name: Install current stable Incus and devvm
         run: |
           ci/install-on-runner.sh

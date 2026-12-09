@@ -9,6 +9,8 @@ Each step says *what* and *why*; run them yourself and read the output.
 
 ## Phase 0 — host prerequisites (one-time)
 
+Incus uses the `dnsmasq-base` binary for each bridge. Some vendor packages also require the standalone `dnsmasq` package. On those hosts, check whether the standalone service supplies DNS or DHCP to anything you use. If it is unused, retain the package and run `sudo systemctl mask --now dnsmasq.service` before installing devvm. The installer checks that the service is inactive and persistently masked. Merely disabling it or using a runtime-only mask doesn't meet that check. Incus can still start its own bridge processes.
+
 ```bash
 # 0a. Confirm hardware virt + nested virt (needed for minikube's kvm2 inside).
 ls -l /dev/kvm                                  # must exist
