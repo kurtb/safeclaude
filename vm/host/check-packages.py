@@ -101,6 +101,21 @@ def check_candidate(cache, name, minimum):
     return candidate.version
 
 
+def check_dnsmasq_service(cache):
+    if "dnsmasq" not in cache or not cache["dnsmasq"].is_installed:
+        return "no full service package installed"
+    # A disabled unit can still be started, and a runtime mask vanishes on reboot.
+    # Read all three properties from the manager; an unavailable unit/bus is not proof.
+    state = subprocess.check_output([
+        "/usr/bin/systemctl", "show", "--property=LoadState,ActiveState,UnitFileState",
+        "dnsmasq.service",
+    ], text=True)
+    if set(state.splitlines()) != {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
+        raise ValueError("standalone dnsmasq.service must be inactive and persistently masked; "
+                         "if unused, run sudo systemctl mask --now dnsmasq.service")
+    return "standalone service inactive and persistently masked"
+
+
 def main(*, candidates=False):
     cache = apt.Cache(memonly=True)
     checks = [
@@ -125,11 +140,11 @@ def main(*, candidates=False):
                 fix += " (Zabbly stable recommended: https://github.com/zabbly/incus#stable-repository)"
             print(f"FAIL {name}: {err}; {fix}")
             failed = True
-    if "dnsmasq" in cache and cache["dnsmasq"].is_installed:
-        print("FAIL dnsmasq: full service installed; remove dnsmasq, keep dnsmasq-base")
+    try:
+        print(f"OK   dnsmasq: {check_dnsmasq_service(cache)}")
+    except (ValueError, OSError, subprocess.CalledProcessError) as err:
+        print(f"FAIL dnsmasq: {err}")
         failed = True
-    else:
-        print("OK   dnsmasq: no full service package installed")
     return int(failed)
 
 
