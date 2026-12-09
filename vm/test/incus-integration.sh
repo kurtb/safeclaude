@@ -3,7 +3,11 @@
 # Container mode pre-creates a stopped instance on the driver's legacy bridge.
 # This exercises normal migration and start without a container switch in devvm.
 set -euo pipefail
-mode=${1:?usage: incus-integration.sh vm|container}
+mode=${1:-}
+case "$#:$mode:${2:-}" in
+  1:vm:|1:container:|2:vm:--test-clean) ;;
+  *) echo "usage: incus-integration.sh vm [--test-clean] | container" >&2; exit 2 ;;
+esac
 case "$mode" in vm) test -c /dev/kvm ;; container) ;; *) exit 2 ;; esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 project=$(mktemp -d)

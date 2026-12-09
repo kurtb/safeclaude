@@ -40,4 +40,6 @@ jobs:
         env:
           GUEST: ${{ matrix.guest }}
           DEVVM_TEST_GUEST_TOOLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-        run: sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" --test-clean
+        run: |
+          if [[ $GUEST == vm ]]; then set -- --test-clean; fi
+          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" "$@"

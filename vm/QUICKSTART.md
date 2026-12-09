@@ -222,7 +222,7 @@ devvm rm        # destroy it (keeps nothing)
 
 To start over across SafeClaude VMs, run `devvm clean` on the host from any directory. It previews the VMs (including their snapshots and guest clones) and dedicated bridges to remove from the current project on the local Incus server. Back up any guest work you need, check the list, then run `devvm clean --yes`. The command force-deletes running VMs. If interrupted, preview again and retry to finish removing unused owned bridges.
 
-Cleanup identifies an existing VM by its generated name and its project NIC on the matching owner-tagged bridge. Legacy VMs use the original `devvmbr0` bridge. Containers and unrelated instances are excluded. The shared bridge, host services, allowlist settings and Incus storage remain available for the next `devvm up`.
+Finish other VM operations before applying cleanup. Cleanup identifies a VM by its generated name and its project NIC on the matching owner-tagged bridge. On the original `devvmbr0` bridge, a manually created VM with a matching `devvm-<slug>-<8-hex>` name also qualifies. Check those names in the preview. The shared bridge, host services, allowlist settings and Incus storage remain available for the next `devvm up`.
 
 If your Incus project inherits networks from `default`, cleanup removes a dedicated bridge there only when its owning VM is in the current project. If an interrupted cleanup leaves a detached bridge, preview cleanup in the network's owning project to see it.
 
