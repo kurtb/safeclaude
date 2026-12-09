@@ -65,18 +65,28 @@ copy_file() (
     [[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ ]] || die 'invalid guest dev UID/GID'
     incus file push --mode 0600 --uid "$uid" --gid "$gid" -- "$host" "$name$guest"
   else
+    local max="${DEVVM_CP_MAX:-1073741824}" size status=0
+    [[ "$max" =~ ^[1-9][0-9]{0,17}$ ]] || die 'DEVVM_CP_MAX must be a positive number of bytes'
     [[ ! -e "$host" && ! -L "$host" ]] || die 'pull destination must be a new host file'
     # Some Incus releases follow a command-line symlink by default.
     # shellcheck disable=SC2016 # Positional parameter in the guest shell.
     incus exec -T "$name" -- sh -c 'test -f "$1" && test ! -L "$1"' _ "$guest" ||
       die 'pull requires a regular guest file, not a directory or symlink'
     # Stage in a private directory. Never install a symlink, mode or recursive
-    # tree supplied by the guest, and never overwrite a file on the host.
+    # tree supplied by the guest, and never overwrite a file on the host. The
+    # guest controls the bytes (sparse files, endless streams, or a swap after
+    # the check above), so stop reading one byte past the cap rather than
+    # trusting a size reported in the guest.
     local tmp
+    umask 077
     tmp="$(mktemp -d -- "$(dirname -- "$host")/.devvm-pull.XXXXXXXX")"
     trap 'rm -rf -- "$tmp"' EXIT
-    incus file pull -- "$name$guest" "$tmp/file"
-    [[ -f "$tmp/file" && ! -L "$tmp/file" ]] || die 'pull requires a regular file'
+    incus exec -T "$name" -- cat -- "$guest" </dev/null | head -c "$((max + 1))" > "$tmp/file" ||
+      status=$?
+    size="$(stat -c %s -- "$tmp/file")" || die 'pull failed; no host file was written'
+    [ "$size" -le "$max" ] ||
+      die "pull refused: guest file is larger than DEVVM_CP_MAX ($max bytes); no host file was written"
+    [ "$status" = 0 ] || die 'pull failed; no host file was written'
     chmod 0600 "$tmp/file"
     ln -T -- "$tmp/file" "$host"
   fi
