@@ -22,9 +22,12 @@ echo "Devin Security scan for $GITHUB_SHA: https://app.devin.ai/code-scan/${scan
 
 # Leave time to report the scan URL before the three-hour runner timeout.
 while (( SECONDS < 175 * 60 )); do
-  record=$(request --retry 3 "$api/$scan")
-  status=$(jq -er --arg id "$scan" --arg repo "$GITHUB_REPOSITORY" \
-    'select(.scan_id == $id and .repo_name == $repo and .scan_type == "security") | .status' <<< "$record")
+  record=$(request --retry 3 --retry-max-time 60 "$api/$scan")
+  if ! status=$(jq -er --arg id "$scan" --arg repo "$GITHUB_REPOSITORY" \
+    'select(.scan_id == $id and .repo_name == $repo and .scan_type == "security") | .status' <<< "$record"); then
+    echo "Release stopped. Could not verify scan identity or status. Check the scan link above." >&2
+    exit 1
+  fi
   case "$status" in
     completed) break ;;
     waiting|pending|running) sleep 30 ;;
@@ -38,7 +41,7 @@ if [[ $status != completed ]]; then
 fi
 
 # One result is enough to block the release. The scan page has the full inventory.
-findings=$(request --retry 3 --get --data-urlencode "scan_id=$scan" \
+findings=$(request --retry 3 --retry-max-time 60 --get --data-urlencode "scan_id=$scan" \
   --data-urlencode 'status=open' --data-urlencode 'first=1' "$api/findings")
 # Reject malformed pages as well as findings. The API may omit total or send null.
 if ! jq -se 'length == 1 and (.[0] | .items == [] and

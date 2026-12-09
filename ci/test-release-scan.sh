@@ -21,18 +21,26 @@ case "${!#}" in
       '. == {repo_name:$repo, commit_sha:$sha, scan_type:"security", interactive:false}' <<< "$2" >/dev/null
     echo '{"scan_id":"scan-example"}' ;;
   "$api/scan-example")
-    jq -n --arg status "$STATUS" --arg id "$POLL_ID" \
-      '{status:$status,scan_id:$id,repo_name:"example/test",scan_type:"security"}' ;;
+    status=$STATUS
+    if [[ -n ${POLL_ONCE:-} && ! -e $POLL_ONCE ]]; then
+      status=running
+      touch "$POLL_ONCE"
+    fi
+    jq -n --arg status "$status" --arg id "$POLL_ID" --arg type "${SCAN_TYPE:-security}" \
+      '{status:$status,scan_id:$id,repo_name:"example/test",scan_type:$type}' ;;
   "$api/findings")
     [[ " $* " == *" --get --data-urlencode scan_id=scan-example --data-urlencode status=open --data-urlencode first=1 "* ]]
     printf '%s' "$PAGE" ;;
   *) exit 1 ;;
 esac
 STUB
-chmod +x "$tmp/curl"
+printf '#!/bin/sh\nexit 0\n' > "$tmp/sleep"
+chmod +x "$tmp/curl" "$tmp/sleep"
 
 export STATUS=completed POLL_ID=scan-example PAGE='{"items":[],"total":null}'
 bash "$ci/release-scan.sh" >/dev/null
+POLL_ONCE="$tmp/polled" bash "$ci/release-scan.sh" >/dev/null
+[[ -e $tmp/polled ]]
 blocked() {
   if "$@" bash "$ci/release-scan.sh" >/dev/null 2>&1; then
     echo "Release unexpectedly permitted: $*" >&2
@@ -47,5 +55,6 @@ for status in failed cancelled awaiting_user_input unknown; do
   blocked env STATUS="$status"
 done
 blocked env POLL_ID=scan-other
+blocked env SCAN_TYPE=performance
 blocked env -u DEVIN_API_KEY
 echo "Release scan gate tests passed."
