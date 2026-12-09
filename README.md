@@ -24,7 +24,7 @@ If your host requires the full `dnsmasq` package (for example, a DGX dashboard d
 
 ### Verify a release
 
-Releases after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. Releases up to v1.2.0 have no attestations, so `gh attestation verify` fails for them. The piped install doesn't check attestations.
+Releases published after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. Releases up to v1.2.0 have no attestations, so `gh attestation verify` fails for them. The piped install doesn't check attestations.
 
 To verify a release before anything runs as root, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Download **devvm.tar.gz** and **devvm.tar.gz.sha256** from the release, then run:
 
@@ -37,7 +37,7 @@ commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
   sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
 ```
 
-Verification fails for a file the Release workflow didn't build, even when its checksum matches. `--source-digest` binds the file to the commit that the release tag points to, so an older signed bundle swapped into a newer release also fails. GitHub immutable releases, when enabled for the repository, also stop a published tag or its assets from being changed. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
+Verification fails for a file the Release workflow didn't build, even when its checksum matches. `--source-digest` binds the file to the commit that the release tag points to, so an older signed bundle swapped into a newer release also fails. GitHub immutable releases, when enabled for the repository, also stop a published tag or its assets from being changed. To avoid trusting the tag when you verify, set `commit` to the release commit SHA from another source you trust. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
 
 ## Start a project
 
