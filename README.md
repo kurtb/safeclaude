@@ -54,3 +54,9 @@ To start over, run `devvm clean` on the host to preview all SafeClaude VMs and d
 4. Once you have verified your backups and guest clone, you can remove the old container and its volume by their exact names. Removing the volume permanently deletes its contents.
 
 The [v0.5.0 documentation](https://github.com/kurtb/safeclaude/tree/v0.5.0) covers the retired runner.
+
+## Publishing a release
+
+Before running the **Release** workflow on `main`, set the GitHub Actions variable `DEVIN_ORG_ID` and the Actions secret `DEVIN_API_KEY`. Use a Devin service user in the organization connected to this repository with the `UseCodeScans` and `ViewCodeScans` permissions. [Devin Code Scans API](https://docs.devin.ai/api-reference/v3/code-scans/triggering-code-scans)
+
+Each release dispatch starts a security scan of the exact commit to be published. The workflow logs the scan link and waits up to three hours. Publication requires a completed scan with zero open findings across all severities. Review any findings in Devin Security and rerun Release on the verified fix. A new dispatch starts a fresh scan.

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# The Release workflow publishes GITHUB_SHA only after this check succeeds.
+set -euo pipefail
+
+: "${DEVIN_API_KEY:?Set the DEVIN_API_KEY Actions secret}"
+: "${DEVIN_ORG_ID:?Set the DEVIN_ORG_ID Actions variable}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}"
+[[ $DEVIN_ORG_ID =~ ^org-[a-zA-Z0-9-]+$ && $GITHUB_SHA =~ ^[a-f0-9]{40}$ ]]
+
+api="https://api.devin.ai/v3/organizations/$DEVIN_ORG_ID/code-scans"
+request() {
+  curl --silent --show-error --fail --connect-timeout 15 --max-time 60 \
+    --header @- "$@" <<< "Authorization: Bearer $DEVIN_API_KEY"
+}
+
+payload=$(jq -n --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" \
+  '{repo_name: $repo, commit_sha: $sha, scan_type: "security", interactive: false}')
+# Retry reads only. Repeating the POST after a lost response could start two scans.
+record=$(request --json "$payload" "$api")
+scan=$(jq -er '.scan_id | select(type == "string" and test("^scan-[a-zA-Z0-9-]+$"))' <<< "$record")
+echo "Devin Security scan for $GITHUB_SHA: https://app.devin.ai/code-scan/${scan#scan-}"
+
+while true; do
+  record=$(request --retry 3 "$api/$scan")
+  status=$(jq -er --arg id "$scan" --arg repo "$GITHUB_REPOSITORY" \
+    'select(.scan_id == $id and .repo_name == $repo and .scan_type == "security") | .status' <<< "$record")
+  case "$status" in
+    completed) break ;;
+    waiting|pending|running) sleep 30 ;;
+    *) echo "Release stopped. Scan status: $status" >&2; exit 1 ;;
+  esac
+done
+
+# One result is enough to block the release. The scan page has the full inventory.
+findings=$(request --retry 3 --get --data-urlencode "scan_id=$scan" \
+  --data-urlencode 'status=open' --data-urlencode 'first=1' "$api/findings")
+if ! jq -se 'length == 1 and (.[0] | (.items | type == "array" and length == 0) and
+    ((.has_next_page // false) == false) and ((.total // 0) == 0))' <<< "$findings" >/dev/null; then
+  echo "Release stopped. Could not confirm zero open findings for $GITHUB_SHA. See the scan above." >&2
+  exit 1
+fi
+echo "Scan completed with zero open findings for $GITHUB_SHA."
