@@ -51,7 +51,8 @@ others don't:
    - **One project cannot use up the proxy.** Each source `/24` (one project
      bridge) may hold at most 256 connections across both ports; more are
      refused. The HTTPS and HTTP frontends are capped at 3072 and 1024 of the
-     4096 total, so neither can starve the other. Guests left on the legacy
+     4096 total, so neither can starve the other. Cleartext HTTP/2 gets one
+     stream per connection, so it cannot multiply upstream connections. Guests left on the legacy
      shared `devvmbr0` segment share one quota until they are migrated.
 3. **`input` chain** — the guest can reach only DHCP/DNS/the proxy on the bridge
    IP, nothing else on the host (sshd, Incus API, resolvers on other host
