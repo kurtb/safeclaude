@@ -61,6 +61,8 @@ class VSCodeSettingsTests(unittest.TestCase):
         for key in ("git.terminalAuthentication", "github.gitAuthentication", "git.useIntegratedAskPass"):
             self.assertIn(f'"{key}": false', result.stdout)
         self.assertNotIn('"remote.autoForwardPorts": false', result.stdout)
+        self.assertIn("Code in the guest can override these defaults", result.stdout)
+        self.assertIn("separate VS Code instance with no signed-in accounts", result.stdout)
 
     def test_dedicated_profile_by_name(self):
         self.write("settings.json", "{}")

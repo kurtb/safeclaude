@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-REQUIRED = (
+RECOMMENDED = (
     "remote.autoForwardPorts",
     "git.terminalAuthentication",
     "github.gitAuthentication",
@@ -97,7 +97,7 @@ def main(user_dirs):
             except (OSError, ValueError) as e:
                 print(f"      {label}: cannot parse {path}: {e}")
                 continue
-            missing = [k for k in REQUIRED if settings.get(k) is not False]
+            missing = [k for k in RECOMMENDED if settings.get(k) is not False]
             if missing:
                 print(f"      {label} needs: " + ", ".join(f'"{k}": false' for k in missing))
             else:
