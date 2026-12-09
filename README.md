@@ -29,12 +29,15 @@ Releases after v1.2.0 carry GitHub build provenance attestations for `install.sh
 To verify a release before anything runs as root, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Download **devvm.tar.gz** and **devvm.tar.gz.sha256** from the release, then run:
 
 ```bash
-gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
-  --signer-workflow kurtb/safeclaude/.github/workflows/release.yml --deny-self-hosted-runners &&
+tag=vX.Y.Z   # the release you downloaded
+commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
+  gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
+    --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
+    --deny-self-hosted-runners &&
   sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
 ```
 
-Verification fails for a file the Release workflow didn't build, even when its checksum matches. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
+Verification fails for a file the Release workflow didn't build, even when its checksum matches. `--source-digest` binds the file to the commit that the release tag points to, so an older signed bundle swapped into a newer release also fails. GitHub immutable releases, when enabled for the repository, also stop a published tag or its assets from being changed. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
 
 ## Start a project
 
