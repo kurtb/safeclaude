@@ -32,6 +32,19 @@ sudo usermod -aG incus-admin "$USER"
 
 To upgrade the host later, rerun the same command. To inspect the installer first, download `install.sh` from the [latest GitHub release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. Both paths trust GitHub release contents over HTTPS and resolve the latest stable version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
+Releases published after v1.2.0 carry GitHub build provenance attestations, which the piped install doesn't check. Verification fails for v1.2.0 and older releases. The checksum comes from the same release, so it detects corruption but not a replaced release. To verify a release before anything runs as root, download `devvm.tar.gz` and `devvm.tar.gz.sha256` from it and run, with a signed-in [GitHub CLI](https://cli.github.com/):
+
+```bash
+tag=vX.Y.Z   # the release you downloaded
+commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
+  gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
+    --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
+    --deny-self-hosted-runners &&
+  sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
+```
+
+Set `tag` to the release you downloaded. `--source-digest` binds the bundle to that tag's commit, so an older signed bundle fails. Run the same `gh attestation verify` command on a downloaded `install.sh` before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum. See [Verify a release](../README.md#verify-a-release).
+
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its APT trust settings. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.

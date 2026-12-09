@@ -23,17 +23,19 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Build and publish the VM release
+      - name: Build the VM release
+        id: build
         env:
           BUMP: ${{ inputs.bump }}
           OVERRIDE: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ -n $OVERRIDE ]]; then
@@ -58,7 +60,25 @@ jobs:
           ci/package-vm.sh "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           sha256sum -c devvm.tar.gz.sha256
-          gh release create "$next" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$next" --generate-notes \
-            --notes "Download install.sh and run it on the Linux host to install or upgrade to the latest stable release. See the [installation and migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$next/README.md)." \
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+
+      # Sign provenance for the assets before they are published, so every
+      # published copy can be checked with `gh attestation verify`.
+      - name: Attest release provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/install.sh
+            ${{ runner.temp }}/devvm.tar.gz
+
+      - name: Publish the VM release
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --generate-notes \
+            --notes "Download install.sh and run it on the Linux host to install or upgrade to the latest stable release. To check build provenance before installing, see the [installation and migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
             install.sh devvm.tar.gz devvm.tar.gz.sha256
