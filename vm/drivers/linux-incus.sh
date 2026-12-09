@@ -121,7 +121,9 @@ ensure_project_nic() {
 # Incus merges profile devices and config into the instance. A local eth0 on
 # the right bridge is insufficient if a profile also supplies another NIC or a
 # share, or raw.* config (raw.qemu, raw.apparmor, ...) that Incus passes through
-# without listing it as a device.
+# without listing it as a device. Only raw.* passes arbitrary QEMU/AppArmor/LXC
+# input; other VM keys (security.*, limits.*) don't add a network path, and an
+# allowlist of every key would break across Incus versions.
 check_project_devices() {
   local net=$1 instance raw
   instance="$(incus list "$name" --format json | jq -c --arg name "$name" '[.[] | select(.name == $name)] | .[0] // empty')"
