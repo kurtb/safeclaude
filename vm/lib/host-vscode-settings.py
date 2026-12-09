@@ -1,10 +1,10 @@
 """Read-only check of host VS Code settings used for devvm Remote-SSH.
 
 Usage: host-vscode-settings.py USER_DIR...  (e.g. ~/.config/Code/User)
-Exit 0 when at least one profile sets every required value. This does not
-show which profile a connection uses or which accounts are signed in. The
-guest controls the VS Code server and its machine settings, so these are
-only checked on the host.
+Exit 0 when at least one profile sets every recommended default. This does
+not show which profile a connection uses or which accounts are signed in.
+Guest Remote and workspace settings override these host defaults, and the
+guest runs the VS Code server, so exit 0 is not a pass.
 """
 import json
 import os
@@ -103,7 +103,7 @@ def main(user_dirs):
             else:
                 good.append(label)
     for label in good:
-        print(f"      {label} sets all required values")
+        print(f"      {label} sets all recommended defaults")
     return 0 if good else 1
 
 

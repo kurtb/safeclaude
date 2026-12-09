@@ -38,7 +38,7 @@ class VSCodeSettingsTests(unittest.TestCase):
 
     def assertAdvisory(self, result, status):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"{status}  host VS Code Remote-SSH settings (advisory", result.stdout)
+        self.assertIn(f"{status}  host VS Code Remote-SSH defaults (advisory", result.stdout)
         self.assertNotIn("FAIL", result.stdout + result.stderr)
 
     def test_skips_without_vscode(self):
@@ -48,8 +48,11 @@ class VSCodeSettingsTests(unittest.TestCase):
         self.write("settings.json", REQUIRED)
         result = self.doctor()
         self.assertAdvisory(result, "INFO")
-        self.assertIn("profile 'Default' sets all required values", result.stdout)
+        self.assertIn("profile 'Default' sets all recommended defaults", result.stdout)
         self.assertIn("cannot tell which profile a connection uses", result.stdout)
+        self.assertIn("guest settings can override them", result.stdout)
+        self.assertIn("separate VS Code instance with no signed-in accounts", result.stdout)
+        self.assertNotIn("required values", result.stdout)
 
     def test_unconfigured_vscode_does_not_fail_doctor(self):
         self.write("settings.json", '{"remote.autoForwardPorts": false, "git.terminalAuthentication": true}')
@@ -66,7 +69,7 @@ class VSCodeSettingsTests(unittest.TestCase):
                    json.dumps({"userDataProfiles": [{"location": "-1a2b", "name": "devvm"}]}))
         result = self.doctor()
         self.assertAdvisory(result, "INFO")
-        self.assertIn("profile 'devvm' sets all required values", result.stdout)
+        self.assertIn("profile 'devvm' sets all recommended defaults", result.stdout)
         self.assertIn("profile 'Default' needs:", result.stdout)
 
     def test_separate_user_data_dir(self):
@@ -74,7 +77,7 @@ class VSCodeSettingsTests(unittest.TestCase):
         self.write("settings.json", REQUIRED)
         result = self.doctor()
         self.assertAdvisory(result, "INFO")
-        self.assertIn("devvm-vscode profile 'Default' sets all required values", result.stdout)
+        self.assertIn("devvm-vscode profile 'Default' sets all recommended defaults", result.stdout)
 
     def test_unparseable_settings_warn(self):
         self.write("settings.json", '{"remote.autoForwardPorts": false')

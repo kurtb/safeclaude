@@ -92,8 +92,10 @@ for you. For a private one the clone is skipped (not fatal): inside the VM run
 then `git clone`. Run `claude login` inside the VM as well.
 VS Code Remote-SSH is the exception you control: the host VS Code client can
 pass its own GitHub sign-in and port forwards to the guest. Connect from a
-separate VS Code user data directory with no accounts signed in and the
-[settings in the editor setup](QUICKSTART.md#vs-code-settings-for-devvm-hosts).
+separate VS Code user data directory with no accounts signed in, decline
+sign-in prompts while connected and close forwarded ports you didn't start.
+The [settings in the editor setup](QUICKSTART.md#vs-code-settings-for-devvm-hosts)
+are host defaults that code in the guest can override.
 
 ## Known limitations
 
@@ -184,7 +186,7 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |
 | `devvm restore LABEL` | Replace the disk with that snapshot. A running VM reboots. Its current network and sizing are preserved. |
-| `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH settings. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
+| `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH defaults, which the guest can override. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
 | `devvm help` | Show all commands. |
 
 New VMs default to 4 CPUs, 8 GiB of RAM and a 40 GiB root disk. For example,
