@@ -12,21 +12,29 @@ curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.
 
 Rerun the same command to upgrade the host. The script resolves the latest stable release, downloads its bundle and checks its SHA-256 checksum as your user. It then uses sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its host-configured trust settings.
 
-This command trusts the SafeClaude GitHub release and HTTPS. The bundle and checksum come from the same release. To inspect the script first, download `install.sh` from the [latest release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
+This command trusts the SafeClaude GitHub release and HTTPS. The bundle and checksum come from the same release, so the checksum detects corruption but not a replaced release. To check build provenance, see [Verify a release](#verify-a-release). To inspect the script first, download `install.sh` from the [latest release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
 Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
-To install a specific version, download **devvm.tar.gz** and **devvm.tar.gz.sha256** from that [GitHub release](https://github.com/kurtb/safeclaude/releases) and run:
-
-```bash
-sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
-```
-
-The checksum checks download integrity. The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`.
+To install a specific version, download **devvm.tar.gz** and **devvm.tar.gz.sha256** from that [GitHub release](https://github.com/kurtb/safeclaude/releases) and follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
 If your host requires the full `dnsmasq` package (for example, a DGX dashboard dependency), keep the package. Incus runs DNS and DHCP on its own bridges. If the standalone host service is unused, run `sudo systemctl mask --now dnsmasq.service` before installation. Keep it masked while using SafeClaude.
+
+### Verify a release
+
+Releases after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. The piped install doesn't check attestations.
+
+To verify a release before anything runs as root, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Download **devvm.tar.gz** and **devvm.tar.gz.sha256** from the release, then run:
+
+```bash
+gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
+  --signer-workflow kurtb/safeclaude/.github/workflows/release.yml --deny-self-hosted-runners &&
+  sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
+```
+
+Verification fails for a file the Release workflow didn't build, even when its checksum matches. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
 
 ## Start a project
 

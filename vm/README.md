@@ -152,7 +152,7 @@ For a release or isolation milestone:
 1. Review the candidate PR with Devin Review and address its findings. Record the reviewed commit and any deferred findings in Linear.
 2. Run the **VM checks** workflow manually for the full clean-guest and repeated guest-tool installation. Check the container, KVM and offline job results.
 3. For a deeper security review, request a Devin security scan of the candidate. Scope it to the privileged host installer, guest isolation, DNS, proxy, credential handling and release workflow. On subsequent releases, scan new commits against the approved baseline and review the dispositions before tagging.
-4. Publish the VM archive and checksum from main with the **Release** workflow. Use a major bump when changing the run model or removing a command.
+4. Publish the VM archive, checksum and build provenance attestations from main with the **Release** workflow. Use a major bump when changing the run model or removing a command.
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 
