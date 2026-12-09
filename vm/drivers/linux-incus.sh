@@ -118,18 +118,26 @@ ensure_project_nic() {
   incus config device set "$name" eth0 "network=$net"
 }
 
-# Incus merges profile devices into the instance. A local eth0 on the right
-# bridge is insufficient if a profile also supplies another NIC or a share.
+# Incus merges profile devices and config into the instance. A local eth0 on
+# the right bridge is insufficient if a profile also supplies another NIC or a
+# share, or raw.* config (raw.qemu, raw.apparmor, ...) that Incus passes through
+# without listing it as a device.
 check_project_devices() {
-  local net=$1
-  if ! incus list "$name" --format json | jq -e --arg name "$name" --arg net "$net" '
+  local net=$1 instance raw
+  instance="$(incus list "$name" --format json | jq -c --arg name "$name" '[.[] | select(.name == $name)] | .[0] // empty')"
+  if ! jq -e --arg net "$net" '
     def root_disk: .type == "disk" and .path == "/" and
       (.pool // "") != "" and (.source // "") == "";
-    .[] | select(.name == $name) | .expanded_devices |
+    .expanded_devices |
       .eth0.type == "nic" and .eth0.network == $net and
       ([.[] | select(.type != "none")] | length == 2 and any(.[]; root_disk))
-  ' >/dev/null; then
+  ' <<<"${instance:-null}" >/dev/null 2>&1; then
     echo "Expected one managed root disk and only the project NIC on $net. Inspect: incus config show $name --expanded" >&2
+    return 1
+  fi
+  raw="$(jq -r '.expanded_config // {} | keys[] | select(startswith("raw."))' <<<"$instance")" || return 1
+  if [[ -n $raw ]]; then
+    echo "$name has raw Incus config devvm cannot check: ${raw//$'\n'/, }. Remove it from the instance or its profiles. Inspect: incus config show $name --expanded" >&2
     return 1
   fi
 }
