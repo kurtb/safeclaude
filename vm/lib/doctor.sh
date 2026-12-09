@@ -92,8 +92,9 @@ check_proxy_config() {
 
 # Advisory only: VS Code user data does not show that Remote-SSH is in use,
 # so this never fails doctor. Remote-SSH gives guest code a channel to the
-# host VS Code client; report the host settings that hand it Git credentials
-# or forward its ports.
+# host VS Code client. Report the host defaults that stop Git credential
+# handoff and port forwarding; guest Remote and workspace settings override
+# them, so this is not a pass.
 check_vscode_settings() {
   local base="${XDG_CONFIG_HOME:-$HOME/.config}" app report
   local -a dirs=()
@@ -101,16 +102,19 @@ check_vscode_settings() {
     [ -d "$base/$app/User" ] && dirs+=("$base/$app/User")
   done
   if [ "${#dirs[@]}" = 0 ]; then
-    echo 'SKIP  host VS Code Remote-SSH settings (advisory; no VS Code user data found)'
+    echo 'SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)'
     return 0
   fi
   if report="$(/usr/bin/python3 -IB "$VMDIR/lib/host-vscode-settings.py" "${dirs[@]}" 2>&1)"; then
-    echo 'INFO  host VS Code Remote-SSH settings (advisory): a profile sets the required values'
+    echo 'INFO  host VS Code Remote-SSH defaults (advisory): a host profile sets them; guest settings can override them'
   else
-    echo 'WARN  host VS Code Remote-SSH settings (advisory): no profile sets the required values'
+    echo 'WARN  host VS Code Remote-SSH defaults (advisory): no host profile sets them'
   fi
   printf '%s\n' "$report"
-  echo '      Applies only to Remote-SSH. Doctor cannot tell which profile a connection uses or which accounts are signed in.'
+  echo '      Applies only to Remote-SSH. Code in the guest can override these defaults; doctor does not read guest settings.'
+  echo '      Host-side protection: connect from a separate VS Code instance with no signed-in accounts,'
+  echo '      decline sign-in prompts while connected and close forwarded ports you did not start.'
+  echo '      Doctor cannot tell which profile a connection uses or which accounts are signed in.'
   echo '      See QUICKSTART.md, "VS Code settings for devvm hosts".'
 }
 
@@ -136,7 +140,7 @@ cmd_doctor() {
     devvmbr0|"dvmp-${name##*-}") ;;
     *) echo "FAIL  $name is attached to an unexpected network: $net" >&2; return 1 ;;
   esac
-  doctor_check 'effective Incus devices limited to root disk and project NIC' check_project_devices "$net"
+  doctor_check 'effective Incus devices limited to root disk and project NIC, no raw.* config' check_project_devices "$net"
   doctor_check "host nftables enforcement ($net)" check_firewall "$net"
   expected_dns="$(build_raw_dnsmasq)" || return 1
   actual_dns="$(incus network get "$net" raw.dnsmasq)" || return 1

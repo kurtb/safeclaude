@@ -48,6 +48,15 @@ others don't:
      refused, so there is no second, IPv6 list of private ranges to get wrong.
    - There is **no list of allowed IPs**. Addresses are looked up per
      connection, so rotating CDN addresses need no refresh.
+   - **One project cannot use up the proxy.** Each source `/24` (one project
+     bridge) may hold at most 256 connections across both ports; more are
+     refused at connect time without a log line. A guest that opens more in
+     parallel sees connection resets. The HTTPS and HTTP frontends are capped
+     at 3072 and 1024 of the 4096 total, so neither port can starve the other;
+     a dozen projects at their cap together can still fill the HTTPS frontend.
+     Cleartext HTTP/2 gets one stream per connection, so it cannot multiply
+     upstream connections. Guests left on the legacy shared `devvmbr0` segment
+     share one quota until they are migrated.
 3. **`input` chain** — the guest can reach only DHCP/DNS/the proxy on the bridge
    IP, nothing else on the host (sshd, Incus API, resolvers on other host
    addresses, …).
@@ -71,7 +80,7 @@ it connected to: `journalctl -u devvm-proxy`.
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
-in-guest with `devvm shell`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. See the [editor setup](QUICKSTART.md#edit-from-the-host).
+in-guest with `devvm shell`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
 
 **The guest is a fresh dev machine.** A new VM boots **bare** — nothing is
 installed at boot, and `devvm` drops you into a root shell. Exit and run
@@ -89,11 +98,15 @@ toolchain is the project's job — give the repo a bootstrap command.
 **devvm never handles credentials.** Once setup has run, a public repo is cloned
 for you. For a private one the clone is skipped (not fatal): inside the VM run
 `gh-auth-setup` with a token scoped to what *that VM* should be able to do,
-then `git clone`. Run `claude login` inside the VM as well.
+then `git clone`. Run `claude login` inside the VM as well. If the host
+origin URL embeds credentials (`https://user:token@host/...`), `devvm up` warns
+and removes them before passing the URL to the driver or the guest.
 VS Code Remote-SSH is the exception you control: the host VS Code client can
 pass its own GitHub sign-in and port forwards to the guest. Connect from a
-separate VS Code user data directory with no accounts signed in and the
-[settings in the editor setup](QUICKSTART.md#vs-code-settings-for-devvm-hosts).
+separate VS Code user data directory with no accounts signed in, decline
+sign-in prompts while connected and close forwarded ports you didn't start.
+The [settings in the editor setup](QUICKSTART.md#vs-code-settings-for-devvm-hosts)
+are host defaults that code in the guest can override.
 
 ## Known limitations
 
@@ -145,7 +158,7 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 
 Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated tests use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 
-To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
+To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
 
 For a release or isolation milestone:
 
@@ -184,7 +197,7 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |
 | `devvm restore LABEL` | Replace the disk with that snapshot. A running VM reboots. Its current network and sizing are preserved. |
-| `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH settings. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
+| `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH defaults, which the guest can override. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
 | `devvm help` | Show all commands. |
 
 New VMs default to 4 CPUs, 8 GiB of RAM and a 40 GiB root disk. For example,

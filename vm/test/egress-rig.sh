@@ -5,6 +5,7 @@
 # inside a devvm guest, or a CI runner):
 #   - a bridge with the proxy IP on it            (Incus: the devvm bridge)
 #   - a network namespace on that bridge          (Incus: the guest VM)
+#   - a second namespace on a dvmp-* bridge       (Incus: another project's VM)
 #   - an allowlist-only dnsmasq on the bridge IP  (Incus: its own dnsmasq + raw.dnsmasq)
 #   - the REAL host/install-egress.sh + lib/host-egress.sh + proxy/haproxy.cfg
 #
@@ -13,6 +14,7 @@
 #
 #   sudo vm/test/egress-rig.sh up        # build it (re-run to re-apply after edits)
 #   sudo vm/test/egress-rig.sh run CMD   # run CMD as the "guest"
+#   sudo vm/test/egress-rig.sh run2 CMD  # run CMD as a guest of another project
 #   sudo vm/test/egress-rig.sh down      # remove everything it made
 #
 # Uses its own names/subnet so it can't collide with a real devvm bridge.
@@ -31,6 +33,11 @@ GUEST_IP="${RIG_GUEST_IP:-10.99.0.2}"
 RIG_V6="${RIG_V6:-fd00:99::1}"
 RIG_HOSTPUB="${RIG_HOSTPUB:-192.0.9.1}"
 NS=devvmrig
+# A second project: its own dvmp-* bridge and /24, like a per-project Incus bridge.
+NET2="${RIG_NET2:-dvmp-00000099}"
+GW2="${RIG_GW2:-10.98.0.1}"
+GUEST2_IP="${RIG_GUEST2_IP:-10.98.0.2}"
+NS2=devvmrig2
 RUN=/run/devvm-rig
 MARK=/usr/local/lib/devvm/.egress-rig     # "this install belongs to the rig"
 # Where the rig's dnsmasq forwards allowlisted names. Production uses 1.1.1.1;
@@ -90,7 +97,9 @@ down() {
   if [ -e "$RUN/made-local" ]; then rm -f /etc/devvm/allowlist.local; fi
   systemctl disable --now devvm-proxy.service >/dev/null 2>&1 || true
   ip netns del "$NS" 2>/dev/null || true
+  ip netns del "$NS2" 2>/dev/null || true
   ip link del "$DEVVM_NET" 2>/dev/null || true
+  ip link del "$NET2" 2>/dev/null || true
   nft delete table bridge devvm 2>/dev/null || true
   nft delete table inet devvm 2>/dev/null || true
   rm -f /etc/devvm/firewall.nft /etc/systemd/system/devvm-proxy.service /etc/devvm/haproxy.cfg /etc/devvm/allowed-domains /etc/devvm/bogons
@@ -130,6 +139,21 @@ up() {
     ip -n "$NS" route add default via "$DEVVM_PROXY_IP"
   fi
   echo "nameserver $DEVVM_PROXY_IP" > "/etc/netns/$NS/resolv.conf"
+  if ! ip link show "$NET2" >/dev/null 2>&1; then
+    ip link add "$NET2" type bridge
+    ip addr add "$GW2/24" dev "$NET2"
+    ip link set "$NET2" up
+  fi
+  if ! ip netns list | grep -qw "$NS2"; then
+    ip netns add "$NS2"
+    ip link add rigveth2 type veth peer name rigveth3
+    ip link set rigveth2 master "$NET2" up
+    ip link set rigveth3 netns "$NS2"
+    ip -n "$NS2" addr add "$GUEST2_IP/24" dev rigveth3
+    ip -n "$NS2" link set rigveth3 up
+    ip -n "$NS2" link set lo up
+    ip -n "$NS2" route add default via "$GW2"
+  fi
 
   # Install the egress files root-owned, exactly as on a real host.
   "$VM/host/install-egress.sh" >/dev/null
@@ -185,5 +209,6 @@ case "${1:-}" in
   up)   up ;;
   down) down ;;
   run)  shift; exec ip netns exec "$NS" "$@" ;;
-  *) echo "usage: $0 up | down | run CMD..." >&2; exit 1 ;;
+  run2) shift; exec ip netns exec "$NS2" "$@" ;;
+  *) echo "usage: $0 up | down | run CMD... | run2 CMD..." >&2; exit 1 ;;
 esac
