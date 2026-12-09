@@ -55,9 +55,16 @@ def clean(apply):
     vm_urls = {f"/1.0/instances/{name}?{urlencode({'project': project})}" for name in vms}
     if project == "default":
         vm_urls.update(f"/1.0/instances/{name}" for name in vms)
-    bridges = {name: net for name, net in networks.items()
-               if bridge_owner(net) and net["project"] == project
-               and vm_urls.issuperset(net["used_by"] or [])}
+    bridges = {}
+    for name, net in networks.items():
+        owner = bridge_owner(net)
+        if not owner or not vm_urls.issuperset(net["used_by"] or []):
+            continue
+        # Projects with features.networks=false inherit default's networks.
+        # Only claim an inherited bridge while its owning VM proves the link.
+        if net["project"] == project or (net["project"] == "default" and owner in vms
+                                         and vm_network(vms[owner], networks) == name):
+            bridges[name] = net
 
     print(f"SafeClaude cleanup in local:{project}", flush=True)
     for name in sorted(vms):
@@ -82,11 +89,12 @@ def clean(apply):
             raise ValueError(f"VM {name} changed during cleanup; rerun devvm clean")
         subprocess.run(["incus", "delete", "--force", f"local:{name}", "--project", project], check=True)
     for name, net in sorted(bridges.items()):
-        current = read_resource(project, f"networks/{name}")
-        if (bridge_owner(current) != bridge_owner(net) or current["project"] != project
+        network_project = net["project"]
+        current = read_resource(network_project, f"networks/{name}")
+        if (bridge_owner(current) != bridge_owner(net) or current["project"] != network_project
                 or current["used_by"]):
             raise ValueError(f"bridge {name} changed or is still in use; rerun devvm clean")
-        subprocess.run(["incus", "network", "delete", f"local:{name}", "--project", project], check=True)
+        subprocess.run(["incus", "network", "delete", f"local:{name}", "--project", network_project], check=True)
 
 
 if __name__ == "__main__":

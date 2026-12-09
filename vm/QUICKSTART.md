@@ -224,6 +224,8 @@ To start over across SafeClaude VMs, run `devvm clean` on the host from any dire
 
 Cleanup identifies an existing VM by its generated name and its project NIC on the matching owner-tagged bridge. Legacy VMs use the original `devvmbr0` bridge. Containers and unrelated instances are excluded. The shared bridge, host services, allowlist settings and Incus storage remain available for the next `devvm up`.
 
+If your Incus project inherits networks from `default`, cleanup removes a dedicated bridge there only when its owning VM is in the current project. If an interrupted cleanup leaves a detached bridge, preview cleanup in the network's owning project to see it.
+
 ## Learning without KVM/nested virt
 
 On a disposable Ubuntu host with the CLI installed and Incus initialized, run

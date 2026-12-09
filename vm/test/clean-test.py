@@ -27,6 +27,7 @@ def bridge(name, owner=None, users=(), project="default"):
 
 class CleanupTests(unittest.TestCase):
     def setUp(self):
+        self.project = "default"
         self.name = "devvm-test-aabb1234"
         self.net = "dvmp-aabb1234"
         self.legacy = "devvm-old-deadbeef"
@@ -45,12 +46,12 @@ class CleanupTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
         self.output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        stack.enter_context(patch.object(clean.subprocess, "check_output", return_value="default\n"))
+        stack.enter_context(patch.object(clean.subprocess, "check_output", side_effect=lambda *a, **kw: self.project))
         stack.enter_context(patch.object(clean, "read_resource", side_effect=self.read))
         self.run_incus = stack.enter_context(patch.object(clean.subprocess, "run", side_effect=self.delete))
 
     def read(self, project, path):
-        self.assertEqual(project, "default")
+        self.assertIn(project, {self.project, "default"} if path.startswith("networks/") else {self.project})
         resource, _, name = path.partition("/")
         group = {"networks": self.nets, "instances": self.instances}[resource]
         return copy.deepcopy(group[name] if name else list(group.values()))
@@ -59,17 +60,20 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(check)
         verb, option, target = args[1:4]
         self.assertTrue(target.startswith("local:"))
-        self.assertEqual(args[4:], ["--project", "default"])
         name = target.removeprefix("local:")
         if verb == "delete":
+            self.assertEqual(args[4:], ["--project", self.project])
             self.assertEqual(option, "--force")
             del self.instances[name]
             for net in self.nets.values():
                 ref = f"/1.0/instances/{name}"
+                if self.project != "default":
+                    ref += f"?project={self.project}"
                 if ref in net["used_by"]:
                     net["used_by"].remove(ref)
         else:
             self.assertEqual((verb, option), ("network", "delete"))
+            self.assertEqual(args[4:], ["--project", self.nets[name]["project"]])
             self.assertFalse(self.nets[name]["used_by"])
             del self.nets[name]
 
@@ -88,6 +92,14 @@ class CleanupTests(unittest.TestCase):
         self.run_incus.reset_mock()
         clean.clean(True)
         self.run_incus.assert_not_called()
+
+    def test_inherited_bridge_requires_its_owner_in_current_project(self):
+        self.project = "sandbox"
+        self.nets[self.net]["used_by"] = [f"/1.0/instances/{self.name}?project=sandbox"]
+        clean.clean(True)
+        self.assertNotIn(self.name, self.instances)
+        self.assertNotIn(self.net, self.nets)
+        self.assertIn(self.orphan, self.nets)
 
     def test_replaced_instance_stops_deletion(self):
         def read(project, path):
