@@ -27,15 +27,18 @@ while true; do
   case "$status" in
     completed) break ;;
     waiting|pending|running) sleep 30 ;;
-    *) echo "Release stopped. Scan status: $status" >&2; exit 1 ;;
+    failed|cancelled) echo "Release stopped. Scan $status." >&2; exit 1 ;;
+    *) echo "Unexpected scan status '$status'. Check the scan link above." >&2; exit 1 ;;
   esac
 done
 
 # One result is enough to block the release. The scan page has the full inventory.
 findings=$(request --retry 3 --get --data-urlencode "scan_id=$scan" \
   --data-urlencode 'status=open' --data-urlencode 'first=1' "$api/findings")
-if ! jq -se 'length == 1 and (.[0] | (.items | type == "array" and length == 0) and
-    ((.has_next_page // false) == false) and ((.total // 0) == 0))' <<< "$findings" >/dev/null; then
+# Reject malformed pages as well as findings. The API may omit total or send null.
+if ! jq -se 'length == 1 and (.[0] | .items == [] and
+    (.has_next_page == false or (has("has_next_page") | not)) and
+    .end_cursor == null and (.total == null or .total == 0))' <<< "$findings" >/dev/null; then
   echo "Release stopped. Could not confirm zero open findings for $GITHUB_SHA. See the scan above." >&2
   exit 1
 fi
