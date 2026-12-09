@@ -138,6 +138,7 @@ echo "One project cannot take every proxy connection"
 # a ClientHello, so the holder fills its project's quota without any traffic.
 # The proxy may accept queued connections in any order, so count, not rank.
 cap="$(sed -n 's/.*sc0_conn_cur gt \([0-9][0-9]*\).*/\1/p' /etc/devvm/haproxy.cfg | head -n1)"
+[ -n "$cap" ] || { echo "no per-project cap (sc0_conn_cur gt N) in /etc/devvm/haproxy.cfg" >&2; exit 1; }
 held="$(mktemp -d)"
 g python3 -c 'import os,socket,sys,time
 cap,d=int(sys.argv[1]),sys.argv[2]
@@ -151,17 +152,17 @@ time.sleep(1)
 open(d+"/first","w").write(str(sum(map(is_open,conns))))
 end=time.monotonic()+15
 while not os.path.exists(d+"/done") and time.monotonic()<end: time.sleep(0.05)
-open(d+"/held","w").write(str(sum(map(is_open,conns))))' "${cap:-0}" "$held" 2>/dev/null & holder=$!
-for _ in $(seq 50); do [ -e "$held/first" ] && break; sleep 0.1; done
+open(d+"/held","w").write(str(sum(map(is_open,conns))))' "$cap" "$held" 2>/dev/null & holder=$!
+for _ in $(seq 100); do [ -e "$held/first" ] && break; sleep 0.1; done
 other="$("$RIG" run2 curl --cacert /run/devvm-rig/cert -sS -o /dev/null --max-time 3 -w '%{http_code}' \
   --resolve allowed.test:443:1.2.3.4 https://allowed.test/ 2>/dev/null)"
 touch "$held/done"; wait "$holder"
-if [ "$(cat "$held/first" 2>/dev/null)" = "${cap:-x}" ]; then ok "of $((${cap:-0}+1)) connections from one project, only the cap of ${cap:-?} stay open"
-else bad "a connection over the per-project cap" "$(cat "$held/first" 2>/dev/null || echo '?') of $((${cap:-0}+1)) open, expected ${cap:-?}"; fi
+if [ "$(cat "$held/first" 2>/dev/null)" = "$cap" ]; then ok "of $((cap+1)) connections from one project, only the cap of $cap stay open"
+else bad "a connection over the per-project cap" "$(cat "$held/first" 2>/dev/null || echo '?') of $((cap+1)) open, expected $cap"; fi
 if [ "${other:-000}" = 200 ]; then ok "another project still connects while the first is at its cap"
 else bad "another project while the first is at its cap" "expected HTTP 200, got ${other:-000}"; fi
-if [ "$(cat "$held/held" 2>/dev/null)" = "${cap:-x}" ]; then ok "the capped project's connections stayed open throughout"
-else bad "the capped project's connections stayed open" "$(cat "$held/held" 2>/dev/null || echo '?')/${cap:-?} open; the check above may prove nothing"; fi
+if [ "$(cat "$held/held" 2>/dev/null)" = "$cap" ]; then ok "the capped project's connections stayed open throughout"
+else bad "the capped project's connections stayed open" "$(cat "$held/held" 2>/dev/null || echo '?')/$cap open; the check above may prove nothing"; fi
 rm -rf "$held"; sleep 1
 expect "the first project connects again once it drops them"   200 https://allowed.test/
 
