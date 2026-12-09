@@ -133,6 +133,40 @@ expect "and the removed host is refused by the proxy"          blocked --resolve
 if DEVVM_NET=x DEVVM_PROXY_DNS=127.0.0.1:5399 bash -c 'rm -f /usr/local/lib/devvm/.egress-rig; /usr/local/lib/devvm/host-egress.sh' >/dev/null 2>&1; then bad "DEVVM_PROXY_DNS outside the rig" "accepted"; else ok "DEVVM_PROXY_DNS is refused outside the rig"; fi
 touch /usr/local/lib/devvm/.egress-rig
 
+echo "One project cannot take every proxy connection"
+# Idle connections to the HTTPS port count while the proxy waits up to 5s for
+# a ClientHello, so the holder fills its project's quota without any traffic.
+cap="$(sed -n 's/.*sc0_conn_cur gt \([0-9][0-9]*\).*/\1/p' /etc/devvm/haproxy.cfg | head -n1)"
+held="$(mktemp -d)"
+g python3 -c 'import os,socket,sys,time
+cap,d=int(sys.argv[1]),sys.argv[2]
+held=[socket.create_connection(("1.2.3.4",443),timeout=3) for _ in range(cap)]
+extra=socket.create_connection(("1.2.3.4",443),timeout=2)
+try: refused=extra.recv(1)==b""
+except ConnectionResetError: refused=True
+except socket.timeout: refused=False
+open(d+"/extra","w").write("refused" if refused else "accepted")
+end=time.monotonic()+15
+while not os.path.exists(d+"/done") and time.monotonic()<end: time.sleep(0.05)
+for s in held: s.setblocking(False)
+def is_open(s):
+  try: return s.recv(1)!=b""
+  except BlockingIOError: return True
+  except OSError: return False
+open(d+"/held","w").write(str(sum(map(is_open,held))))' "${cap:-0}" "$held" 2>/dev/null & holder=$!
+for _ in $(seq 50); do [ -e "$held/extra" ] && break; sleep 0.1; done
+other="$("$RIG" run2 curl --cacert /run/devvm-rig/cert -sS -o /dev/null --max-time 3 -w '%{http_code}' \
+  --resolve allowed.test:443:1.2.3.4 https://allowed.test/ 2>/dev/null)"
+touch "$held/done"; wait "$holder"
+if [ "$(cat "$held/extra" 2>/dev/null)" = refused ]; then ok "a project's connection over the cap of ${cap:-?} is refused"
+else bad "a connection over the per-project cap" "got: $(cat "$held/extra" 2>/dev/null || echo 'holder failed')"; fi
+if [ "${other:-000}" = 200 ]; then ok "another project still connects while the first is at its cap"
+else bad "another project while the first is at its cap" "expected HTTP 200, got ${other:-000}"; fi
+if [ "$(cat "$held/held" 2>/dev/null)" = "${cap:-x}" ]; then ok "the capped project's connections stayed open throughout"
+else bad "the capped project's connections stayed open" "$(cat "$held/held" 2>/dev/null || echo '?')/${cap:-?} open; the checks above may prove nothing"; fi
+rm -rf "$held"; sleep 1
+expect "the first project connects again once it drops them"   200 https://allowed.test/
+
 echo "Fails closed"
 systemctl stop devvm-proxy.service
 expect "with the proxy stopped, an allowed host is unreachable" blocked https://allowed.test/
