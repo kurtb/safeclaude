@@ -48,6 +48,23 @@ _devvm_name() {
   _devvm_sanitize "$slug" "$(_devvm_hash "$ident")"
 }
 
+# Print a Git origin URL without credentials in its authority (http(s)
+# userinfo, or user:password@ on other schemes), so they never reach a driver's
+# argv. Uses no external command. As in git and curl (RFC 3986), the first
+# unencoded / ? or # ends the authority.
+_devvm_origin_url() {
+  local url="$1" scheme rest auth
+  if [[ $url =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    auth="${rest%%[/?#]*}"
+    if [[ $auth == *@* ]] && [[ $scheme == [Hh][Tt][Tt][Pp]://* || $scheme == [Hh][Tt][Tt][Pp][Ss]://* || ${auth%@*} == *:* ]]; then
+      echo "devvm: removed credentials from the origin URL before using it. Keep Git tokens in a credential helper, not in the remote URL." >&2
+      url="$scheme${auth##*@}${rest:${#auth}}"
+    fi
+  fi
+  printf '%s' "$url"
+}
+
 _devvm_help() {
   cat <<'HELP'
 Usage: devvm [COMMAND] [--name PROJECT]
@@ -72,6 +89,7 @@ Usage: devvm [COMMAND] [--name PROJECT]
 By default the current directory identifies the VM. Use the same --name on later
 commands to select a named VM. For a new VM, set DEVVM_CPUS (default 4),
 DEVVM_MEMORY (8GiB) or DEVVM_DISK (40GiB). Existing VMs keep their sizing.
+cp pull refuses guest files over DEVVM_CP_MAX bytes (default 1073741824).
 With the installed CLI, set DEVVM_CHECKOUT to a safeclaude checkout for
 doctor to compare its base allowlist against the installed one.
 HELP
@@ -217,6 +235,7 @@ devvm() (
   # Clone-only: hand the driver the repo to clone (empty => guest starts bare).
   if [ "$verb" = up ]; then
     repo="$(git -C "$PWD" remote get-url origin 2>/dev/null || true)"
+    repo="$(_devvm_origin_url "$repo")"
     "$drv" ensure "$name" "$repo" "$_DEVVM_HERE" || return
     verb=shell
   fi

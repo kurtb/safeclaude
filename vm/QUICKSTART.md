@@ -32,6 +32,19 @@ sudo usermod -aG incus-admin "$USER"
 
 To upgrade the host later, rerun the same command. To inspect the installer first, download `install.sh` from the [latest GitHub release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. Both paths trust GitHub release contents over HTTPS and resolve the latest stable version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
+Releases published after v1.2.0 carry GitHub build provenance attestations, which the piped install doesn't check. Verification fails for v1.2.0 and older releases. The checksum comes from the same release, so it detects corruption but not a replaced release. To verify a release before anything runs as root, download `devvm.tar.gz` and `devvm.tar.gz.sha256` from it and run, with a signed-in [GitHub CLI](https://cli.github.com/):
+
+```bash
+tag=vX.Y.Z   # the release you downloaded
+commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
+  gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
+    --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
+    --deny-self-hosted-runners &&
+  sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
+```
+
+Set `tag` to the release you downloaded. `--source-digest` binds the bundle to that tag's commit, so an older signed bundle fails. Run the same `gh attestation verify` command on a downloaded `install.sh` before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum. See [Verify a release](../README.md#verify-a-release).
+
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
@@ -45,7 +58,7 @@ cd ~/path/to/your-project      # a git repo; a public https origin is cloned ins
 devvm                          # create network+VM (first run), apply egress, boot, shell in (bare VM, root)
 ```
 
-The driver creates a dedicated bridge and subnet for the project, configures its DNS allowlist, and initializes the VM stopped. Before starting the VM it checks that the effective devices, including those inherited from Incus profiles, consist of one managed root disk and the project NIC. It then applies the host firewall and proxy. A fresh VM opens a root shell.
+The driver creates a dedicated bridge and subnet for the project, configures its DNS allowlist, and initializes the VM stopped. Before starting the VM it checks that the effective devices, including those inherited from Incus profiles, consist of one managed root disk and the project NIC, and that the effective config has no `raw.*` keys such as `raw.qemu` or `raw.apparmor`. It then applies the host firewall and proxy. A fresh VM opens a root shell.
 
 Exit that shell and run the installed guest setup from the host:
 
@@ -192,7 +205,7 @@ Remote-SSH runs the VS Code server inside the guest, so code in the VM can talk 
 code --user-data-dir ~/.config/devvm-vscode --extensions-dir ~/.config/devvm-vscode/extensions
 ```
 
-In that instance, check that the **Accounts** menu lists no accounts. Decline any sign-in prompt while you're connected to a VM. Set these values in its user settings (Command Palette, then **Preferences: Open User Settings (JSON)**, which opens `~/.config/devvm-vscode/User/settings.json`):
+In that instance, check that the **Accounts** menu lists no accounts. Set these defaults in its user settings (Command Palette, then **Preferences: Open User Settings (JSON)**, which opens `~/.config/devvm-vscode/User/settings.json`):
 
 ```jsonc
 {
@@ -203,9 +216,15 @@ In that instance, check that the **Accounts** menu lists no accounts. Decline an
 }
 ```
 
-Set them on the host, not in Remote settings, because the guest controls the remote machine's settings. Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line about these values. It never fails on them, and it can't tell which instance or profile a connection uses or which accounts are signed in. Only the instance you actually connect from counts. In a guest terminal, `GIT_ASKPASS` and `VSCODE_GIT_IPC_HANDLE` should be unset. Forward a guest port only when you started it yourself, and close it in the **Ports** view when you are done. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
+These values are defaults, not enforcement. While you're connected, VS Code applies the guest's Remote settings and the clone's `.vscode/settings.json` after your user settings, and the Git and GitHub extensions that read the `git.*` and `github.*` values run in the VS Code server inside the guest. Code in the VM can override any of them. Treat the guest as untrusted and rely on what stays on the host side:
 
-For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH.
+- Connect only from the separate instance, with no accounts signed in. Then the host has no stored sign-in for the guest to take.
+- Decline every sign-in, Git credential or account prompt while you're connected to a VM.
+- Forward a guest port only when you started it yourself. Close any port you didn't start in the **Ports** view, and close each port you started when you're done.
+
+Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line that reports only whether a host profile sets these defaults. It never fails on them, doesn't read guest settings, and can't tell which instance or profile a connection uses or which accounts are signed in. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
+
+For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 
 ## Optional cloud tools
 

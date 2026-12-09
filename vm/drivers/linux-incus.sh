@@ -118,18 +118,31 @@ ensure_project_nic() {
   incus config device set "$name" eth0 "network=$net"
 }
 
-# Incus merges profile devices into the instance. A local eth0 on the right
-# bridge is insufficient if a profile also supplies another NIC or a share.
+# Incus merges profile devices and config into the instance. A local eth0 on
+# the right bridge is insufficient if a profile also supplies another NIC or a
+# share, or raw.* config (raw.qemu, raw.apparmor, ...) that Incus passes through
+# without listing it as a device. Only raw.* passes arbitrary QEMU/AppArmor/LXC
+# input; other VM keys (security.*, limits.*) don't add a network path, and an
+# allowlist of every key would break across Incus versions.
 check_project_devices() {
-  local net=$1
-  if ! incus list "$name" --format json | jq -e --arg name "$name" --arg net "$net" '
+  local net=$1 instance raw
+  instance="$(incus list "$name" --format json | jq -c --arg name "$name" '[.[] | select(.name == $name)] | .[0] // empty')"
+  if ! jq -e --arg net "$net" '
     def root_disk: .type == "disk" and .path == "/" and
       (.pool // "") != "" and (.source // "") == "";
-    .[] | select(.name == $name) | .expanded_devices |
+    .expanded_devices |
       .eth0.type == "nic" and .eth0.network == $net and
       ([.[] | select(.type != "none")] | length == 2 and any(.[]; root_disk))
-  ' >/dev/null; then
+  ' <<<"${instance:-null}" >/dev/null 2>&1; then
     echo "Expected one managed root disk and only the project NIC on $net. Inspect: incus config show $name --expanded" >&2
+    return 1
+  fi
+  if ! raw="$(jq -er '.expanded_config | objects | [keys[] | select(startswith("raw."))] | join(", ")' <<<"$instance")"; then
+    echo "Could not read the effective config of $name. Inspect: incus config show $name --expanded" >&2
+    return 1
+  fi
+  if [[ -n $raw ]]; then
+    echo "$name has raw Incus config devvm cannot check: $raw. Remove it from the instance or its profiles. Inspect: incus config show $name --expanded" >&2
     return 1
   fi
 }
@@ -177,7 +190,7 @@ clone_repo() {
     *) echo "origin '$repo' is not https://; skipping clone (use the HTTPS URL)." >&2; return 0 ;;
   esac
   # Strip any embedded userinfo (user:token@host) so creds don't reach the guest/argv.
-  repo="$(printf '%s' "$repo" | sed -E 's#^https://[^/@]*@#https://#')"
+  repo="$(printf '%s' "$repo" | sed -E 's#^https://[^/?\#]*@#https://#')"
   local base; base="$(basename "${repo%.git}")"
   [[ "$base" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$base" != . ] && [ "$base" != .. ] \
     || { echo "refusing odd repo dir name derived from origin: '$base'" >&2; return 1; }
