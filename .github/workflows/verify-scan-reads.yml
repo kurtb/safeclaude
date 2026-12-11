@@ -11,22 +11,24 @@ jobs:
     steps:
       - name: Check service identity and read an existing SafeClaude scan
         env:
-          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID || secrets.DEVIN_ORG_ID }}
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
         shell: bash
         run: |
           set -euo pipefail
           : "${DEVIN_API_KEY:?Missing DEVIN_API_KEY secret}"
-          : "${DEVIN_ORG_ID:?Missing DEVIN_ORG_ID variable}"
-          [[ $DEVIN_ORG_ID =~ ^org-[a-zA-Z0-9-]+$ ]]
 
           read_api() {
             curl --silent --show-error --fail --connect-timeout 15 --max-time 60 \
               --header @- "$@" <<< "Authorization: Bearer $DEVIN_API_KEY"
           }
           echo 'Checking service-user authentication'
-          read_api https://api.devin.ai/v3/self |
-            jq -e --arg org "$DEVIN_ORG_ID" '.principal_type == "service_user" and .org_id == $org' >/dev/null
+          identity=$(read_api https://api.devin.ai/v3/self)
+          jq -e '.principal_type == "service_user"' <<< "$identity" >/dev/null
+          echo 'Authenticated as a service user'
+          : "${DEVIN_ORG_ID:?Missing DEVIN_ORG_ID variable or secret}"
+          [[ $DEVIN_ORG_ID =~ ^org-[a-zA-Z0-9-]+$ ]]
+          jq -e '.org_id == env.DEVIN_ORG_ID' <<< "$identity" >/dev/null
           echo 'Service user matches configured organization'
           api="https://api.devin.ai/v3/organizations/$DEVIN_ORG_ID/code-scans"
           scan='scan-4a8f143e2a7046a0a031692b91332a1b'
