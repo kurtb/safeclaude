@@ -1,0 +1,53 @@
+name: Verify Devin release scan reads
+on:
+  push:
+    branches: [devin/1797032770-verify-release-scan]
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check service identity and read an existing SafeClaude scan
+        env:
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${DEVIN_API_KEY:?Missing DEVIN_API_KEY secret}"
+          : "${DEVIN_ORG_ID:?Missing DEVIN_ORG_ID variable}"
+          [[ $DEVIN_ORG_ID =~ ^org-[a-zA-Z0-9-]+$ ]]
+
+          read_api() {
+            curl --silent --show-error --fail --connect-timeout 15 --max-time 60 \
+              --header @- "$@" <<< "Authorization: Bearer $DEVIN_API_KEY"
+          }
+          echo 'Checking service-user authentication'
+          read_api https://api.devin.ai/v3/self |
+            jq -e --arg org "$DEVIN_ORG_ID" '.principal_type == "service_user" and .org_id == $org' >/dev/null
+          echo 'Service user matches configured organization'
+          api="https://api.devin.ai/v3/organizations/$DEVIN_ORG_ID/code-scans"
+          scan='scan-4a8f143e2a7046a0a031692b91332a1b'
+          read_api "$api/$scan" |
+            jq -e --arg id "$scan" --arg repo "$GITHUB_REPOSITORY" \
+              '.scan_id == $id and .repo_name == $repo and .scan_type == "security" and .status == "completed"' >/dev/null
+          echo 'Completed SafeClaude scan verified'
+          findings() {
+            read_api --get --data-urlencode "scan_id=$scan" --data-urlencode "status=$1" \
+              --data-urlencode 'first=1' "${@:2}" "$api/findings"
+          }
+          findings open | jq -e --arg id "$scan" \
+            '(.items | length) == 1 and .items[0].scan_id == $id and .items[0].status == "open"
+             and .items[0].severity == "low"' >/dev/null
+          echo 'Open filter returned the expected low finding'
+          findings resolved | jq -e --arg id "$scan" \
+            '(.items | length) == 1 and .items[0].scan_id == $id and .items[0].status == "resolved"
+             and .has_next_page == true and (.end_cursor | type) == "string"' >/dev/null
+          echo 'Resolved filter and one-item pagination verified'
+          findings open --data-urlencode severity=critical |
+            jq -se 'length == 1 and (.[0] | .items == [] and
+              (.has_next_page == false or (has("has_next_page") | not)) and
+              .end_cursor == null and (.total == null or .total == 0))' >/dev/null
+          echo 'Empty page passed the release gate predicate'
