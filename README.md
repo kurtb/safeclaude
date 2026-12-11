@@ -68,7 +68,9 @@ The [v0.5.0 documentation](https://github.com/kurtb/safeclaude/tree/v0.5.0) cove
 
 ## Publishing a release
 
-Before running **Release** on `main`, create a dedicated Devin service user in the organization connected to this repository. Grant `UseCodeScans` and `ViewCodeScans` at the organization level. Limit repository access to SafeClaude where granular grants are available. In this repository's GitHub Actions settings, set the variable `DEVIN_ORG_ID` and store the service user's key as the secret `DEVIN_API_KEY`. [Devin Code Scans API](https://docs.devin.ai/api-reference/v3/code-scans/triggering-code-scans)
+Before running **Release** on `main`, create a dedicated Devin service user in the organization connected to this repository. Grant `UseCodeScans` and `ViewCodeScans` at the organization level. Limit repository access to SafeClaude where granular grants are available. [Devin Code Scans API](https://docs.devin.ai/api-reference/v3/code-scans/triggering-code-scans)
+
+In this repository's GitHub Actions settings, store the service user's key as the secret `DEVIN_API_KEY`. Set `DEVIN_ORG_ID` to the organization ID as either a variable or a secret. A nonempty variable takes precedence.
 
 Each dispatch sends the repository name and commit SHA to Devin Security, which reads the code at that commit through the Git integration. The workflow logs the scan link and waits up to three hours. Every release, including a hotfix, requires a completed scan with zero open findings across all severities.
 
