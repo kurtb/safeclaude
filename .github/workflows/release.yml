@@ -18,7 +18,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  security-scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Scan the release commit with Devin Security
+        env:
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
+        run: bash ci/release-scan.sh
+
   release:
+    needs: security-scan
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
