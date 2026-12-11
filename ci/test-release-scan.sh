@@ -11,6 +11,7 @@ export PATH="$tmp:$PATH"
 cat > "$tmp/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+touch "${0%/*}/requested"
 read -r header
 [[ $header == "Authorization: Bearer fixture" ]]
 api="https://api.devin.ai/v3/organizations/org-example/code-scans"
@@ -56,5 +57,17 @@ for status in failed cancelled awaiting_user_input unknown; do
 done
 blocked env POLL_ID=scan-other
 blocked env SCAN_TYPE=performance
+rm "$tmp/requested"
 blocked env -u DEVIN_API_KEY
+blocked env -u DEVIN_ORG_ID
+blocked env DEVIN_ORG_ID=invalid
+[[ ! -e $tmp/requested ]]
+
+# Advance Bash's clock after the first running response without waiting in CI.
+if POLL_ONCE="$tmp/timeout" bash -c 'sleep() { SECONDS=10500; }; source "$1"' \
+    bash "$ci/release-scan.sh" >"$tmp/log" 2>&1; then
+  echo "Release unexpectedly permitted after timeout" >&2
+  exit 1
+fi
+grep -q 'Release stopped after 175 minutes' "$tmp/log"
 echo "Release scan gate tests passed."
