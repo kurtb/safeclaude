@@ -128,6 +128,7 @@ cmd_doctor() {
   else
     doctor_check "installed base allowlist matches $checkout" cmp -s "$checkout" "$installed"
   fi
+  doctor_check 'standalone dnsmasq absent, or inactive and (disabled or masked)' check_host_dnsmasq
   doctor_check 'dedicated HAProxy service active' systemctl is-active --quiet devvm-proxy.service
   doctor_check 'HTTP and HTTPS proxy listeners' proxy_listening
   doctor_check 'by-name proxy policy matches the installed template' check_proxy_config

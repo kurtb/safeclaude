@@ -20,7 +20,7 @@ To install a specific version, download **devvm.tar.gz** and **devvm.tar.gz.sha2
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
-If your host requires the full `dnsmasq` package (for example, a DGX dashboard dependency), keep the package. Incus runs DNS and DHCP on its own bridges. If the standalone host service is unused, run `sudo systemctl mask --now dnsmasq.service` before installation. Keep it masked while using SafeClaude.
+If a vendor package such as DGX Dashboard requires `dnsmasq`, keep it installed. Leave an inactive, disabled `dnsmasq.service` as it is. SafeClaude also accepts an inactive, persistently masked service. Incus runs its own DNS and DHCP processes on the VM bridges. If you rely on the standalone service, see the [host prerequisites](vm/QUICKSTART.md#phase-0--host-prerequisites-one-time) before installing.
 
 ### Verify a release
 
