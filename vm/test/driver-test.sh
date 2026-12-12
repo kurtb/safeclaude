@@ -28,6 +28,10 @@ case "$1" in
     esac ;;
   info) test -e /run/name && { cat /run/state; } ;;
   init) echo "$3" > /run/name; echo 'Status: STOPPED' > /run/state ;;
+  remote) [[ $2 == get-default ]] && echo local ;;
+  image)
+    [[ $2 == list ]] || exit 2
+    if [[ -f /run/base-image ]]; then cat /run/base-image; else echo '[]'; fi ;;
   config) [[ $2 == device && $3 == get && $5 == eth0 && $6 == network ]] && cat /run/net ;;
   list)
     jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" \
@@ -41,7 +45,7 @@ case "$1" in
        | if $config[0] == "missing" then del(.expanded_config) else . end]' ;;
   start) echo 'Status: RUNNING' > /run/state ;;
   stop) echo 'Status: STOPPED' > /run/state ;;
-  delete) rm /run/state ;;
+  delete) rm /run/name /run/state ;;
   exec) [[ $* != *'id -u dev'* ]] ;;
   *) exit 2 ;;
 esac
@@ -93,3 +97,26 @@ awk '/^apply installed egress$/{apply=NR} /^start /{start=NR} END{exit !(apply &
 grep -Fx "stop $name" incus-calls
 grep -Fx "delete -f $name" incus-calls
 [[ ! -f $(cat net) ]]
+
+alias=safeclaude-base-ubuntu-24.04-v1
+fingerprint=$(printf '%064d' 1)
+jq -n --arg alias "$alias" --arg fingerprint "$fingerprint" '
+  [{type: "virtual-machine", public: false, $fingerprint, aliases: [{name: $alias}],
+     properties: {"devvm.base": $alias}}]' > base-image
+: > incus-calls
+"$cli" up --name prepared
+grep -F "init local:$fingerprint " incus-calls
+: > incus-calls
+"$cli" up --name prepared
+if grep -Eq '^(init |image list )' incus-calls; then exit 1; fi
+"$cli" rm --name prepared
+
+jq '.[0].public = true' base-image > public-image
+mv public-image base-image
+: > incus-calls
+"$cli" up --name public-image
+grep -F 'init images:ubuntu/24.04/cloud ' incus-calls
+"$cli" rm --name public-image
+if "$cli" rebuild-image --name prepared; then exit 1; fi
+if "$cli" rebuild-image; then exit 1; fi  # Refuse to replace an unrelated alias.
+if grep -Eq '^(publish |query )' incus-calls; then exit 1; fi

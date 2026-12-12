@@ -6,7 +6,7 @@
 # Strongest of the OS drivers. No host filesystem is mounted (clone-only), and
 # all egress is enforced host-side where guest-root can't reach it. Edit the
 # in-VM clone via devvm shell, SSH over Incus, or explicit file copies.
-# New VMs boot bare. devvm upgrade installs the guest base.
+# New VMs use a prepared local base image when available, otherwise boot bare.
 #
 # Verbs (from ../devvm.sh):  ensure <name> <repo> <vmdir> | shell | stop | rm
 #                            | refresh (re-apply the allowlist; no VM touched)
@@ -16,6 +16,7 @@
 set -euo pipefail
 verb="${1:?}"; name="${2:?}"; repo="${3:-}"; VMDIR="${4:?}"
 IMAGE="images:ubuntu/24.04/cloud"
+BASE_ALIAS="safeclaude-base-ubuntu-24.04-v1"
 NET="devvmbr0"
 
 need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1; }; }
@@ -80,14 +81,18 @@ ensure_project_network() {
   raw="$(build_raw_dnsmasq)" || return 1
   if ! incus network show "$net" >/dev/null 2>&1; then
     # Incus selects a free subnet from its IPv4 pool and persists the choice.
-    incus network create "$net" ipv4.address=auto ipv4.nat=false ipv4.firewall=false \
-      ipv6.address=none dns.mode=none "user.devvm.owner=$name" "raw.dnsmasq=$raw" ||
+    create_project_network "$net" "$raw" ||
       incus network show "$net" >/dev/null
   fi
   [[ $(incus network get "$net" user.devvm.owner) == "$name" ]] || {
     echo "bridge $net is owned by another project" >&2; return 1;
   }
   incus network set "$net" "raw.dnsmasq=$raw"
+}
+
+create_project_network() {
+  incus network create "$1" ipv4.address=auto ipv4.nat=false ipv4.firewall=false \
+    ipv6.address=none dns.mode=none "user.devvm.owner=$name" "raw.dnsmasq=$2"
 }
 
 refresh_project_dns() {
@@ -144,6 +149,7 @@ check_project_devices() {
     echo "$name has raw Incus config devvm cannot check: $raw. Remove it from the instance or its profiles. Inspect: incus config show $name --expanded" >&2
     return 1
   fi
+  prepared_image="$(jq -r '.config["image.devvm.base"] // ""' <<<"$instance")"
 }
 
 remove_project() {
@@ -158,12 +164,30 @@ remove_project() {
   fi
 }
 
+local_base_image() {
+  incus image list local: "$BASE_ALIAS" --format json |
+    jq -c --arg alias "$BASE_ALIAS" '.[] | select(any(.aliases[]?; .name == $alias))'
+}
+
+base_fingerprint() {
+  jq -r --arg alias "$BASE_ALIAS" '
+    select(.type == "virtual-machine" and .public == false and .properties["devvm.base"] == $alias)
+    | .fingerprint | select(test("^[0-9a-f]{64}$"))
+  ' <<<"$1"
+}
+
 create_if_absent() {
   incus info "$name" >/dev/null 2>&1 && return 0
+  local image="$IMAGE" base fingerprint
+  if [[ $(incus remote get-default) == local ]]; then
+    base="$(local_base_image)"
+    fingerprint="$(base_fingerprint "$base")"
+    if [[ -n $fingerprint ]]; then image="local:$fingerprint"; fi
+  fi
   echo "Creating $name (stopped) ..."
   # init (not launch) so egress is enforced before first boot. CLONE-ONLY: no
   # disk device, so the host FS is never reachable from the guest.
-  incus init "$IMAGE" "$name" --vm \
+  incus init "$image" "$name" --vm \
     -c "limits.cpu=${DEVVM_CPUS:-4}" -c "limits.memory=${DEVVM_MEMORY:-8GiB}" \
     -d "root,size=${DEVVM_DISK:-40GiB}" -c boot.autostart=false \
     --network "$1"
@@ -248,16 +272,15 @@ start_with_egress() {
 
 cmd_ensure() {
   start_with_egress
-  # Nothing is installed at boot: a new VM is a bare machine. Say how to set it up.
+  if [[ $prepared_image == "$BASE_ALIAS" ]]; then
+    incus exec "$name" -T -- timeout 120 cloud-init status --wait
+  fi
   [ "$(guest_user)" = dev ] \
     || echo "NOTE: $name is a bare VM (root shell). Exit and run devvm upgrade from this project on the host to install the base setup." >&2
   clone_repo
 }
 
-cmd_upgrade() {
-  need
-  incus info "$name" >/dev/null                  # upgrade only an existing instance
-  start_with_egress
+install_guest_base() {
   # Stage only named distribution files; never copy a project clone or host
   # environment. Keep companion scripts next to guest-setup as in a checkout.
   local files=(guest-setup.sh)
@@ -269,7 +292,87 @@ cmd_upgrade() {
     tar -xf - -C "$stage"
     bash "$stage/guest-setup.sh"
   '
+}
 
+cmd_rebuild_image() (
+  need
+  [[ $(incus remote get-default) == local ]] || {
+    echo "devvm rebuild-image requires the local Incus remote." >&2; return 1;
+  }
+  local previous old pool nonce net raw project result fingerprint payload
+  local vm_created=false net_created=false
+  previous="$(local_base_image)"
+  old="$(base_fingerprint "$previous")"
+  if [[ -n $previous && -z $old ]]; then
+    echo "Refusing to replace an unrelated image at $BASE_ALIAS." >&2
+    return 1
+  fi
+  pool="$(incus profile device get default root pool)"
+  [[ -n $pool ]] || { echo "The default Incus profile needs a managed root storage pool." >&2; return 1; }
+  nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  name="dvmbase-build-$nonce-${nonce:0:8}"
+  net="$(project_bridge)"
+  cleanup_builder() {
+    local rc=$?
+    trap - EXIT
+    if "$vm_created"; then incus delete -f "$name" || rc=1; fi
+    if "$net_created"; then incus network delete "$net" || rc=1; fi
+    exit "$rc"
+  }
+  trap cleanup_builder EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  ensure_network
+  raw="$(build_raw_dnsmasq)"
+  create_project_network "$net" "$raw"
+  net_created=true
+  # Use the pool, not the profile: no host devices, cloud-init data or secrets.
+  incus init "$IMAGE" "$name" --vm --no-profiles --storage "$pool" --network "$net" \
+    -d root,size=10GiB -c limits.cpu=2 -c limits.memory=3GiB -c boot.autostart=false </dev/null
+  vm_created=true
+  check_project_devices "$net"
+  apply_egress
+  check_host_dnsmasq
+  incus start "$name"
+  wait_agent
+  incus exec "$name" -T -- timeout 120 cloud-init status --wait
+  install_guest_base
+
+  incus exec "$name" -T -- bash -se <<'GUEST'
+systemctl stop docker.socket docker.service containerd.service systemd-random-seed.service
+rm -rf /var/lib/docker /var/lib/containerd
+rm -f /etc/docker/key.json /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
+apt-get clean
+cloud-init clean --logs --seed --machine-id
+# The agent's certificates live on the instance config drive, not the guest disk.
+# Incus creates a new drive for each VM initialized from the image.
+GUEST
+  incus stop "$name" --timeout 120
+  result="$(LC_ALL=C incus publish "$name" local: --quiet "devvm.base=$BASE_ALIAS" \
+    "description=SafeClaude Ubuntu 24.04 base")"
+  fingerprint="${result##* }"
+  [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] || {
+    echo "Could not read the published image fingerprint: $result" >&2; return 1;
+  }
+  if [[ -z $old ]]; then
+    incus image alias create "local:$BASE_ALIAS" "$fingerprint"
+  else
+    # Retarget in one operation; never remove the last usable alias on failure.
+    project="$(incus project get-current local: | jq -sRr 'rtrimstr("\n") | @uri')"
+    payload="$(jq -cn --arg target "$fingerprint" '{target: $target}')"
+    incus query -X PATCH -d "$payload" "local:/1.0/images/aliases/$BASE_ALIAS?project=$project"
+    echo "Previous image retained at $old."
+  fi
+  echo "New project VMs will use $BASE_ALIAS ($fingerprint)."
+)
+
+cmd_upgrade() {
+  need
+  incus info "$name" >/dev/null                  # upgrade only an existing instance
+  start_with_egress
+  install_guest_base
   # Setup's idempotent install steps skip an existing Docker or Claude. Bring
   # those forward too, preserving the locally installed Docker package family.
   incus exec "$name" -T -- bash -se <<'GUEST'
@@ -304,6 +407,7 @@ case "$verb" in
   shell)  cmd_shell ;;
   list)   need; incus list 'devvm-' type=virtual-machine -c ns --format compact ;;
   upgrade) cmd_upgrade ;;
+  rebuild-image) cmd_rebuild_image ;;
   snapshot) need; incus snapshot create "$name" "${5:?missing snapshot label}" </dev/null ;;
   restore)
     need

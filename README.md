@@ -43,15 +43,15 @@ After installing the host upgrade, run `devvm allow --refresh` to apply the new 
 
 ## Start a project
 
-From the **host**, in the project's Git checkout:
+On the **host**, build the local base image once to skip guest setup on each new VM:
 
 ```bash
-devvm            # first boot opens a bare guest shell
-exit             # back on the host
-devvm upgrade    # install the dev user, GitHub CLI, Docker and Claude Code
-devvm doctor     # check the guest tools, firewall, DNS and proxy
-devvm            # clone a public HTTPS origin and enter the guest as dev
+devvm rebuild-image
+cd ~/path/to/your-project
+devvm                  # clone a public HTTPS origin and enter the guest as dev
 ```
+
+The private image contains only the base tools and never comes from a project VM. Rebuild it to update new VMs; existing VMs are unchanged. Without a prepared image, `devvm` opens a bare root shell: exit, run `devvm upgrade` on the host, then run `devvm` again. Run `devvm doctor` on the host to check the tools and network.
 
 Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 
