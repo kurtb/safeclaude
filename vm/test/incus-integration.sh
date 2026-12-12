@@ -98,9 +98,16 @@ if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
 fi
 if [[ $mode == vm ]]; then
   alias=safeclaude-base-ubuntu-24.04-v1
+  prepared_fingerprint() {
+    incus image list "$alias" --format json | jq -er --arg alias "$alias" '
+      .[] | select(any(.aliases[]?; .name == $alias) and .public == false) | .fingerprint'
+  }
   devvm rebuild-image
-  base=$(incus image list "$alias" --format json | jq -er --arg alias "$alias" '
-    .[] | select(any(.aliases[]?; .name == $alias) and .public == false) | .fingerprint')
+  previous=$(prepared_fingerprint)
+  devvm rebuild-image
+  base=$(prepared_fingerprint)
+  [[ $previous != "$base" ]]
+  incus image info "$previous" >/dev/null
   [[ -z $(incus list '^dvmbase-build-' --format csv -c n) ]]
   incus network list --format json | jq -e '
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
@@ -121,6 +128,8 @@ test -z "$(ls -A /home/dev/workspace)"
 test ! -e /home/dev/.config/gh/hosts.yml
 test ! -e /home/dev/.claude/.credentials.json
 test ! -e /etc/ssh/devvm_authorized_keys
+test ! -e /root/.bash_history
+test ! -e /home/dev/.bash_history
 cat /etc/machine-id
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}'
 sha256sum /run/incus_agent/agent.crt | cut -d' ' -f1

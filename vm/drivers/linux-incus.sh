@@ -19,6 +19,7 @@ IMAGE="images:ubuntu/24.04/cloud"
 BASE_ALIAS="safeclaude-base-ubuntu-24.04-v1"
 BASE_DISK="10GiB"
 NET="devvmbr0"
+prepared_image=""
 
 need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1; }; }
 
@@ -188,9 +189,12 @@ create_if_absent() {
   incus info "$name" >/dev/null 2>&1 && return 0
   local image="$IMAGE" disk="${DEVVM_DISK:-40GiB}" base fingerprint
   if [[ $(incus remote get-default) == local ]] && fits_base_disk "$disk"; then
-    base="$(local_base_image)"
-    fingerprint="$(base_fingerprint "$base")"
-    if [[ -n $fingerprint ]]; then image="local:$fingerprint"; fi
+    if base="$(local_base_image)"; then
+      fingerprint="$(base_fingerprint "$base")"
+      if [[ -n $fingerprint ]]; then image="local:$fingerprint"; fi
+    else
+      echo "Could not read the local base image; using bare Ubuntu." >&2
+    fi
   fi
   echo "Creating $name (stopped) ..."
   # init (not launch) so egress is enforced before first boot. CLONE-ONLY: no
@@ -249,6 +253,15 @@ wait_agent() {
   return 1
 }
 
+wait_cloud_init() {
+  local rc
+  incus exec "$name" -T -- timeout 120 cloud-init status --wait || {
+    rc=$?
+    echo "cloud-init did not finish cleanly for $name (exit $rc). Inspect: incus exec $name -- cloud-init status --long" >&2
+    return "$rc"
+  }
+}
+
 # Re-apply the allowlist to DNS + the proxy + the nft rules. Touches no VM, so
 # running guests pick the change up live.
 apply_egress() {
@@ -281,7 +294,7 @@ start_with_egress() {
 cmd_ensure() {
   start_with_egress
   if [[ $prepared_image == "$BASE_ALIAS" ]]; then
-    incus exec "$name" -T -- timeout 120 cloud-init status --wait
+    wait_cloud_init
   fi
   [ "$(guest_user)" = dev ] \
     || echo "NOTE: $name is a bare VM (root shell). Exit and run devvm upgrade from this project on the host to install the base setup." >&2
@@ -318,6 +331,7 @@ cmd_rebuild_image() (
   pool="$(incus profile device get default root pool)"
   [[ -n $pool ]] || { echo "The default Incus profile needs a managed root storage pool." >&2; return 1; }
   nonce="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  # Use the same bridge naming and device checks as a project VM.
   name="dvmbase-build-$nonce-${nonce:0:8}"
   net="$(project_bridge)"
   cleanup_builder() {
@@ -345,13 +359,14 @@ cmd_rebuild_image() (
   check_host_dnsmasq
   incus start "$name"
   wait_agent
-  incus exec "$name" -T -- timeout 120 cloud-init status --wait
+  wait_cloud_init
   install_guest_base
 
   incus exec "$name" -T -- bash -se <<'GUEST'
 systemctl stop docker.socket docker.service containerd.service systemd-random-seed.service
 rm -rf /var/lib/docker /var/lib/containerd
 rm -f /etc/docker/key.json /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
+rm -f /root/.bash_history /home/dev/.bash_history
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 cloud-init clean --logs --seed --machine-id
