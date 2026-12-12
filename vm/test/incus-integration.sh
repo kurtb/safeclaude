@@ -97,12 +97,21 @@ GUEST
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
   "$root/vm/test/editor-test.sh" "$name"
-  marker=/var/tmp/devvm-restore-test
-  printf 'before\n' | incus exec "$name" -T -- tee "$marker" >/dev/null
+  marker=/root/devvm-restore-test
+  assert_restore_marker() {
+    printf '%s\n' "$1" | incus exec "$name" -T -- cmp - "$marker"
+  }
+  write_restore_marker() {
+    printf '%s\n' "$1" | incus exec "$name" -T -- tee "$marker" >/dev/null
+    # A running disk-only snapshot cannot capture unflushed guest writes.
+    incus exec "$name" -T -- sync -f "$marker"
+    assert_restore_marker "$1"
+  }
+  write_restore_marker 'before snapshot'
   devvm snapshot restore-check
-  printf 'after\n' | incus exec "$name" -T -- tee "$marker" >/dev/null
+  write_restore_marker 'after snapshot'
   devvm restore restore-check
-  [[ $(incus exec "$name" -T -- cat "$marker") == before ]]
+  assert_restore_marker 'before snapshot'
   [[ $(incus config device get "$name" eth0 network) == "$net" ]]
   incus exec "$name" -T -- rm "$marker"
   incus snapshot delete "$name" restore-check
