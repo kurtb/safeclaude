@@ -17,6 +17,7 @@ set -euo pipefail
 verb="${1:?}"; name="${2:?}"; repo="${3:-}"; VMDIR="${4:?}"
 IMAGE="images:ubuntu/24.04/cloud"
 BASE_ALIAS="safeclaude-base-ubuntu-24.04-v1"
+BASE_DISK="10GiB"
 NET="devvmbr0"
 
 need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1; }; }
@@ -176,10 +177,17 @@ base_fingerprint() {
   ' <<<"$1"
 }
 
+fits_base_disk() {
+  local size=${1/%kB/KB} requested minimum
+  requested="$(numfmt --from=auto --suffix=B "${size/% bytes/B}" 2>/dev/null)" || return 1
+  minimum="$(numfmt --from=auto --suffix=B "$BASE_DISK")"
+  [ "${requested%B}" -ge "${minimum%B}" ] 2>/dev/null
+}
+
 create_if_absent() {
   incus info "$name" >/dev/null 2>&1 && return 0
-  local image="$IMAGE" base fingerprint
-  if [[ $(incus remote get-default) == local ]]; then
+  local image="$IMAGE" disk="${DEVVM_DISK:-40GiB}" base fingerprint
+  if [[ $(incus remote get-default) == local ]] && fits_base_disk "$disk"; then
     base="$(local_base_image)"
     fingerprint="$(base_fingerprint "$base")"
     if [[ -n $fingerprint ]]; then image="local:$fingerprint"; fi
@@ -189,7 +197,7 @@ create_if_absent() {
   # disk device, so the host FS is never reachable from the guest.
   incus init "$image" "$name" --vm \
     -c "limits.cpu=${DEVVM_CPUS:-4}" -c "limits.memory=${DEVVM_MEMORY:-8GiB}" \
-    -d "root,size=${DEVVM_DISK:-40GiB}" -c boot.autostart=false \
+    -d "root,size=$disk" -c boot.autostart=false \
     --network "$1"
   # Project VMs remain stopped until requested. The firewall unit also
   # protects a guest started directly through Incus after a host reboot.
@@ -330,7 +338,7 @@ cmd_rebuild_image() (
   net_created=true
   # Use the pool, not the profile: no host devices, cloud-init data or secrets.
   incus init "$IMAGE" "$name" --vm --no-profiles --storage "$pool" --network "$net" \
-    -d root,size=10GiB -c limits.cpu=2 -c limits.memory=3GiB -c boot.autostart=false </dev/null
+    -d "root,size=$BASE_DISK" -c limits.cpu=2 -c limits.memory=3GiB -c boot.autostart=false </dev/null
   vm_created=true
   check_project_devices "$net"
   apply_egress

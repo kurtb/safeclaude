@@ -111,6 +111,17 @@ grep -F "init local:$fingerprint " incus-calls
 if grep -Eq '^(init |image list )' incus-calls; then exit 1; fi
 "$cli" rm --name prepared
 
+for disk in 9GiB 10GB; do
+  : > incus-calls
+  DEVVM_DISK=$disk "$cli" up --name small-disk
+  grep -F 'init images:ubuntu/24.04/cloud ' incus-calls | grep -F "root,size=$disk"
+  "$cli" rm --name small-disk
+done
+: > incus-calls
+DEVVM_DISK=10240MiB "$cli" up --name minimum-disk
+grep -F "init local:$fingerprint " incus-calls | grep -F 'root,size=10240MiB'
+"$cli" rm --name minimum-disk
+
 jq '.[0].public = true' base-image > public-image
 mv public-image base-image
 : > incus-calls
