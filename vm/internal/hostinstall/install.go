@@ -74,18 +74,17 @@ func (i *installer) runHost(args []string) int {
 		return 1
 	}
 	if err := i.install(mode); err != nil {
+		// A bare child exit has already had its diagnostics forwarded.
+		if _, reported := err.(*exec.ExitError); !reported {
+			fmt.Fprintln(i.stderr, err)
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			// A child's own diagnostics were already forwarded.
-			if err != exit {
-				fmt.Fprintln(i.stderr, err)
-			}
 			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 				return 128 + int(status.Signal())
 			}
 			return exit.ExitCode()
 		}
-		fmt.Fprintln(i.stderr, err)
 		return 1
 	}
 	return 0
@@ -132,11 +131,8 @@ func (i *installer) output(name string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func (i *installer) installFile(src, dest, mode string) error {
-	return i.command("install", "-T", "-o", "root", "-g", "root", "-m", mode, "--", src, dest)
-}
-
-func (i *installer) replaceExecutable(src, dest string) (err error) {
+func (i *installer) installFile(src, dest, mode string) (err error) {
+	// Same-directory staging keeps published files intact even if interrupted.
 	work, err := os.MkdirTemp(filepath.Dir(dest), ".devvm-install-")
 	if err != nil {
 		return fmt.Errorf("stage %s: %w", dest, err)
@@ -147,7 +143,7 @@ func (i *installer) replaceExecutable(src, dest string) (err error) {
 		}
 	}()
 	staged := filepath.Join(work, filepath.Base(dest))
-	if err := i.installFile(src, staged, "0755"); err != nil {
+	if err := i.command("install", "-T", "-o", "root", "-g", "root", "-m", mode, "--", src, staged); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, dest); err != nil {
