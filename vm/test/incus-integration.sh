@@ -113,6 +113,51 @@ fi
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Project resources survived removal" >&2; exit 1
 fi
+if [[ $mode == vm ]]; then
+  alias=safeclaude-base-ubuntu-24.04-v1
+  prepared_fingerprint() {
+    incus image list "$alias" --format json | jq -er --arg alias "$alias" '
+      .[] | select(any(.aliases[]?; .name == $alias) and .public == false) | .fingerprint'
+  }
+  devvm rebuild-image
+  previous=$(prepared_fingerprint)
+  devvm rebuild-image
+  base=$(prepared_fingerprint)
+  [[ $previous != "$base" ]]
+  incus image info "$previous" >/dev/null
+  [[ -z $(incus list '^dvmbase-build-' --format csv -c n) ]]
+  incus network list --format json | jq -e '
+    all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
+  git remote remove origin
+  # Measure consecutive fresh instances on the same runner, pool and image.
+  for clone in {1..5}; do
+    (
+      label="$name-$clone"
+      guest=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "$label")
+      trap 'devvm rm --name "$label"' EXIT
+      SECONDS=0
+      devvm up --name "$label" </dev/null
+      [[ $(incus config get "$guest" volatile.base_image) == "$base" ]]
+      [[ $(incus config device get "$guest" eth0 network) == "dvmp-${guest##*-}" ]]
+      incus exec "$guest" -T -- timeout 60 bash -se >"$project/$clone.ids" <<'GUEST'
+su - dev -c 'git --version && gh --version && claude --version' >&2
+test -z "$(ls -A /home/dev/workspace)"
+test ! -e /home/dev/.config/gh/hosts.yml
+test ! -e /home/dev/.claude/.credentials.json
+test ! -e /etc/ssh/devvm_authorized_keys
+test ! -e /root/.bash_history
+test ! -e /home/dev/.bash_history
+cat /etc/machine-id
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}'
+sha256sum /run/incus_agent/agent.crt | cut -d' ' -f1
+while ! docker info --format '{{.ID}}' 2>/dev/null; do sleep 1; done
+GUEST
+      echo "Prepared $clone project VM usable in $SECONDS seconds (no repository clone)."
+    )
+  done
+  paste "$project"/{1..5}.ids |
+    awk 'NF != 5 { bad=1 } { for (i=1; i<=NF; i++) if (seen[NR, $i]++) bad=1 } END { exit (bad || NR != 4) }'
+fi
 # The stock nftables.service flushes the whole ruleset on each of these.
 # Its devvm drop-in must put the same guest firewall back every time.
 for family in inet bridge; do nft -s list table "$family" devvm >"$project/fw-$family"; done

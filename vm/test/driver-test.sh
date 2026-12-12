@@ -27,12 +27,18 @@ case "$1" in
       *) exit 2 ;;
     esac ;;
   info) test -e /run/name && { cat /run/state; } ;;
-  init) echo "$3" > /run/name; echo 'Status: STOPPED' > /run/state ;;
+  init) echo "$3" > /run/name; echo 'Status: STOPPED' > /run/state; echo "$2" > /run/image ;;
+  remote) [[ $2 == get-default ]] && echo local ;;
+  image)
+    [[ $2 == list ]] || exit 2
+    [[ ! -f /run/fail-image-list ]] || exit 1
+    if [[ -f /run/base-image ]]; then cat /run/base-image; else echo '[]'; fi ;;
   config) [[ $2 == device && $3 == get && $5 == eth0 && $6 == network ]] && cat /run/net ;;
   list)
-    jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" \
+    jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" --arg image "$(cat /run/image)" \
       --slurpfile extra /run/extra-device --slurpfile config /run/extra-config '
       [{ $name, profiles: ["default"],
+         config: (if $image | startswith("local:") then {"image.devvm.base": "safeclaude-base-ubuntu-24.04-v1"} else {} end),
          expanded_config: (if ($config[0] | type) == "object"
                            then {"limits.cpu": "4", "boot.autostart": "false"} + $config[0]
                            else $config[0] end),
@@ -41,8 +47,10 @@ case "$1" in
        | if $config[0] == "missing" then del(.expanded_config) else . end]' ;;
   start) echo 'Status: RUNNING' > /run/state ;;
   stop) echo 'Status: STOPPED' > /run/state ;;
-  delete) rm /run/state ;;
-  exec) [[ $* != *'id -u dev'* ]] ;;
+  delete) rm /run/name /run/state ;;
+  exec)
+    if [[ $* == *'cloud-init status --wait'* && -f /run/fail-cloud-init ]]; then exit 2; fi
+    [[ $* != *'id -u dev'* ]] ;;
   *) exit 2 ;;
 esac
 INCUS
@@ -93,6 +101,54 @@ awk '/^apply installed egress$/{apply=NR} /^start /{start=NR} END{exit !(apply &
 grep -Fx "stop $name" incus-calls
 grep -Fx "delete -f $name" incus-calls
 [[ ! -f $(cat net) ]]
+
+alias=safeclaude-base-ubuntu-24.04-v1
+fingerprint=$(printf '%064d' 1)
+jq -n --arg alias "$alias" --arg fingerprint "$fingerprint" '
+  [{type: "virtual-machine", public: false, $fingerprint, aliases: [{name: $alias}],
+     properties: {"devvm.base": $alias}}]' > base-image
+: > incus-calls
+"$cli" up --name prepared
+grep -F "init local:$fingerprint " incus-calls
+grep -F 'cloud-init status --wait' incus-calls
+touch fail-cloud-init
+rc=0
+"$cli" up --name prepared 2>up-error || rc=$?
+[[ $rc == 2 ]]
+grep -F 'cloud-init did not finish cleanly' up-error
+rm fail-cloud-init
+: > incus-calls
+"$cli" up --name prepared
+if grep -Eq '^(init |image list )' incus-calls; then exit 1; fi
+"$cli" rm --name prepared
+
+for disk in 9GiB 10GB; do
+  : > incus-calls
+  DEVVM_DISK=$disk "$cli" up --name small-disk
+  grep -F 'init images:ubuntu/24.04/cloud ' incus-calls | grep -F "root,size=$disk"
+  "$cli" rm --name small-disk
+done
+: > incus-calls
+DEVVM_DISK=10240MiB "$cli" up --name minimum-disk
+grep -F "init local:$fingerprint " incus-calls | grep -F 'root,size=10240MiB'
+"$cli" rm --name minimum-disk
+
+touch fail-image-list
+: > incus-calls
+"$cli" up --name image-list-error
+grep -F 'init images:ubuntu/24.04/cloud ' incus-calls
+"$cli" rm --name image-list-error
+rm fail-image-list
+
+jq '.[0].public = true' base-image > public-image
+mv public-image base-image
+: > incus-calls
+"$cli" up --name public-image
+grep -F 'init images:ubuntu/24.04/cloud ' incus-calls
+"$cli" rm --name public-image
+if "$cli" rebuild-image --name prepared; then exit 1; fi
+if "$cli" rebuild-image; then exit 1; fi  # Refuse to replace an unrelated alias.
+if grep -Eq '^(publish |query )' incus-calls; then exit 1; fi
 
 (
   source "$vm/lib/doctor.sh"

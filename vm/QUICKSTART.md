@@ -55,15 +55,22 @@ Use `./vm/install-host.sh --check` for a read-only check against local APT metad
 ## Phase 2 — boot a project VM
 
 ```bash
+devvm rebuild-image             # optional, once per Incus project that holds its own images
 cd ~/path/to/your-project      # your Git checkout
-devvm                          # create network+VM (first run), apply egress, boot, shell in (bare VM, root)
+devvm                          # create network+VM (first run), apply egress, boot and enter
 ```
 
-The driver creates a dedicated bridge and subnet for the project, configures its DNS allowlist, and initializes the VM stopped. Before starting the VM it checks that the effective devices, including those inherited from Incus profiles, consist of one managed root disk and the project NIC, and that the effective config has no `raw.*` keys such as `raw.qemu` or `raw.apparmor`. It then applies the host firewall and proxy. A fresh VM opens a root shell.
+The driver creates a dedicated bridge and subnet for the project, configures its DNS allowlist, and initializes the VM stopped. Before starting the VM it checks that the effective devices, including those inherited from Incus profiles, consist of one managed root disk and the project NIC, and that the effective config has no `raw.*` keys such as `raw.qemu` or `raw.apparmor`. It then applies the host firewall and proxy.
+
+`devvm rebuild-image` starts a disposable Ubuntu VM under the same egress policy, without inheriting the default profile. It installs git, `gh`, Docker, Claude Code and the `dev` user, then clears first-boot state so each VM gets its own identities. It never reads an existing guest or clones the current repo. The build takes a few minutes; new project VMs then boot without running installers. Timing still depends on storage, boot and the size of your repo.
+
+The image stays private on the local Incus server at `safeclaude-base-ubuntu-24.04-v1`. The tools are current as of the build; check the creation date with `incus image info safeclaude-base-ubuntu-24.04-v1` and rebuild periodically. Run one build at a time. Rebuilding leaves existing VMs and old image fingerprints intact. Old images use disk space: review them with `incus image list` and remove unused fingerprints with `incus image delete FINGERPRINT`. To go back to bare first boots, remove only the alias with `incus image alias delete safeclaude-base-ubuntu-24.04-v1`.
+
+If the host crashes during a build, look for a leftover `dvmbase-build-*` VM in `incus list`. After confirming no build is running, remove only that VM and its bridge: read the bridge with `incus config device get VM eth0 network`, check that `incus network get BRIDGE user.devvm.owner` shows that VM, then run `incus delete -f VM` and `incus network delete BRIDGE`.
 
 The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
 
-Exit that shell and run the installed guest setup from the host:
+Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. Exit it and run the installed guest setup from the host:
 
 ```bash
 devvm upgrade
@@ -80,6 +87,8 @@ and opens a shell as `dev`. Use the same command for your next session.
 
 `devvm up` is another spelling of `devvm`. Use `devvm shell` only if you want to
 attach to a running VM without starting it or cloning the repo.
+If Incus's guest agent times out during a cold boot, check `incus list` and retry
+`devvm up` on the same VM.
 
 ## Phase 3 — verify the boundary (do this before trusting it)
 

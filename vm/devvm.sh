@@ -80,6 +80,7 @@ With no command, create or start the project's VM and enter a shell.
   snapshot LABEL     Save a disk snapshot
   restore LABEL      Replace the VM disk with a snapshot (reboots a running VM)
   upgrade            Start the existing VM and update its base setup
+  rebuild-image      Build a private local base image for new VMs
   doctor             Check host enforcement, guest tools and allowlisted HTTPS
   ssh-config         Print an SSH config for the running guest
   cp push HOST_FILE /GUEST_FILE   Copy a single file into the guest
@@ -219,6 +220,10 @@ devvm() (
   verb="${1:-up}"
   if [ "$#" -gt 0 ]; then shift; fi
   case "$verb" in
+    rebuild-image)
+      if [[ -n $raw || $# -ne 0 ]]; then
+        echo "usage: devvm rebuild-image" >&2; return 2
+      fi ;;
     clean)
       if [[ -n $raw || $# -gt 1 || ( $# -eq 1 && $1 != --yes ) ]]; then
         echo "usage: devvm clean [--yes]" >&2; return 2

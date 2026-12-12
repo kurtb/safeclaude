@@ -14,7 +14,7 @@ that can be shared.
 | Shared (all OS) | Per-OS driver |
 |---|---|
 | `allowlist.conf` — egress allowlist (domain names) | `drivers/linux-incus.sh` (implemented) |
-| `guest-setup.sh` — base guest setup, invoked by `devvm upgrade` | `drivers/darwin-lima.sh` (stub) |
+| `guest-setup.sh` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
 | `test/` — local rig + boundary tests for the egress stack (no Incus needed) | `drivers/windows-wsl2.sh` (stub) |
 | `guest-tools.sh` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
 | `lib/host-egress.sh` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
@@ -85,8 +85,9 @@ Clone-only: `devvm` reads the current folder's git remote and the guest clones i
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
 in-guest with `devvm`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
 
-**The guest is a fresh dev machine.** A new VM boots **bare** — nothing is
-installed at boot, and `devvm` drops you into a root shell. Exit and run
+**The guest is a fresh dev machine.** If you've built a private local base image
+with `devvm rebuild-image`, new VMs start with the base tools installed. Without
+an image, a new VM boots bare and opens a root shell. Exit and run
 `devvm upgrade` on the host to apply [`guest-setup.sh`](guest-setup.sh)
 inside the VM (see [`QUICKSTART.md`](QUICKSTART.md)). It runs in the foreground and
 installs only what every project needs (git, `gh`, Docker, Claude Code) and
@@ -201,6 +202,7 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 | `devvm list` | List project VMs and their state. |
 | `devvm stats` | Show per-VM and total CPU and RAM allocations and host usage for SafeClaude VMs in the current local Incus project. |
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
+| `devvm rebuild-image` | Build or replace the private local base image for new VMs; takes no project name. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |
 | `devvm restore LABEL` | Replace the disk with that snapshot. A running VM reboots. Its current network and sizing are preserved. |
 | `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH defaults, which the guest can override. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
@@ -233,7 +235,7 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 
 ## Guest toolbox
 
-`guest-setup.sh` (root, required) installs the minimum: git, `gh`, Docker, Claude
+`guest-setup.sh` (root) installs the minimum: git, `gh`, Docker, Claude
 Code and the `dev` user. `guest-tools.sh` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
