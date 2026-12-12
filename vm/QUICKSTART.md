@@ -112,6 +112,8 @@ incus list                            # your VM
 Why: this is the whole point — confirm that only allowlisted *names* get out,
 and that the guest cannot choose where a connection really goes.
 
+To check VM sizing and usage from the host, see [VM resource usage](README.md#vm-resource-usage).
+
 ## Phase 4 — log in and start Claude inside
 
 Treat the VM as a fresh dev machine. `devvm` never handles your credentials — you
