@@ -302,7 +302,10 @@ case "$verb" in
   ensure) cmd_ensure ;;
   refresh) need; ensure_network; refresh_project_dns; apply_egress ;;
   shell)  cmd_shell ;;
-  list)   need; incus list 'devvm-' type=virtual-machine -c ns --format compact ;;
+  list)
+    if [[ -x "$VMDIR/devvm-list" ]]; then exec "$VMDIR/devvm-list"; fi
+    need
+    incus list 'devvm-' type=virtual-machine -c ns --format compact ;;
   stats)  need; exec /usr/bin/python3 -IB "$VMDIR/lib/stats.py" ;;
   upgrade) cmd_upgrade ;;
   snapshot) need; incus snapshot create "$name" "${5:?missing snapshot label}" </dev/null ;;
