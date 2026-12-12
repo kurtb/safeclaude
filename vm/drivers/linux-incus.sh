@@ -353,12 +353,16 @@ systemctl stop docker.socket docker.service containerd.service systemd-random-se
 rm -rf /var/lib/docker /var/lib/containerd
 rm -f /etc/docker/key.json /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
 apt-get clean
+rm -rf /var/lib/apt/lists/*
 cloud-init clean --logs --seed --machine-id
+sync
+fstrim --quiet-unsupported /
 # The agent's certificates live on the instance config drive, not the guest disk.
 # Incus creates a new drive for each VM initialized from the image.
 GUEST
   incus stop "$name" --timeout 120
-  result="$(LC_ALL=C incus publish "$name" local: --quiet "devvm.base=$BASE_ALIAS" \
+  # This image is local; avoid decompressing a tarball on every dir-pool init.
+  result="$(LC_ALL=C incus publish "$name" local: --quiet --compression none "devvm.base=$BASE_ALIAS" \
     "description=SafeClaude Ubuntu 24.04 base")"
   fingerprint="${result##* }"
   [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] || {
