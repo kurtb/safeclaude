@@ -38,6 +38,23 @@ def package(current, candidate=None, newer=None):
 
 
 class PackageTests(unittest.TestCase):
+    def test_checkout_preflight_needs_no_go_or_dpkg(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "host").mkdir()
+            (root / "bin").mkdir()
+            (root / "bin" / "dirname").symlink_to("/usr/bin/dirname")
+            script = root / "install-host.sh"
+            shutil.copyfile(Path(preflight.__file__).parents[1] / script.name, script)
+            (root / "host" / "check-packages.py").write_text("print('checked APT metadata')\nraise SystemExit(7)\n")
+            result = subprocess.run(
+                ["/bin/bash", script, "--check"], env={"PATH": str(root / "bin")},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertIn("Checking installed packages against local APT indexes", result.stdout)
+            self.assertIn("checked APT metadata", result.stdout)
+
     def check(self, pkg, state="installed ok"):
         with patch.object(preflight.subprocess, "check_output", return_value=state), \
                 patch.object(preflight, "indexes", lambda v: [o for o in v.origins if o.archive != "now"]), \

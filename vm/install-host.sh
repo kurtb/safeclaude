@@ -8,6 +8,12 @@ case "$#:${1-}" in
   *) echo "usage: $0 [--check | --skip-packages]" >&2; exit 2 ;;
 esac
 
+if [[ ${1-} == --check && ! -f "$src/.release-bundle" ]]; then
+  [[ -x /usr/bin/python3 ]] || { echo "FAIL python3: sudo apt install python3-apt" >&2; exit 1; }
+  echo "Checking installed packages against local APT indexes (run sudo apt update first)."
+  exec /usr/bin/python3 -IB "$src/host/check-packages.py"
+fi
+
 if ! arch=$(dpkg --print-architecture); then
   echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
   exit 1
