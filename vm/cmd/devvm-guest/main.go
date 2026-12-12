@@ -33,12 +33,19 @@ type guest struct {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	g := &guest{ctx: ctx, in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
 	args := os.Args[1:]
 	if filepath.Base(os.Args[0]) == "gh-auth-setup" {
 		args = append([]string{"gh-auth-setup"}, args...)
 	}
+	ctx := context.Background()
+	stop := func() {}
+	if len(args) > 0 {
+		switch args[0] {
+		case "setup", "tools", "cloud-tools", "personal":
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+		}
+	}
+	g := &guest{ctx: ctx, in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
 	err := g.dispatch(args)
 	interrupted := ctx.Err() != nil
 	stop()
