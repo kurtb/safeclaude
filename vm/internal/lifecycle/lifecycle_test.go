@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,10 +10,31 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testVM = "devvm-lifecycle-0123abcd"
+
+func TestImageSignalExitCode(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			parent, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			ctx, stop := imageBuildContext(parent)
+			defer stop()
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+			<-ctx.Done()
+			var err interface{ ExitCode() int }
+			if got := context.Cause(ctx); !errors.As(got, &err) || err.ExitCode() != 128+int(sig) {
+				t.Fatalf("cancel cause = %v, want exit %d", got, 128+int(sig))
+			}
+		})
+	}
+}
 
 func stubIncus(t *testing.T, script string) (string, func() string) {
 	t.Helper()
@@ -64,8 +86,10 @@ func TestRunLifecycle(t *testing.T) {
 			error: "missing or invalid snapshot label",
 		},
 		{
-			name: "shell as dev", verb: "shell", script: "exit 0",
-			calls: "exec " + testVM + " -- id -u dev\nexec " + testVM + " -- su - dev\n",
+			name: "shell keeps input after probing for dev", verb: "shell",
+			script: `if [ "$4" = id ]; then test -z "$(cat)"; else cat; fi`,
+			calls:  "exec " + testVM + " -- id -u dev\nexec " + testVM + " -- su - dev\n",
+			stdout: "caller stdin",
 		},
 		{
 			name: "remove VM and owned bridge", verb: "rm",
@@ -104,6 +128,90 @@ func TestRunLifecycle(t *testing.T) {
 			}
 			if got := stdout.String(); got != tt.stdout {
 				t.Errorf("stdout = %q, want %q", got, tt.stdout)
+			}
+		})
+	}
+}
+
+func TestClonePassesOnlySanitizedOrigin(t *testing.T) {
+	path, log := stubIncus(t, `
+case "$*" in
+  *'-- id -u dev') echo 501 ;;
+  *'-- id -g dev') echo 502 ;;
+  *'-- test -d '*) exit 1 ;;
+  'exec '*" --user 501 --group 502 "*) exit 0 ;;
+  *) exit 2 ;;
+esac`)
+	d := driver{ctx: t.Context(), incusPath: path, name: testVM,
+		repo: "https://user:example-password@host.test/org/project.git", stdout: io.Discard, stderr: io.Discard}
+	if err := d.clone(); err != nil {
+		t.Fatal(err)
+	}
+	want := "_ /home/dev/workspace https://host.test/org/project.git /home/dev/workspace/project"
+	if calls := log(); !strings.Contains(calls, want) || strings.Contains(calls, "example-password") {
+		t.Errorf("Incus calls = %q, want %q without userinfo", calls, want)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestBuilderCleansUpDuringCreation(t *testing.T) {
+	const net = "dvmp-0123abcd"
+	for _, step := range []string{"network", "init"} {
+		t.Run(step, func(t *testing.T) {
+			state := t.TempDir()
+			t.Setenv("BUILDER_TEST_DIR", state)
+			t.Setenv("BUILDER_TEST_CANCEL", step)
+			path, log := stubIncus(t, `
+wait_for_cancel() {
+  if [ "$BUILDER_TEST_CANCEL" = "$1" ]; then
+    echo creating
+    for i in $(seq 1 200); do
+      [ ! -f "$BUILDER_TEST_DIR/ack" ] || return 0
+      sleep 0.01
+    done
+    return 3
+  fi
+}
+set -e
+case "$1 $2" in
+  'network create') wait_for_cancel network; touch "$BUILDER_TEST_DIR/network" ;;
+  'init '*) wait_for_cancel init; touch "$BUILDER_TEST_DIR/vm" ;;
+  'delete -f') rm "$BUILDER_TEST_DIR/vm" ;;
+  'network delete') rm "$BUILDER_TEST_DIR/network" ;;
+  *) exit 2 ;;
+esac`)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			stdout := writerFunc(func(p []byte) (int, error) {
+				cancel()
+				return len(p), os.WriteFile(filepath.Join(state, "ack"), nil, 0o600)
+			})
+			d := driver{ctx: ctx, incusPath: path, name: testVM, stdout: stdout, stderr: io.Discard}
+			err := d.withBuilder(net, "no-resolv", "pool", func() error {
+				t.Error("builder ran after cancellation")
+				return nil
+			})
+			if !errors.Is(err, context.Canceled) || err.Error() != context.Canceled.Error() {
+				t.Fatalf("build error = %v, want cancellation with no cleanup failures", err)
+			}
+			for _, resource := range []string{"vm", "network"} {
+				if _, err := os.Stat(filepath.Join(state, resource)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s wasn't cleaned up: %v", resource, err)
+				}
+			}
+			calls := log()
+			switch step {
+			case "network":
+				if strings.Contains(calls, "init ") || !strings.Contains(calls, "network delete "+net) {
+					t.Errorf("unexpected Incus calls: %s", calls)
+				}
+			case "init":
+				if !strings.HasSuffix(calls, "delete -f "+testVM+"\nnetwork delete "+net+"\n") {
+					t.Errorf("expected VM cleanup before network cleanup:\n%s", calls)
+				}
 			}
 		})
 	}

@@ -28,10 +28,15 @@ func mockPath(t *testing.T) string {
 
 func run(t *testing.T, verb string, extra ...string) (stdout, stderr string, err error) {
 	t.Helper()
+	return runAt(t, "../..", verb, extra...)
+}
+
+func runAt(t *testing.T, vmDir, verb string, extra ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var out, errOut bytes.Buffer
-	err = Run(ctx, append([]string{verb, "devvm-demo-12345678", "", "../.."}, extra...), nil, &out, &errOut)
+	err = Run(ctx, append([]string{verb, "devvm-demo-12345678", "", vmDir}, extra...), nil, &out, &errOut)
 	if ctx.Err() != nil {
 		t.Fatalf("operator command timed out: %v; stderr: %s", ctx.Err(), &errOut)
 	}

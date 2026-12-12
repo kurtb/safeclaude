@@ -47,7 +47,7 @@ chmod 0700 "$stage/devvm-guest"
 }
 
 func (d driver) upgrade() error {
-	if err := d.command(d.stdin, io.Discard, d.stderr, d.incusPath, "info", d.name); err != nil {
+	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "info", d.name); err != nil {
 		return err
 	}
 	payload, err := openGuestBinary(d.vmDir)
