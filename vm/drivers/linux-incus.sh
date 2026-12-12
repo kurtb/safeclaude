@@ -303,6 +303,7 @@ case "$verb" in
   refresh) need; ensure_network; refresh_project_dns; apply_egress ;;
   shell)  cmd_shell ;;
   list)   need; incus list 'devvm-' type=virtual-machine -c ns --format compact ;;
+  stats)  need; exec /usr/bin/python3 -IB "$VMDIR/lib/stats.py" ;;
   upgrade) cmd_upgrade ;;
   snapshot) need; incus snapshot create "$name" "${5:?missing snapshot label}" </dev/null ;;
   restore)

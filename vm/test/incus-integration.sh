@@ -39,6 +39,14 @@ esac
 incus list --format json | jq -e --arg n "$name" --arg t "$type" 'any(.[]; .name==$n and .type==$t and .status=="Running")'
 [[ $(incus config device get "$name" eth0 network) == "$net" ]]
 [[ $(incus network get "$net" ipv4.nat) == false ]]
+stats=$(devvm stats)
+if [[ $mode == vm ]]; then
+  # Expect the 2 vCPUs and 3 GiB configured above, plus both host usage measurements.
+  grep -Eq "^$name +Running +2 +3072\\.0 +[0-9]+\\.[0-9]{2} +[0-9]+\\.[0-9]$" <<<"$stats"
+  grep -F 'Host usage (1/1 non-stopped VMs sampled)' <<<"$stats"
+elif grep -Fq "$name" <<<"$stats"; then
+  echo 'devvm stats included an Incus container' >&2; exit 1
+fi
 if [[ $mode == vm && ${2:-} == --test-clean && -f /etc/dnsmasq.d/devvm-ci ]]; then
   # Only the disposable workflow installs the standalone loopback fixture.
   # Its positive example.com answer must never reach the guest.

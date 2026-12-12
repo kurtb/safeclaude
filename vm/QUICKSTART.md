@@ -112,7 +112,7 @@ incus list                            # your VM
 Why: this is the whole point — confirm that only allowlisted *names* get out,
 and that the guest cannot choose where a connection really goes.
 
-To check VM sizing and usage from the host, see [VM resource usage](README.md#vm-resource-usage).
+Run `devvm stats` from any directory on the host to see per-VM and total [CPU and RAM allocations and usage](README.md#vm-resource-usage) for the current local Incus project.
 
 ## Phase 4 — log in and start Claude inside
 
