@@ -80,6 +80,14 @@ GUEST
 if [[ $mode == vm ]]; then
   incus exec "$name" -- bash -c '! command -v docker >/dev/null'
   devvm upgrade
+  incus exec "$name" -T -- bash -se <<'GUEST'
+# The bridge can cache answers, but a guest must not reuse a cached alias.
+resolvectl query -t A download.docker.com
+cache=$(resolvectl show-cache)
+if grep -Fq 'download.docker.com' <<<"$cache"; then echo "guest DNS cached Docker records" >&2; exit 1; fi
+if resolvectl query -t A example.com; then echo "off-list DNS answered after upgrade" >&2; exit 1; fi
+if curl -fsS --max-time 5 --resolve example.com:443:192.0.2.1 https://example.com/; then echo "off-list TLS worked after upgrade" >&2; exit 1; fi
+GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
