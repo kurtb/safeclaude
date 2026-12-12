@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guest helper regression tests. Run as a non-root user; no network or PAT needed."""
+"""Guest helper regression tests. Set DEVVM_GUEST_BINARY to test a Go build."""
 import os
 import pty
 import select
@@ -9,6 +9,11 @@ import unittest
 from pathlib import Path
 
 VM = Path(__file__).resolve().parents[1]
+GUEST = os.environ.get("DEVVM_GUEST_BINARY")
+if GUEST:
+    GUEST = str(Path(GUEST).resolve())
+PERSONAL = (GUEST, "personal") if GUEST else (VM / "guest-personal.sh",)
+AUTH = (GUEST, "gh-auth-setup") if GUEST else (VM / "gh-auth-setup",)
 
 
 class GuestTests(unittest.TestCase):
@@ -57,11 +62,11 @@ touch "$HOME/{group}-installed"
             self.cmd("git", "-C", repo, "tag", "stable")
             env.update(override, **{f"{group.upper()}_REF": "stable"})
         for _ in range(2):
-            self.cmd(VM / "guest-personal.sh", "dotzsh", "dotvim", "dotclaude", **env)
+            self.cmd(*PERSONAL, "dotzsh", "dotvim", "dotclaude", **env)
         self.assertTrue(all((self.home / f"{g}-installed").exists() for g in ("dotzsh", "dotvim", "dotclaude")))
         self.assertEqual((self.home / ".zshrc").read_text(), "existing\n")
         for change in (dict(DOTVIM_REF="missing"), dict(DOTVIM_REPO="https://example.invalid/else")):
-            result = self.cmd(VM / "guest-personal.sh", "dotvim", check=False, **(env | change))
+            result = self.cmd(*PERSONAL, "dotvim", check=False, **(env | change))
             self.assertNotEqual(result.returncode, 0)
 
     def test_gstack_requires_working_browser(self):
@@ -73,13 +78,13 @@ touch "$HOME/{group}-installed"
             "browse/dist/browse": 'echo "$*" >> "$HOME/steps"; test -f "$HOME/browse-ok"\n',
             "bin/gstack-browser-ensure": 'echo "$*" >> "$HOME/steps"; test -f "$HOME/render-ok"\n',
         })
-        r = self.cmd(VM / "guest-personal.sh", "gstack", check=False, **env)
+        r = self.cmd(*PERSONAL, "gstack", check=False, **env)
         self.assertNotEqual(r.returncode, 0)
         (self.home / "render-ok").touch()
-        r = self.cmd(VM / "guest-personal.sh", "gstack", check=False, **env)
+        r = self.cmd(*PERSONAL, "gstack", check=False, **env)
         self.assertNotEqual(r.returncode, 0)
         (self.home / "browse-ok").touch()
-        self.cmd(VM / "guest-personal.sh", "gstack", **env)
+        self.cmd(*PERSONAL, "gstack", **env)
         steps = ["--host claude --no-browser", "node_modules/playwright/cli.js install-deps chromium",
                  "node_modules/playwright/cli.js install chromium", "--check"]
         self.assertEqual((self.home / "steps").read_text().splitlines(),
@@ -87,7 +92,7 @@ touch "$HOME/{group}-installed"
 
     def fake_gh(self):
         self.script(self.bin / "gh", """
-test -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}"
+test -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${GH_DEBUG+x}"
 echo "$2" >> "$HOME/calls"
 case "$*" in
   "auth token --hostname github.com") test -f "$HOME/stored" ;;
@@ -100,23 +105,22 @@ esac
 
     def test_auth_inputs_and_errors(self):
         self.fake_gh()
-        helper = VM / "gh-auth-setup"
-        self.assertIn("Skipped", self.cmd(helper).stderr)
+        self.assertIn("Skipped", self.cmd(*AUTH).stderr)
         self.assertFalse((self.home / "stored").exists())
-        self.assertNotEqual(self.cmd(helper, stdin="wrong", check=False).returncode, 0)
+        self.assertNotEqual(self.cmd(*AUTH, stdin="wrong", check=False).returncode, 0)
         for stdin, env in [
             ("dummy-test-input\n", dict(GH_TOKEN="unused")),
             ("", dict(GH_TOKEN="dummy-test-input", GITHUB_TOKEN="unused")),
             ("", dict(GITHUB_TOKEN="dummy-test-input")),
         ]:
-            r = self.cmd(helper, stdin=stdin, **env)
+            r = self.cmd(*AUTH, stdin=stdin, GH_DEBUG="api", **env)
             self.assertNotIn("dummy-test-input", r.stdout + r.stderr)
             self.assertTrue((self.home / "stored").exists())
             (self.home / "stored").unlink()
         (self.home / "fail-setup").touch()
-        self.assertNotEqual(self.cmd(helper, stdin="dummy-test-input", check=False).returncode, 0)
+        self.assertNotEqual(self.cmd(*AUTH, stdin="dummy-test-input", check=False).returncode, 0)
         (self.home / "fail-setup").unlink()
-        self.cmd(helper)
+        self.cmd(*AUTH)
         self.assertEqual((self.home / "calls").read_text().splitlines()[-2:], ["token", "setup-git"])
 
     def test_auth_prompt_does_not_echo(self):
@@ -124,7 +128,7 @@ esac
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
-        proc = subprocess.Popen([VM / "gh-auth-setup"], env=self.env, cwd=self.home,
+        proc = subprocess.Popen(AUTH, env=self.env, cwd=self.home,
                                 stdin=slave, stdout=slave, stderr=slave)
         try:
             self.assertTrue(select.select([master], [], [], 5)[0])
