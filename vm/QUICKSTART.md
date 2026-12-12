@@ -48,7 +48,7 @@ You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
 
-Release installs ship a native `devvm list` helper without requiring Go on the host. Checkout installs use the shell implementation. With a release install, put the absolute path to Incus's directory in `PATH`; the helper rejects Incus found through a relative entry.
+Release installs ship native helpers for `devvm list` and host egress apply and restore without requiring Go on the host. Checkout installs use the shell implementations. With a release install, put the absolute path to Incus's directory in `PATH`; the list helper rejects Incus found through a relative entry.
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
@@ -119,6 +119,13 @@ Why: this is the whole point — confirm that only allowlisted *names* get out,
 and that the guest cannot choose where a connection really goes.
 
 Run `devvm stats` from any directory on the host to see per-VM and total [CPU and RAM allocations and usage](README.md#vm-resource-usage) for the current local Incus project.
+
+If a release install is interrupted or the network helper is missing, rerun the
+verified installer before starting guests. Release installs require root-owned
+policy files, not symlinks or group/world-writable files. If the firewall unit
+rejects the saved policy, keep guests stopped, fix the permissions on
+`/etc/devvm`, and run `sudo /usr/local/lib/devvm/host-firewall.sh` to regenerate
+the policy before retrying the firewall service and Incus.
 
 ### Proxy connection limits
 

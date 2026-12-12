@@ -41,20 +41,25 @@ sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
 PATH="$work/bin:$PATH" bash < install.sh
 sudo ./devvm/install-host.sh --check
 if [[ ${1-} == --check-cli-upgrade ]]; then
-  check_list_binary() {
+  check_release_binaries() {
     local installed=/usr/local/lib/devvm/devvm-list
-    echo "Checking devvm list after $1"
+    local network=/usr/local/lib/devvm/devvm-host-network
+    local bundle="devvm/bin/linux-$(dpkg --print-architecture)"
+    echo "Checking native helpers after $1"
     test "$(stat -c '%u:%g:%a' "$installed")" = 0:0:755
-    cmp "devvm/bin/linux-$(dpkg --print-architecture)/devvm-list" "$installed"
+    test "$(stat -c '%u:%g:%a' "$network")" = 0:0:755
+    cmp "$bundle/devvm-list" "$installed"
+    cmp "$bundle/devvm-host-network" "$network"
     bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
   }
-  check_list_binary "fresh release install"
+  check_release_binaries "fresh release install"
 
   echo "Checking devvm list with the shell-only layout"
   mv devvm/.release-bundle "$work/"
   mv devvm/bin "$work/compiled"
   sudo ./devvm/install-host.sh --skip-packages
   test ! -e /usr/local/lib/devvm/devvm-list
+  test ! -e /usr/local/lib/devvm/devvm-host-network
   bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
   echo "Checking that a checkout with an unrelated bin directory still installs"
   mkdir devvm/bin
@@ -65,7 +70,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   mv "$work/.release-bundle" devvm/
 
   PATH="$work/bin:$PATH" bash < install.sh
-  check_list_binary "upgrade from the shell-only layout"
+  check_release_binaries "upgrade from the shell-only layout"
   sudo ./devvm/install-host.sh --skip-packages
-  check_list_binary "release reinstall"
+  check_release_binaries "release reinstall"
 fi
