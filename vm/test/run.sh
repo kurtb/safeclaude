@@ -109,7 +109,7 @@ ip -n source-test addr add 192.0.2.98/26 dev client
 ip route add 192.0.2.98/32 dev dvmp-1234abcd
 ip netns exec source-test bash -c 'echo test > /dev/udp/192.0.2.65/53'
 "$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets [1-9][0-9]* bytes [0-9]+ drop'
-# Reuse the isolated peer as an ordinary LAN interface. Verify the kernel
+# Rename the peer outside dvmp-* to model a LAN interface. Verify the kernel
 # drops traffic for both listeners at the proxy address.
 ip link set dvmp-1234abcd down
 ip link set dvmp-1234abcd name test-lan
@@ -168,8 +168,11 @@ dns_must_fail() {
   cmp /run/good-domains "$live"
 }
 mv "$base" /run/missing-base
-dns_must_fail 'cannot read allowlist'
+dns_must_fail 'install-host.sh'
 mv /run/missing-base "$base"
+chmod 0666 /usr/local/lib/devvm/allowlist.py
+dns_must_fail 'install-host.sh'
+chmod 0644 /usr/local/lib/devvm/allowlist.py
 DEVVM_DNS_UPSTREAM=256.0.0.1 dns_must_fail 'UPSTREAM'
 for list in "$base" "$extra"; do
   cp "$list" /run/original-list

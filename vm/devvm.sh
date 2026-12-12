@@ -159,6 +159,7 @@ _devvm_allow() {
       echo "note: 'cidr:' is no longer needed (addresses are resolved per connection); adding ${h#cidr:} as a plain host" >&2
       h="${h#cidr:}"
     fi
+    # Allow removal of overlong entries saved by earlier versions.
     if [[ $mode == add && ${#h} -gt 253 ]] ||
        ! [[ "$h" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]]; then
       echo "devvm allow: not a host name: '$h' (exact names only — no wildcards, IPs or ports)" >&2

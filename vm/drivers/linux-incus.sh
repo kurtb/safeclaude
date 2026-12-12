@@ -27,15 +27,19 @@ need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1
 # gets no upstream => NXDOMAIN. Sourced from the installed root-owned allowlist
 # so DNS shares one list with the proxy. Validate before changing a bridge.
 build_raw_dnsmasq() {
-  local extra=/etc/devvm/allowlist.local
+  local extra=/etc/devvm/allowlist.local parser=/usr/local/lib/devvm/allowlist.py
   local lists=(/usr/local/lib/devvm/allowlist.conf) run=()
+  if [[ ! -f $parser || $(stat -c '%u:%a' "$parser") != 0:644 || ! -f ${lists[0]} ]]; then
+    echo "Missing or unsafe installed allowlist files. Run sudo ./vm/install-host.sh from a trusted checkout." >&2
+    return 1
+  fi
   if [[ -e $extra ]]; then
     lists+=("$extra")
     # A root-only extras file still belongs in both policies. Only run the
     # installed parser with privilege, never code from a checkout.
     if [[ ! -r $extra ]]; then run=(sudo); fi
   fi
-  "${run[@]}" /usr/bin/python3 -IB /usr/local/lib/devvm/allowlist.py \
+  "${run[@]}" /usr/bin/python3 -IB "$parser" \
     --dns "${DEVVM_DNS_UPSTREAM:-1.1.1.1}" "${lists[@]}"
 }
 

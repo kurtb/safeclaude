@@ -76,8 +76,8 @@ NFT
     iifname "$NET" jump guest
     iifname "dvmp-*" jump guest
     iifname "lo" return
-    # The guest chain accepts redirected web traffic. Keep the listeners
-    # private even on hosts that route the coordinator address from the LAN.
+    # Guest filtering always ends in accept or drop. Only non-guest,
+    # non-loopback interfaces reach these listener restrictions.
     ip daddr $PROXY_IP tcp dport { 3129, 3130 } counter drop
     ip daddr $PROXY_IP meta l4proto { tcp, udp } th dport 53 counter drop
 NFT
