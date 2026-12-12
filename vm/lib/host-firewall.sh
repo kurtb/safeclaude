@@ -35,12 +35,35 @@ trap 'rm -f "$rules"' EXIT
 bridges=$(ip -j -4 addr show | jq -r '
   .[] | select(.ifname // "" | test("^dvmp-[a-f0-9]{8}$")) |
   .ifname as $bridge | .addr_info[] | select(.family == "inet" and .scope == "global") |
-  "\($bridge) \(.local)"')
+  "\($bridge) \(.local) \(.prefixlen)"')
 {
   cat <<NFT
 add table inet devvm
 delete table inet devvm
 table inet devvm {
+  # Check the source before conntrack, DNS, proxy redirects and forwarding.
+  # A valid route alone could include another subnet. The prefix alone could
+  # include an address routed elsewhere. Require both for guest IPv4, except
+  # initial DHCP broadcasts. IPv6 reaches the final drop.
+  chain antispoof {
+    type filter hook prerouting priority raw; policy accept;
+    iifname "$NET" jump guest_source
+    iifname "dvmp-*" jump guest_source
+  }
+  chain guest_source {
+    ip saddr 0.0.0.0 ip daddr 255.255.255.255 udp sport 68 udp dport 67 return
+    meta nfproto ipv4 fib saddr . iif oif missing counter drop
+    iifname "$NET" ip saddr $SUBNET return
+NFT
+  # nft masks off the host bits of each gateway/prefix pair. A project with
+  # no global IPv4 address hits the final drop until the next refresh.
+  while read -r bridge gateway prefix; do
+    [[ -n $bridge ]] || continue
+    printf '    iifname "%s" ip saddr %s/%s return\n' "$bridge" "$gateway" "$prefix"
+  done <<< "$bridges"
+  cat <<NFT
+    counter drop
+  }
   chain prerouting {
     type nat hook prerouting priority dstnat;
     iifname "$NET" ip saddr $SUBNET tcp dport 80 dnat ip to $PROXY_IP:3129
@@ -59,7 +82,7 @@ table inet devvm {
     iifname "$NET" ip daddr $PROXY_IP udp dport 53 accept
     iifname "$NET" ip daddr $PROXY_IP tcp dport 53 accept
 NFT
-  while read -r bridge gateway; do
+  while read -r bridge gateway _; do
     [[ -n $bridge ]] || continue
     printf '    iifname "%s" ip daddr %s udp dport 53 accept\n' "$bridge" "$gateway"
     printf '    iifname "%s" ip daddr %s tcp dport 53 accept\n' "$bridge" "$gateway"

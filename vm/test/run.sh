@@ -75,12 +75,41 @@ cli="$vm/devvm.sh"
 extra=/etc/devvm/allowlist.local
 live=/etc/devvm/allowed-domains
 host=vm-ci.example
+# Exercise a non-/24 project in this private network namespace.
+ip netns add source-test
+trap 'ip netns del source-test; rm -rf "$scratch"' EXIT
+ip link add dvmp-1234abcd type veth peer name client netns source-test
+ip addr add 192.0.2.65/27 dev dvmp-1234abcd
+ip link set dvmp-1234abcd up
+# Keep automatic IPv6 neighbor discovery out of the drop counter.
+if [[ -e /proc/sys/net/ipv6 ]]; then
+  ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
+fi
+ip -n source-test link set client up
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
-"$nft_bin" -c -f /run/test-rules
+"$nft_bin" -f /run/test-rules
+# The kernel normalizes the gateway to the network prefix. Both bridge types
+# must reach the default-deny source check before conntrack or redirects.
+grep -F 'iifname "devvmbr0" jump guest_source' /run/test-rules
+grep -F 'iifname "dvmp-*" jump guest_source' /run/test-rules
+"$nft_bin" -s list chain inet devvm antispoof | grep -F 'hook prerouting priority raw'
+"$nft_bin" -s list chain inet devvm guest_source > /run/test-sources
+grep -F 'fib saddr . iif oif missing counter drop' /run/test-sources
+grep -F 'iifname "devvmbr0" ip saddr 10.63.0.0/24 return' /run/test-sources
+grep -F 'iifname "dvmp-1234abcd" ip saddr 192.0.2.64/27 return' /run/test-sources
+grep -Ex '[[:space:]]+counter drop' /run/test-sources
+# The isolated peer has a real return route but lies outside the /27. Its
+# ordinary DNS datagram must hit the final subnet drop, even with that route.
+ip -n source-test addr add 192.0.2.98/26 dev client
+ip route add 192.0.2.98/32 dev dvmp-1234abcd
+ip netns exec source-test bash -c 'echo test > /dev/udp/192.0.2.65/53'
+"$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets [1-9][0-9]* bytes [0-9]+ drop'
+ip netns del source-test
+trap 'rm -rf "$scratch"' EXIT
 grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
 "$cli" allow "$host"
 [[ $(grep -Fxc "$host" "$extra") == 1 ]]
