@@ -2,6 +2,7 @@ package operator
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,12 @@ import (
 
 func TestDoctorReportsChecksBeforeNetworkFailure(t *testing.T) {
 	bin := mockPath(t)
+	vmDir := t.TempDir()
+	hostDir := filepath.Join(vmDir, "host")
+	if err := os.Mkdir(hostDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(hostDir, "check-packages.py"), "raise SystemExit(0)\n", 0o600)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_CHECKOUT", t.TempDir())
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
@@ -23,7 +30,7 @@ exit 1
 echo 'LISTEN 0 1024 10.63.0.1:3129 0.0.0.0:*'
 echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 `, 0o700)
-	out, stderr, err := run(t, "doctor")
+	out, stderr, err := runAt(t, vmDir, "doctor")
 	if !errors.Is(err, ErrChecksFailed) {
 		t.Fatalf("doctor error = %v; want ErrChecksFailed", err)
 	}
