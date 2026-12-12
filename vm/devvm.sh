@@ -76,6 +76,7 @@ With no command, create or start the project's VM and enter a shell.
   rm                 Delete the VM and all of its snapshots
   clean [--yes]      Preview all local project VM and bridge removals; --yes deletes them
   list               List devvm VMs and their states in the current Incus project
+  stats              Show CPU and RAM allocations and host usage in the local Incus project
   snapshot LABEL     Save a disk snapshot
   restore LABEL      Replace the VM disk with a snapshot (reboots a running VM)
   upgrade            Start the existing VM and update its base setup
@@ -226,6 +227,10 @@ devvm() (
     clean)
       if [[ -n $raw || $# -gt 1 || ( $# -eq 1 && $1 != --yes ) ]]; then
         echo "usage: devvm clean [--yes]" >&2; return 2
+      fi ;;
+    stats)
+      if [[ -n $raw || $# -ne 0 ]]; then
+        echo "usage: devvm stats" >&2; return 2
       fi ;;
     snapshot|restore)
       if [ "$#" -ne 1 ] || ! [[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then

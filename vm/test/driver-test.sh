@@ -149,3 +149,21 @@ grep -F 'init images:ubuntu/24.04/cloud ' incus-calls
 if "$cli" rebuild-image --name prepared; then exit 1; fi
 if "$cli" rebuild-image; then exit 1; fi  # Refuse to replace an unrelated alias.
 if grep -Eq '^(publish |query )' incus-calls; then exit 1; fi
+
+(
+  source "$vm/lib/doctor.sh"
+  proxy_stats_available() { return 1; }
+  report_proxy_usage devvmbr0 | grep -F 'legacy; quota shared by all VMs on this bridge'
+  report_proxy_usage devvmbr0 | grep -F 'no stats socket'
+  proxy_stats_available() { return 0; }
+  incus() { return 1; }
+  report_proxy_usage dvmp-1234abcd | grep -F 'could not read bridge IPv4 subnet'
+  incus() { [[ "$*" = 'network get devvmbr0 ipv4.address' ]] && echo '10.63.0.1/24'; }
+  sudo() {
+    [[ "$*" = '-n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py 10.63.0.1/24' ]] &&
+      echo 'INFO  proxy connections in accepting worker: 0/256 active on 10.63.0.0/24'
+  }
+  report_proxy_usage devvmbr0 | grep -F '0/256 active on 10.63.0.0/24 for devvmbr0 (legacy;'
+  sudo() { echo 'sudo: a password is required' >&2; return 1; }
+  report_proxy_usage devvmbr0 | grep -F 'unavailable (sudo: a password is required)'
+)

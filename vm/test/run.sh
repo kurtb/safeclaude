@@ -12,8 +12,10 @@ shellcheck "$vm"/../ci/{release-scan,test-release-scan}.sh
 bash "$vm/../ci/test-release-scan.sh"
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
+python3 -B "$vm/test/stats-test.py"
 python3 -B "$vm/test/guest-personal-test.py"
 python3 -B "$vm/test/host-vscode-settings-test.py"
+python3 -B "$vm/test/host-proxy-usage-test.py"
 "$vm/test/guest-doctor-test.sh"
 "$vm/test/editor-cp-test.sh"
 "$vm/test/origin-url-test.sh"
@@ -42,14 +44,15 @@ cp -L /etc/{passwd,group,resolv.conf} "$scratch"
 awk_bin=$(readlink -f "$(command -v awk)")
 nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
-"$vm/test/release-install-test.sh"
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
 install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
+# The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
+"$vm/test/release-install-test.sh"
 cat >"$scratch/bin/incus" <<'INCUS'
 #!/bin/sh
 case "$1 $2" in

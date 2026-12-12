@@ -76,9 +76,10 @@ host's resolver changes, allowed names fail (closed) until you run
 `sudo systemctl restart devvm-proxy`.
 
 The proxy is its own service, `devvm-proxy.service`, with its config in
-`/etc/devvm/`; the distro's `haproxy.service` is neither used nor modified. Its
-log is the audit trail — one line per connection, with the name and the address
-it connected to: `journalctl -u devvm-proxy`.
+`/etc/devvm/`; the distro's `haproxy.service` is neither used nor modified.
+`journalctl -u devvm-proxy` shows connection logs with the name and destination
+address, but not over-cap refusals. `devvm doctor` reads live `/24` usage from a
+root-only Unix socket on the host; see [proxy connection limits](QUICKSTART.md#proxy-connection-limits).
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
@@ -199,6 +200,7 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 | `devvm shell` | Attach to a running VM without starting it or cloning. |
 | `devvm clean [--yes]` | Preview all recognized SafeClaude VMs and their dedicated bridges in the current local Incus project. Add `--yes` to remove them, including VM snapshots. |
 | `devvm list` | List project VMs and their state. |
+| `devvm stats` | Show per-VM and total CPU and RAM allocations and host usage for SafeClaude VMs in the current local Incus project. |
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
 | `devvm rebuild-image` | Build or replace the private local base image for new VMs; takes no project name. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |
@@ -212,22 +214,20 @@ New VMs default to 4 vCPUs, 8 GiB of RAM and a 40 GiB root disk. For example,
 `DEVVM_CPUS=2 DEVVM_MEMORY=4GiB DEVVM_DISK=20GiB devvm up` sets the size at creation.
 Those variables don't resize existing VMs. The vCPU count is not a reservation of host cores.
 
-On the host, list the effective CPU and RAM settings for both running and stopped SafeClaude VMs in the current local Incus project:
+Run `devvm stats` from any directory on the Linux host. It is read-only and needs no guest agent or monitoring stack. It covers SafeClaude VMs in the current project on the local Incus server and, on a cluster, only this host. VMs are identified the same way as for `devvm clean`: by their generated name and matching SafeClaude bridge, including the legacy `devvmbr0` bridge.
 
-```bash
-incus list local: devvm- type=virtual-machine -c 'ns,limits.cpu:VCPUS,limits.memory:RAM'
-```
+- **Allocations** (`vCPUs`, `RAM`) include stopped VMs and use the effective Incus config, including profiles. If no limit is set, Incus defaults to 1 vCPU and 1 GiB.
+- **Host usage** is sampled over about one second. `1.00` CPU means one fully used host logical core; `RSS` is resident memory for the VM's QEMU process, not memory usage inside the guest. Shared pages can appear in more than one VM's RSS.
+- Stopped VMs show `-` for usage. If a process cannot be sampled (for example, it restarted or `/proc` restricts access), its usage and the corresponding totals show `n/a` instead of zero.
 
-For live usage, run `incus top local:` and look for the `devvm-` rows. Incus shows per-instance CPU time (cumulative seconds, not percent), memory and disk usage, but no SafeClaude total.
+Host usage does not include shared services such as Incus and the egress proxy, QEMU helper processes, or other host workloads. It isn't a measure of the host's remaining capacity.
 
-If you already scrape [Incus metrics](https://linuxcontainers.org/incus/docs/main/metrics/) with Prometheus, these queries show aggregate CPU use in core equivalents and aggregate RAM use in bytes. Filter by `instance` and `project` as needed to scope the total to your host and Incus project.
+For continuous monitoring, [Incus metrics](https://linuxcontainers.org/incus/docs/main/metrics/) can be scraped with Prometheus. These queries use Incus's instance metrics, which can differ from the QEMU process metrics in `devvm stats`. Filter by `instance` and `project` as needed to scope the total to your host and Incus project.
 
 ```promql
 sum(rate(incus_cpu_seconds_total{type="virtual-machine",name=~"devvm-.*",mode=~"user|nice|system|irq|softirq"}[5m]))
 sum(incus_memory_MemTotal_bytes{type="virtual-machine",name=~"devvm-.*"} - incus_memory_MemAvailable_bytes{type="virtual-machine",name=~"devvm-.*"})
 ```
-
-These are Incus-reported instance metrics, not the full host cost of running the VMs. They don't account for shared services like the egress proxy or represent the host's remaining capacity.
 
 ### Cloud and cluster tools
 
