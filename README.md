@@ -4,19 +4,19 @@ SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. The `dev
 
 ## Install
 
-On the Linux host, run as your normal user:
+For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. Run as your normal user:
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-Rerun the same command to upgrade the host. The script resolves the latest stable release, downloads its bundle and checks its SHA-256 checksum as your user. It then uses sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources.
+Rerun the same command to upgrade the host. The script resolves the latest stable tag and its commit, then checks the downloaded archive's SHA-256 checksum and signed build provenance. Only then does it use sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources.
 
-This command trusts the SafeClaude GitHub release and HTTPS. The bundle and checksum come from the same release, so the checksum detects corruption but not a replaced release. To check build provenance, see [Verify a release](#verify-a-release). To inspect the script first, download `install.sh` from the [latest release](https://github.com/kurtb/safeclaude/releases/latest), read it, then run `bash ./install.sh`. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
+The pipe still trusts GitHub and HTTPS for the installer script itself. To verify the script before executing it, see [Verify a release](#verify-a-release). For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
 Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
-To install a specific version, download **devvm.tar.gz** and **devvm.tar.gz.sha256** from that [GitHub release](https://github.com/kurtb/safeclaude/releases) and follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`.
+To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
@@ -24,20 +24,28 @@ If a vendor package such as DGX Dashboard requires `dnsmasq`, keep it installed.
 
 ### Verify a release
 
-Releases published after v1.2.0 carry GitHub build provenance attestations for `install.sh` and `devvm.tar.gz`. Each attestation is signed for this repository's Release workflow, run from `main` on a GitHub-hosted runner. Releases up to v1.2.0 have no attestations, so `gh attestation verify` fails for them. The piped install doesn't check attestations.
-
-To verify a release before anything runs as root, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. Download **devvm.tar.gz** and **devvm.tar.gz.sha256** from the release, then run:
+Download **release-provenance.json** and either **install.sh** or **devvm.tar.gz** from the same [GitHub release](https://github.com/kurtb/safeclaude/releases). The bundle is signed for this repository's Release workflow on `main` on a GitHub-hosted runner. GitHub CLI checks the bundle against its default Sigstore trust roots, not keys supplied with the release. Run the following from the download directory:
 
 ```bash
 tag=vX.Y.Z   # the release you downloaded
-commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
-  gh attestation verify devvm.tar.gz --repo kurtb/safeclaude --source-ref refs/heads/main \
+asset=install.sh  # or devvm.tar.gz for a specific version
+(
+  set -eo pipefail
+  ref=refs/tags/$tag
+  commit=$(git ls-remote --exit-code https://github.com/kurtb/safeclaude.git "$ref" "$ref^{}" |
+    awk -v ref="$ref" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 }
+                      END { print (peeled ? peeled : tag) }')
+  [[ $commit =~ ^[a-f0-9]{40}$ ]]
+  gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
+    --repo kurtb/safeclaude --source-ref refs/heads/main \
     --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
-    --deny-self-hosted-runners &&
-  sha256sum -c devvm.tar.gz.sha256 && tar -xzf devvm.tar.gz && sudo ./devvm/install-host.sh
+    --deny-self-hosted-runners
+)
 ```
 
-Verification fails for a file the Release workflow didn't build, even when its checksum matches. `--source-digest` binds the file to the commit that the release tag points to, so an older signed bundle swapped into a newer release also fails. GitHub immutable releases, when enabled for the repository, also stop a published tag or its assets from being changed. To avoid trusting the tag when you verify, set `commit` to the release commit SHA from another source you trust. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
+After successful verification, run `bash ./install.sh` to install the latest release. To install a specific version, verify its `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`.
+
+The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. There is no checksum-only fallback. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
 
 After installing the host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them. If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
 
