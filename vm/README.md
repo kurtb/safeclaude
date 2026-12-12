@@ -200,8 +200,28 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 | `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH defaults, which the guest can override. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
 | `devvm help` | Show all commands. |
 
-New VMs default to 4 CPUs, 8 GiB of RAM and a 40 GiB root disk. For example,
+### VM resource usage
+
+New VMs default to 4 vCPUs, 8 GiB of RAM and a 40 GiB root disk. For example,
 `DEVVM_CPUS=2 DEVVM_MEMORY=4GiB DEVVM_DISK=20GiB devvm up` sets the size at creation.
+Those variables don't resize existing VMs. The vCPU count is not a reservation of host cores.
+
+On the host, list the effective CPU and RAM settings for both running and stopped SafeClaude VMs in the current local Incus project:
+
+```bash
+incus list local: devvm- type=virtual-machine -c 'ns,limits.cpu:VCPUS,limits.memory:RAM'
+```
+
+For live usage, run `incus top local:` and look for the `devvm-` rows. Incus shows per-instance CPU time (cumulative seconds, not percent), memory and disk usage, but no SafeClaude total.
+
+If you already scrape [Incus metrics](https://linuxcontainers.org/incus/docs/main/metrics/) with Prometheus, these queries show aggregate CPU use in core equivalents and aggregate RAM use in bytes. Filter by `instance` and `project` as needed to scope the total to your host and Incus project.
+
+```promql
+sum(rate(incus_cpu_seconds_total{type="virtual-machine",name=~"devvm-.*",mode=~"user|nice|system|irq|softirq"}[5m]))
+sum(incus_memory_MemTotal_bytes{type="virtual-machine",name=~"devvm-.*"} - incus_memory_MemAvailable_bytes{type="virtual-machine",name=~"devvm-.*"})
+```
+
+These are Incus-reported instance metrics, not the full host cost of running the VMs. They don't account for shared services like the egress proxy or represent the host's remaining capacity.
 
 ### Cloud and cluster tools
 
