@@ -44,7 +44,7 @@ cp -R "$vm"/{lib,host} "$runtime/"
   GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
 )
 bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
-sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" <<'ISOLATED'
+sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'
 vm=$1 cli=$2
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -60,7 +60,7 @@ install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
 # The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
-"$vm/test/release-install-test.sh"
+"$vm/test/release-install-test.sh" "$4"
 cat >"$scratch/bin/incus" <<'INCUS'
 #!/bin/sh
 case "$1 $2" in

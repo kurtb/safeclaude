@@ -92,6 +92,8 @@ jobs:
           subject-path: |
             ${{ runner.temp }}/install.sh
             ${{ runner.temp }}/devvm.tar.gz
+            ${{ runner.temp }}/devvm-release-linux-amd64
+            ${{ runner.temp }}/devvm-release-linux-arm64
 
       - name: Verify the release provenance bundle
         env:
@@ -101,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           install -m 0644 "$BUNDLE_PATH" release-provenance.json
-          for asset in install.sh devvm.tar.gz; do
+          for asset in install.sh devvm.tar.gz devvm-release-linux-{amd64,arm64}; do
             gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
               --repo "$GITHUB_REPOSITORY" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --deny-self-hosted-runners
@@ -116,5 +118,5 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$TAG" --generate-notes \
-            --notes "To install or upgrade on Linux, install Git and GitHub CLI 2.72.0 or later (no sign-in needed), then run install.sh. To verify the installer itself before running it, see the [installation and migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
-            install.sh devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json
+            --notes "To install or upgrade on Linux, install Git and GitHub CLI 2.72.0 or later (no sign-in needed), then [verify and run install.sh](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
+            install.sh devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json devvm-release-linux-{amd64,arm64}
