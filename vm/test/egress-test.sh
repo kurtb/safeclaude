@@ -47,7 +47,9 @@ expect "allowed name aimed at an unrelated IP (1.2.3.4)"       200 --resolve all
 expect "allowed name aimed at the metadata IP"                 200 --resolve allowed.test:443:169.254.169.254 https://allowed.test/
 expect "allowed HTTP name aimed at an unrelated IP"            200 --resolve allowed.test:80:1.2.3.4 http://allowed.test/
 n=0; for _ in 1 2 3 4 5 6 7 8 9 10; do
-  ip="$((RANDOM%200+11)).$((RANDOM%250)).$((RANDOM%250)).7"
+  # Rotate through TEST-NET-2. A random first octet can pick guest loopback
+  # (127/8), which never reaches the bridge or the proxy under test.
+  ip="198.51.100.$((RANDOM%254+1))"
   [ "$(code --resolve allowed.test:443:"$ip" https://allowed.test/)" = 200 ] && n=$((n+1))
 done
 if [ "$n" = 10 ]; then ok "10 connections to one name, each aimed at a random IP"; else bad "10 connections aimed at random IPs" "$n/10 succeeded"; fi

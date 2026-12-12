@@ -55,7 +55,8 @@ table inet devvm {
     meta nfproto ipv4 fib saddr . iif oif missing counter drop
     iifname "$NET" ip saddr $SUBNET return
 NFT
-  # nft masks off the host bits of each gateway/prefix pair.
+  # nft masks off the host bits of each gateway/prefix pair. A project with
+  # no global IPv4 address hits the final drop until the next refresh.
   while read -r bridge gateway prefix; do
     [[ -n $bridge ]] || continue
     printf '    iifname "%s" ip saddr %s/%s return\n' "$bridge" "$gateway" "$prefix"

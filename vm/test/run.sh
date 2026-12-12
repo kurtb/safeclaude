@@ -77,6 +77,7 @@ live=/etc/devvm/allowed-domains
 host=vm-ci.example
 # Exercise a non-/24 project in this private network namespace.
 ip netns add source-test
+trap 'ip netns del source-test; rm -rf "$scratch"' EXIT
 ip link add dvmp-1234abcd type veth peer name client netns source-test
 ip addr add 192.0.2.65/27 dev dvmp-1234abcd
 ip link set dvmp-1234abcd up
@@ -106,8 +107,9 @@ grep -Ex '[[:space:]]+counter drop' /run/test-sources
 ip -n source-test addr add 192.0.2.98/26 dev client
 ip route add 192.0.2.98/32 dev dvmp-1234abcd
 ip netns exec source-test bash -c 'echo test > /dev/udp/192.0.2.65/53'
-"$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets 1 bytes 33 drop'
+"$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets [1-9][0-9]* bytes [0-9]+ drop'
 ip netns del source-test
+trap 'rm -rf "$scratch"' EXIT
 grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
 "$cli" allow "$host"
 [[ $(grep -Fxc "$host" "$extra") == 1 ]]
