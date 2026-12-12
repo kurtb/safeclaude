@@ -76,9 +76,10 @@ host's resolver changes, allowed names fail (closed) until you run
 `sudo systemctl restart devvm-proxy`.
 
 The proxy is its own service, `devvm-proxy.service`, with its config in
-`/etc/devvm/`; the distro's `haproxy.service` is neither used nor modified. Its
-log is the audit trail — one line per connection, with the name and the address
-it connected to: `journalctl -u devvm-proxy`.
+`/etc/devvm/`; the distro's `haproxy.service` is neither used nor modified.
+`journalctl -u devvm-proxy` shows connection logs with the name and destination
+address, but not over-cap refusals. `devvm doctor` reads live `/24` usage from a
+root-only Unix socket on the host; see [proxy connection limits](QUICKSTART.md#proxy-connection-limits).
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone

@@ -104,8 +104,7 @@ exit
 # From the HOST — look at what's enforcing it:
 sudo nft list table inet devvm        # DNAT to the proxy + input/forward chains
 systemctl status devvm-proxy          # the by-name proxy
-journalctl -u devvm-proxy -n 20       # one line per connection: name -> address
-incus network show devvmbr0           # firewall/nat/dns all off (we own them)
+journalctl -u devvm-proxy -n 20       # connection logs: name -> address
 incus list                            # your VM
 ```
 
@@ -113,6 +112,22 @@ Why: this is the whole point — confirm that only allowlisted *names* get out,
 and that the guest cannot choose where a connection really goes.
 
 To check VM sizing and usage from the host, see [VM resource usage](README.md#vm-resource-usage).
+
+### Proxy connection limits
+
+If a download resets under load, run `devvm doctor` from the host project
+checkout while the workload is active. It reports active connections across
+HTTP and HTTPS against the proxy cap for the bridge's `/24`. A warning means
+the quota is full at that moment. The check is advisory and may prompt for
+sudo. It is not a history of refusals: the proxy does not log over-cap
+connections. If the stats socket is missing after a host upgrade, run
+`devvm allow --refresh` to apply the upgraded proxy config.
+
+Doctor labels a VM on `devvmbr0` as legacy. You can also check directly from
+the host: find the VM name with `incus list`, then run
+`incus config device get VM_NAME eth0 network`. VMs on `devvmbr0` share one
+quota; `dvmp-*` is a dedicated project bridge. To migrate a legacy VM, run
+`devvm stop` and then `devvm up` from its host project checkout.
 
 ## Phase 4 — log in and start Claude inside
 

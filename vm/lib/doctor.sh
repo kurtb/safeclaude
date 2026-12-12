@@ -90,6 +90,22 @@ check_proxy_config() {
     cmp -s /etc/devvm/haproxy.cfg -
 }
 
+report_proxy_usage() {
+  local net="$1" cidr usage label="$1"
+  if [[ "$net" = devvmbr0 ]]; then
+    label="$net (legacy; quota shared by all VMs on this bridge)"
+  fi
+  if [[ ! -S /run/devvm-proxy-applied/usage.sock ]]; then
+    echo "INFO  proxy connection usage for $label unavailable (no stats socket; upgrade host and refresh egress)"
+  elif ! cidr="$(incus network get "$net" ipv4.address)"; then
+    echo "INFO  proxy connection usage for $label unavailable (could not read bridge IPv4 subnet)"
+  elif usage="$(sudo /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr")"; then
+    printf '%s for %s\n' "$usage" "$label"
+  else
+    echo "INFO  proxy connection usage for $label unavailable"
+  fi
+}
+
 # Advisory only: VS Code user data does not show that Remote-SSH is in use,
 # so this never fails doctor. Remote-SSH gives guest code a channel to the
 # host VS Code client. Report the host defaults that stop Git credential
@@ -141,6 +157,7 @@ cmd_doctor() {
     devvmbr0|"dvmp-${name##*-}") ;;
     *) echo "FAIL  $name is attached to an unexpected network: $net" >&2; return 1 ;;
   esac
+  report_proxy_usage "$net"
   doctor_check 'effective Incus devices limited to root disk and project NIC, no raw.* config' check_project_devices "$net"
   doctor_check "host nftables enforcement ($net)" check_firewall "$net"
   expected_dns="$(build_raw_dnsmasq)" || return 1
