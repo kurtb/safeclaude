@@ -36,8 +36,15 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
   echo "Static checks passed. SKIP namespace tests (run sudo vm/test/run.sh)."
   exit 0
 fi
-sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" <<'ISOLATED'
-vm=$1
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+cp -R "$vm"/{drivers,lib,host} "$runtime/"
+(
+  cd "$vm"
+  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/devvm" ./cmd/devvm
+)
+sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" <<'ISOLATED'
+vm=$1 cli=$2
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cp -L /etc/{passwd,group,resolv.conf} "$scratch"
@@ -74,7 +81,6 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>/run/test-systemctl\n' >"$scratch/bin/
 printf '#!/bin/sh\nexec "$@"\n' >"$scratch/bin/sudo"
 chmod +x "$scratch/bin/"*
 
-cli="$vm/devvm.sh"
 extra=/etc/devvm/allowlist.local
 live=/etc/devvm/allowed-domains
 host=vm-ci.example
@@ -90,6 +96,7 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
 fi
 ip -n source-test link set client up
 "$cli" allow "https://VM-CI.EXAMPLE/path"
+[[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
@@ -144,6 +151,7 @@ done
 base=/usr/local/lib/devvm/allowlist.conf
 echo installed-only.test >> "$base"
 "$cli" allow installed-only.test | grep -F 'already allowed: installed-only.test'
+"$cli" allow --rm installed-only.test 2>&1 | grep -F 'is on the base list'
 if grep -Fx installed-only.test "$extra"; then exit 1; fi
 "$cli" allow cidr:legacy.test > /run/output 2>&1
 grep -F 'no longer needed' /run/output
@@ -206,7 +214,7 @@ mv /run/extras "$extra"
 mv /run/good-base "$base"
 echo invalid-directive >> /usr/local/lib/devvm/haproxy.cfg
 apply_must_fail 'generated proxy config is invalid'
-"$vm/test/driver-test.sh" "$vm" "$scratch/bin"
+"$vm/test/driver-test.sh" "$vm" "$scratch/bin" "$cli"
 ISOLATED
 if [[ ${1-} == --rig ]]; then
   sudo "$vm/test/egress-test.sh" --down
