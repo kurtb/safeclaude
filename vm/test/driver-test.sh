@@ -4,7 +4,7 @@ set -euo pipefail
 vm=$1
 bin=$2
 [[ -f /run/test-rules && -f /run/test-systemctl ]] || exit 2
-cli="$vm/devvm.sh"
+cli=$3
 cat > "$bin/incus" <<'INCUS'
 #!/usr/bin/env bash
 set -eu
