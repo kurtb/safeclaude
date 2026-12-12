@@ -62,7 +62,7 @@ Use `./vm/install-host.sh --check` for a read-only check against local APT metad
 ## Phase 2 — boot a project VM
 
 ```bash
-cd ~/path/to/your-project      # a git repo; a public https origin is cloned inside
+cd ~/path/to/your-project      # your Git checkout
 devvm                          # create network+VM (first run), apply egress, boot, shell in (bare VM, root)
 ```
 
@@ -72,13 +72,15 @@ Exit that shell and run the installed guest setup from the host:
 
 ```bash
 devvm upgrade
-devvm shell
+devvm
 ```
 
-The script runs in the foreground, so you see every step and any failure, and it
-is safe to re-run. Back on the host, `devvm shell` now logs you in as `dev`, and
-later `devvm` runs also clone a public https origin into
-`/home/dev/workspace/<repo>`.
+`devvm upgrade` runs in the foreground and is safe to re-run. After setup,
+`devvm` clones a public HTTPS origin into `/home/dev/workspace/<repo>` if needed
+and opens a shell as `dev`. Use the same command for your next session.
+
+`devvm up` is another spelling of `devvm`. Use `devvm shell` only if you want to
+attach to a running VM without starting it or cloning the repo.
 
 ## Phase 3 — verify the boundary (do this before trusting it)
 

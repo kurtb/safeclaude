@@ -80,7 +80,7 @@ it connected to: `journalctl -u devvm-proxy`.
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
-in-guest with `devvm shell`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
+in-guest with `devvm`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
 
 **The guest is a fresh dev machine.** A new VM boots **bare** — nothing is
 installed at boot, and `devvm` drops you into a root shell. Exit and run
@@ -88,7 +88,7 @@ installed at boot, and `devvm` drops you into a root shell. Exit and run
 inside the VM (see [`QUICKSTART.md`](QUICKSTART.md)). It runs in the foreground and
 installs only what every project needs (git, `gh`, Docker, Claude Code) and
 creates the unprivileged **`dev`** user (in the `docker` group, with passwordless
-`sudo`). It is idempotent, so re-run it if a step fails. After that `devvm shell`
+`sudo`). It is idempotent, so re-run it if a step fails. After that `devvm`
 logs you in as `dev` — not root, because Claude Code's
 `--dangerously-skip-permissions` and minikube's docker driver both refuse to run
 as root. Guest `sudo` is fine here because the egress boundary
@@ -192,6 +192,8 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 
 | Command | Effect |
 |---|---|
+| `devvm` (or `devvm up`) | Create or start the project VM, clone a public HTTPS origin if needed after guest setup, and enter a shell. |
+| `devvm shell` | Attach to a running VM without starting it or cloning. |
 | `devvm clean [--yes]` | Preview all recognized SafeClaude VMs and their dedicated bridges in the current local Incus project. Add `--yes` to remove them, including VM snapshots. |
 | `devvm list` | List project VMs and their state. |
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
