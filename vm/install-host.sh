@@ -34,7 +34,11 @@ if [[ -L "$CLI" || ( -e "$CLI" && ! -f "$CLI" ) ]] || { [[ -f "$CLI" ]] && ! cmp
 fi
 list_bin=""
 if [[ -d "$SRC/bin" ]]; then
-  case "$(dpkg --print-architecture)" in
+  if ! arch=$(dpkg --print-architecture); then
+    echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
+    exit 1
+  fi
+  case "$arch" in
     amd64) list_bin="$SRC/bin/linux-amd64/devvm-list" ;;
     arm64) list_bin="$SRC/bin/linux-arm64/devvm-list" ;;
     *) echo "this release supports only amd64 and arm64 hosts" >&2; exit 1 ;;

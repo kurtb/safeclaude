@@ -18,8 +18,8 @@ exit "$INCUS_TEST_STATUS"
 INCUS
 chmod +x "$work/incus"
 capture_list() {
-  local cli=$1 mode=$2 status=$3 rc=0
-  PATH="$work:$PATH" INCUS_TEST_STATUS=$status "$cli" list --name test \
+  local cli=$1 mode=$2 search_path=$3 status=$4 rc=0
+  PATH="$search_path" INCUS_TEST_STATUS=$status "$cli" list --name test \
     > "$work/$mode.out" 2> "$work/$mode.err" || rc=$?
   if [[ $rc != "$status" ]]; then
     printf '%s returned %d, expected %d\n' "$cli" "$rc" "$status" >&2
@@ -27,9 +27,21 @@ capture_list() {
     exit 1
   fi
 }
-for status in 0 42; do
-  capture_list "$ref" ref "$status"
-  capture_list "$candidate" candidate "$status"
+compare_list() {
+  capture_list "$ref" ref "$1" "$2"
+  capture_list "$candidate" candidate "$1" "$2"
   cmp "$work/ref.out" "$work/candidate.out"
   cmp "$work/ref.err" "$work/candidate.err"
+}
+for status in 0 42; do
+  compare_list "$work:$PATH" "$status"
 done
+
+# Keep the launcher dependencies on PATH, but hide both real and fake Incus.
+mkdir "$work/no-incus"
+for tool in bash cut dirname grep sed sha1sum tr uname; do
+  ln -s "$(command -v "$tool")" "$work/no-incus/$tool"
+done
+compare_list "$work/no-incus" 1
+test ! -s "$work/candidate.out"
+printf '%s\n' 'incus not installed' | cmp - "$work/candidate.err"

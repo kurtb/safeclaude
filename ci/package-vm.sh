@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the release assets from the checked-out commit.
+# Build the release assets from the checked-out commit. Requires GNU tar.
 set -euo pipefail
 umask 022
 dest=$(cd "${1:?usage: package-vm.sh OUTPUT_DIRECTORY}" && pwd)

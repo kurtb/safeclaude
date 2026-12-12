@@ -31,5 +31,6 @@ func listInstances() error {
 		return err
 	}
 	// Replace the process so Incus controls the terminal and exit status.
+	// Keep the arguments in sync with the Bash fallback and ci/test-devvm-list.sh.
 	return syscall.Exec(path, []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}, os.Environ())
 }
