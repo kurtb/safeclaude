@@ -94,6 +94,7 @@ func parse(args []string) (invocation, error) {
 			return inv, fmt.Errorf("usage: devvm %s LABEL [--name PROJECT] (letters, digits, dots, underscores, hyphens)", inv.verb)
 		}
 	case "cp":
+		// The driver checks the copy direction and paths.
 	case "up", "shell", "stop", "rm", "list", "upgrade", "doctor", "ssh-config", "help", "--help", "-h":
 		if len(inv.args) != 0 {
 			return inv, fmt.Errorf("devvm %s: unexpected argument: %s", inv.verb, inv.args[0])
@@ -183,7 +184,7 @@ func commandStatus(err error, name string) int {
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		if status := exit.Sys().(syscall.WaitStatus); status.Signaled() {
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 			return 128 + int(status.Signal())
 		}
 		return exit.ExitCode()
@@ -200,6 +201,7 @@ func listInstances() int {
 	switch {
 	case err == nil:
 		args := []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}
+		// Incus owns the terminal and the exit status after exec succeeds.
 		return commandStatus(syscall.Exec(path, args, os.Environ()), "devvm list")
 	case errors.Is(err, exec.ErrNotFound):
 		fmt.Fprintln(os.Stderr, "incus not installed")
@@ -245,7 +247,12 @@ func run(dir string, args []string) int {
 	}
 	name := projectName(cwd, inv.project)
 	if inv.verb == "up" {
-		output, err := exec.Command("git", "-C", cwd, "remote", "get-url", "origin").Output()
+		git := exec.Command("git", "-C", cwd, "remote", "get-url", "origin")
+		if errors.Is(git.Err, exec.ErrDot) {
+			fmt.Fprintf(os.Stderr, "devvm up: %v; use an absolute Git directory in PATH\n", git.Err)
+			return 126
+		}
+		output, err := git.Output()
 		origin := ""
 		if err == nil {
 			var scrubbed bool

@@ -85,4 +85,10 @@ DEVVM_TEST_DRIVER_STATUS=42 compare shell
 DEVVM_TEST_DRIVER_STATUS=42 compare up
 DEVVM_TEST_DRIVER_STATUS=42 compare allow --refresh
 DEVVM_TEST_DRIVER_STATUS=42 compare allow example.com
+
+ln -s "$work/bin/git" .
+PATH=".:$PATH" GODEBUG=execerrdot=1 capture devvm-go relative-git up
+test "$(<"$work/relative-git.status")" = 126
+grep -Fq 'use an absolute Git directory in PATH' "$work/relative-git.err"
+test ! -s "$work/relative-git.trace"
 echo 'Go and Bash devvm front-door parity checks passed'

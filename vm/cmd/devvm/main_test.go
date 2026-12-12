@@ -1,9 +1,35 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestListRejectsMissingOrRelativeIncus(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("incus", []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		path string
+		want int
+	}{
+		{"missing", filepath.Join(dir, "absent"), 1},
+		{"current directory", ".", 126},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PATH", tt.path)
+			t.Setenv("GODEBUG", "execerrdot=1")
+			if got := listInstances(); got != tt.want {
+				t.Errorf("listInstances() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestParse(t *testing.T) {
 	for _, tt := range []struct {
