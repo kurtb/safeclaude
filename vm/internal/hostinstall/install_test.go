@@ -129,6 +129,27 @@ func TestPreflightReportsFailureOnce(t *testing.T) {
 	}
 }
 
+func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
+	f := newFixture(t)
+	dest := filepath.Join(f.root, "asset")
+	f.create(dest, "previous contents", 0o644)
+	want := errors.New("copy interrupted")
+	f.run = func(out io.Writer, env []string, name string, args ...string) error {
+		f.create(args[9], "incomplete contents", 0o644)
+		return want
+	}
+	if err := f.installFile("unused", dest, "0644"); !errors.Is(err, want) {
+		t.Fatalf("install error = %v, want %v", err, want)
+	}
+	if got, err := os.ReadFile(dest); err != nil || string(got) != "previous contents" {
+		t.Fatalf("published asset = %q, %v", got, err)
+	}
+	remaining, err := os.ReadDir(f.root)
+	if err != nil || len(remaining) != 1 {
+		t.Fatalf("staging files not cleaned: %v, %v", remaining, err)
+	}
+}
+
 func TestRuntimeInstall(t *testing.T) {
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {

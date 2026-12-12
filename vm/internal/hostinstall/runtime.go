@@ -96,12 +96,12 @@ func (i *installer) installRuntime() error {
 		}
 	}
 	for _, name := range binaries {
-		if err := i.replaceExecutable(filepath.Join(i.binDir, name), i.path(filepath.Join(runtimeDir, name))); err != nil {
+		if err := i.installFile(filepath.Join(i.binDir, name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
 			return err
 		}
 	}
 	for _, name := range networkShims {
-		if err := i.replaceExecutable(filepath.Join(i.src, "host", name), i.path(filepath.Join(runtimeDir, name))); err != nil {
+		if err := i.installFile(filepath.Join(i.src, "host", name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
 			return err
 		}
 	}
