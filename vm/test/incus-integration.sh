@@ -80,6 +80,10 @@ GUEST
 if [[ $mode == vm ]]; then
   incus exec "$name" -- bash -c '! command -v docker >/dev/null'
   devvm upgrade
+  incus exec "$name" -- test -x /usr/local/bin/devvm-guest
+  incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
+  incus exec "$name" -- test -L /usr/local/bin/gh-auth-setup
+  devvm upgrade
   incus exec "$name" -T -- bash -se <<'GUEST'
 # The bridge can cache answers, but a guest must not reuse a cached alias.
 resolvectl query -t A download.docker.com

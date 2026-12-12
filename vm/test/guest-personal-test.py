@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guest helper regression tests. Set DEVVM_GUEST_BINARY to test a Go build."""
+"""Guest helper regression tests. No network or real PAT is needed."""
 import os
 import pty
 import select
@@ -8,12 +8,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-VM = Path(__file__).resolve().parents[1]
-GUEST = os.environ.get("DEVVM_GUEST_BINARY")
-if GUEST:
-    GUEST = str(Path(GUEST).resolve())
-PERSONAL = (GUEST, "personal") if GUEST else (VM / "guest-personal.sh",)
-AUTH = (GUEST, "gh-auth-setup") if GUEST else (VM / "gh-auth-setup",)
+if not (guest_binary := os.environ.get("DEVVM_GUEST_BINARY")):
+    raise SystemExit("Set DEVVM_GUEST_BINARY to the built devvm-guest executable.")
+GUEST = Path(guest_binary).resolve(strict=True)
+PERSONAL = (GUEST, "personal")
+AUTH = (GUEST, "gh-auth-setup")
 
 
 class GuestTests(unittest.TestCase):
@@ -140,6 +139,13 @@ esac
         finally:
             proc.kill()
             proc.wait()
+
+    def test_installed_auth_alias(self):
+        self.fake_gh()
+        alias = self.bin / "gh-auth-setup"
+        alias.symlink_to(GUEST)
+        self.cmd(alias, stdin="dummy-test-input\n")
+        self.assertTrue((self.home / "stored").exists())
 
 
 if __name__ == "__main__":
