@@ -42,7 +42,6 @@ cp -L /etc/{passwd,group,resolv.conf} "$scratch"
 awk_bin=$(readlink -f "$(command -v awk)")
 nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
-"$vm/test/release-install-test.sh"
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
 install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
@@ -50,6 +49,7 @@ install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
 ln -s "$awk_bin" "$scratch/bin/awk"
+"$vm/test/release-install-test.sh"
 cat >"$scratch/bin/incus" <<'INCUS'
 #!/bin/sh
 case "$1 $2" in

@@ -34,8 +34,11 @@ for version in v1.2.0 v1.3.0 v1.4.0; do
 done
 
 expect_failure() {
-  if "$installer" >output 2>&1; then echo "Unexpectedly installed: $1" >&2; exit 1; fi
-  grep -F "$1" output
+  if "$installer" >output 2>&1 || ! grep -F "$1" output; then
+    echo "Expected install failure: $1" >&2
+    cat output >&2
+    exit 1
+  fi
   cmp expected installed
 }
 
