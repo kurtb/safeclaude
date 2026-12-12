@@ -191,6 +191,7 @@ func (g *guest) installGstack(dir string) (retErr error) {
 	defer func() {
 		if _, err := os.Stat(state); err == nil {
 			smoke.out, smoke.errOut = io.Discard, io.Discard
+			smoke.ctx = nil
 			if err := smoke.runIn(tmp, browse, "stop"); err != nil {
 				fmt.Fprintln(g.errOut, "could not stop the gstack readiness browser:", err)
 			}

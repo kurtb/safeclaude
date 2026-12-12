@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 )
@@ -22,6 +24,7 @@ func (e usageError) Error() string { return string(e) }
 const guestBin = "/usr/local/bin/devvm-guest"
 
 type guest struct {
+	ctx         context.Context
 	in          *os.File
 	out, errOut io.Writer
 	home        string
@@ -30,12 +33,22 @@ type guest struct {
 }
 
 func main() {
-	g := &guest{in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	g := &guest{ctx: ctx, in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
 	args := os.Args[1:]
 	if filepath.Base(os.Args[0]) == "gh-auth-setup" {
 		args = append([]string{"gh-auth-setup"}, args...)
 	}
-	if err := g.dispatch(args); err != nil {
+	err := g.dispatch(args)
+	interrupted := ctx.Err() != nil
+	stop()
+	if interrupted {
+		if err != nil {
+			fmt.Fprintln(g.errOut, err)
+		}
+		os.Exit(128 + int(syscall.SIGINT))
+	}
+	if err != nil {
 		if errors.Is(err, guestdoctor.ErrChecksFailed) {
 			os.Exit(1)
 		}
@@ -81,7 +94,7 @@ func (g *guest) dispatch(args []string) error {
 		}
 		return g.editorSetup(args[1])
 	case "doctor":
-		return guestdoctor.Run(context.Background(), args[1:], g.out, g.errOut)
+		return guestdoctor.Run(g.ctx, args[1:], g.out, g.errOut)
 	default:
 		return usageError(usage)
 	}
@@ -149,7 +162,13 @@ func (g *guest) command(name string, args ...string) (*exec.Cmd, error) {
 	if path == "" {
 		return nil, fmt.Errorf("%s: %w", name, exec.ErrNotFound)
 	}
-	cmd := exec.Command(path, args...)
+	ctx := g.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = g.env, g.in, g.out, g.errOut
 	return cmd, nil
 }
