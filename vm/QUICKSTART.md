@@ -68,7 +68,9 @@ devvm upgrade
 devvm
 ```
 
-`devvm upgrade` runs in the foreground and is safe to re-run. After setup,
+`devvm upgrade` runs in the foreground and is safe to re-run. Fresh guests
+install Docker from Docker's signed APT repository at `download.docker.com`
+without changing the allowlist. After setup,
 `devvm` clones a public HTTPS origin into `/home/dev/workspace/<repo>` if needed
 and opens a shell as `dev`. Use the same command for your next session.
 
