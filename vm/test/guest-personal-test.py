@@ -6,6 +6,7 @@ import select
 import signal
 import subprocess
 import tempfile
+import termios
 import time
 import unittest
 from pathlib import Path
@@ -136,6 +137,24 @@ esac
                     time.sleep(0.01)
                 proc.send_signal(signal.SIGINT)
                 self.assertEqual(proc.wait(timeout=5), -signal.SIGINT)
+                self.assertFalse((self.home / "stored").exists())
+            finally:
+                proc.kill()
+
+    def test_auth_prompt_interrupt_restores_terminal(self):
+        self.fake_gh()
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        before = termios.tcgetattr(slave)
+        with subprocess.Popen(AUTH, env=self.env, cwd=self.home,
+                              stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                self.assertTrue(select.select([master], [], [], 5)[0])
+                self.assertIn(b"PAT", os.read(master, 1024))
+                proc.send_signal(signal.SIGINT)
+                self.assertIn(proc.wait(timeout=5), (-signal.SIGINT, 128 + signal.SIGINT))
+                self.assertEqual(termios.tcgetattr(slave), before)
                 self.assertFalse((self.home / "stored").exists())
             finally:
                 proc.kill()

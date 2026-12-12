@@ -49,7 +49,7 @@ func main() {
 	err := g.dispatch(args)
 	interrupted := ctx.Err() != nil
 	stop()
-	if interrupted {
+	if interrupted || errors.Is(err, errLoginInterrupted) {
 		if err != nil {
 			fmt.Fprintln(g.errOut, err)
 		}
