@@ -25,29 +25,22 @@ need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1
 # live host). `no-resolv` kills the default upstream; one server=/<domain>/<up>
 # per allowlisted host means only allowlisted zones resolve — everything else
 # gets no upstream => NXDOMAIN. Sourced from the installed root-owned allowlist
-# so DNS shares one list with the proxy. Fails loud if absent.
-# Same normalisation as lib/host-egress.sh, so DNS and the proxy can't end up
-# with different names for one line: drop comments/blanks, trim whitespace and
-# CRs, drop a legacy cidr: prefix, lower-case, de-duplicate.
-normalise_allowlist() {
-  { grep -vE '^[[:space:]]*#|^[[:space:]]*$' || true; } \
-    | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' -e 's/^cidr://' \
-    | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u
-}
-
+# so DNS shares one list with the proxy. Validate before changing a bridge.
 build_raw_dnsmasq() {
-  local c conf=""
-  for c in /usr/local/lib/devvm/allowlist.conf "$VMDIR/allowlist.conf"; do
-    [ -r "$c" ] && { conf="$c"; break; }
-  done
-  [ -n "$conf" ] || { echo "no allowlist.conf found for DNS (run install-host.sh)" >&2; return 1; }
-  # Plus this host's own extras (`devvm allow`), the same file host-egress.sh
-  # merges, so DNS and the proxy stay on one list.
-  local extra=/etc/devvm/allowlist.local
-  echo "no-resolv"
-  { cat "$conf"; echo; if [ -r "$extra" ]; then cat "$extra"; fi; } \
-    | normalise_allowlist \
-    | while IFS= read -r d; do [ -n "$d" ] && echo "server=/$d/${DEVVM_DNS_UPSTREAM:-1.1.1.1}"; done
+  local extra=/etc/devvm/allowlist.local parser=/usr/local/lib/devvm/allowlist.py
+  local lists=(/usr/local/lib/devvm/allowlist.conf) run=()
+  if [[ ! -f $parser || $(stat -c '%u:%a' "$parser") != 0:644 || ! -f ${lists[0]} ]]; then
+    echo "Missing or unsafe installed allowlist files. Run sudo ./vm/install-host.sh from a trusted checkout." >&2
+    return 1
+  fi
+  if [[ -e $extra ]]; then
+    lists+=("$extra")
+    # A root-only extras file still belongs in both policies. Only run the
+    # installed parser with privilege, never code from a checkout.
+    if [[ ! -r $extra ]]; then run=(sudo); fi
+  fi
+  "${run[@]}" /usr/bin/python3 -IB "$parser" \
+    --dns "${DEVVM_DNS_UPSTREAM:-1.1.1.1}" "${lists[@]}"
 }
 
 check_host_dnsmasq() {
@@ -56,6 +49,8 @@ check_host_dnsmasq() {
 
 ensure_network() {
   check_host_dnsmasq
+  local raw
+  raw="$(build_raw_dnsmasq)" || return 1
   if ! incus network show "$NET" >/dev/null 2>&1; then
     # Dedicated bridge; Incus firewalling OFF (our nftables own egress), nat=false
     # (the proxy originates on the host, so the guest needs no NAT — a forward-chain
@@ -67,7 +62,6 @@ ensure_network() {
       dns.mode=none ipv6.address=none
   fi
   # Make Incus's own dnsmasq allowlist-only, every run (so the list can't drift).
-  local raw; raw="$(build_raw_dnsmasq)" || { echo "DNS allowlist build failed" >&2; return 1; }
   # key=value form (the "key value" form is deprecated); $raw carries real
   # newlines from the command substitution, preserved as one argument.
   incus network set "$NET" "raw.dnsmasq=$raw"
@@ -83,7 +77,7 @@ project_bridge() {
 
 ensure_project_network() {
   local net=$1 raw
-  raw="$(build_raw_dnsmasq)"
+  raw="$(build_raw_dnsmasq)" || return 1
   if ! incus network show "$net" >/dev/null 2>&1; then
     # Incus selects a free subnet from its IPv4 pool and persists the choice.
     incus network create "$net" ipv4.address=auto ipv4.nat=false ipv4.firewall=false \
@@ -98,7 +92,7 @@ ensure_project_network() {
 
 refresh_project_dns() {
   local nets raw net
-  raw="$(build_raw_dnsmasq)"
+  raw="$(build_raw_dnsmasq)" || return 1
   nets="$(incus network list --format json | jq -r '.[] |
     select(.name | test("^dvmp-[0-9a-f]{8}$")) |
     select(.config["user.devvm.owner"] != null) | .name')"

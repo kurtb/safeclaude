@@ -42,7 +42,7 @@ check_owned() {
   { [ "$o" = root ] && [ $((8#$p & 8#022)) -eq 0 ]; } \
     || { echo "refusing: $1 must be root-owned and not group/world-writable" >&2; exit 1; }
 }
-for f in "$HERE" "$CONF" "$PROXYCONF" "$BOGONS"; do
+for f in "$HERE" "$HERE/allowlist.py" "$CONF" "$PROXYCONF" "$BOGONS"; do
   [ -e "$f" ] || { echo "missing $f — run install-host.sh" >&2; exit 1; }
   check_owned "$f"
 done
@@ -63,26 +63,12 @@ LOCAL="$ETC/allowlist.local"
 install -d -o root -g root -m 0755 "$ETC"
 check_owned "$ETC"      # it holds the proxy's config as well as the extras
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-cat "$CONF" > "$tmp/list"
+lists=("$CONF")
 if [ -e "$LOCAL" ]; then
   check_owned "$LOCAL"
-  { echo; cat "$LOCAL"; } >> "$tmp/list"
+  lists+=("$LOCAL")
 fi
-# One exact host name per line. A legacy `cidr:` prefix (it used to widen the IP
-# pin) is accepted and ignored. Anything that isn't a plain host name is fatal:
-# this file is matched verbatim by the proxy, so never let junk through.
-if grep -qE '^cidr:' "$tmp/list"; then
-  echo "note: 'cidr:' prefixes in the allowlist are ignored (there is no IP pin to widen any more)" >&2
-fi
-# Trailing whitespace / CRs are trimmed first, so a hand-edited extras file
-# doesn't stop every apply over an invisible character.
-{ grep -vE '^[[:space:]]*#|^[[:space:]]*$' "$tmp/list" || true; } \
-  | sed -e 's/[[:space:]]*$//' -e 's/^[[:space:]]*//' -e 's/^cidr://' \
-  | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u > "$tmp/domains"
-bad="$(grep -vE '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$' "$tmp/domains" || true)"
-[ -z "$bad" ] || { echo "FATAL: not a plain host name in the allowlist (no inline comments, wildcards or IPs):" >&2; echo "$bad" >&2
-  echo "Fix the line in $LOCAL (your extras) or $CONF (the installed base list), then re-run." >&2; exit 1; }
-[ -s "$tmp/domains" ] || { echo "FATAL: the allowlist is empty; refusing to apply" >&2; exit 1; }
+/usr/bin/python3 -IB "$HERE/allowlist.py" "${lists[@]}" > "$tmp/domains"
 
 # 1) Proxy config. Validate the new config BEFORE installing it, so a bad edit
 #    leaves the running proxy and its rules untouched.

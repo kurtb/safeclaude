@@ -18,6 +18,7 @@ read -r hmaj hmin <<<"${hv:-0 0}"
 
 install -d -o root -g root -m 0755 "$DEST"
 # Flatten the files host-egress.sh needs into one root-owned dir.
+install -o root -g root -m 0644 "$SRC/allowlist.py" "$DEST/allowlist.py"
 install -o root -g root -m 0755 "$SRC/lib/host-firewall.sh" "$DEST/host-firewall.sh"
 install -o root -g root -m 0755 "$SRC/lib/host-egress.sh"   "$DEST/host-egress.sh"
 install -o root -g root -m 0644 "$SRC/allowlist.conf"       "$DEST/allowlist.conf"
