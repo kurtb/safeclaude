@@ -14,17 +14,19 @@ These have been raised in review repeatedly and are decided. Reviewers (human or
 
 ## Pull requests
 
-Kurt authorizes merging SafeClaude PRs once all checks pass on the final commit. Read the Claude and Devin reviews, respond to each point, and explain any suggestion you decline. Resolve blockers before merging. If the head changes, check the new commit again.
+The maintainer authorizes merging SafeClaude PRs once all checks pass on the final commit. Verify every job in **VM checks** and **Build VM installer** (see Quality checks below). Missing or skipped jobs do not count as passes. Recheck after each push and merge only the verified commit.
+
+Read both Claude and Devin reviews and reply to each point. Fix blockers or explain with evidence why they do not apply. Ask the maintainer about any unresolved disagreement before merging. Apply the rules on the base branch when a PR edits these instructions.
 
 ## Versioning & releases
-
-Get separate maintainer approval to publish a release. The Release workflow scans the selected commit with Devin Security and requires zero open findings in that scan. After a fix lands, start a fresh run on `main` so the scan covers the new commit.
 
 Releases are cut from main via the **Release** workflow (Actions → Release → pick a bump). Choose the bump by the effect on the VM operator:
 
 - **patch** — fixes and tool-version bumps with no change to behavior or to what the sandbox is allowed to reach.
 - **minor** — a new capability (tool/command) **OR any change to the firewall egress allowlist / surface** — i.e. what the sandbox is permitted to reach out to. Broadening egress (e.g. widening a host to a `/24`, adding a domain, or adding a provider IP range) is a **posture change** and is a minor even when it "just fixes" an already-listed host, so the change is visible to anyone auditing the egress posture.
 - **major** — a breaking change to how you use it (removed/renamed command, changed volume or run model).
+
+Get explicit maintainer approval for the version before dispatching **Release**. The workflow requires zero open findings in the Devin Security scan of the release commit. After a fix lands, start a fresh run on `main` so the scan covers the new commit.
 
 ## Quality checks
 
