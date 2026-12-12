@@ -123,6 +123,12 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(stats.vcpus("cores=4"), 4)
         self.assertIsNone(stats.vcpus("cores=4,cores=3"))
 
+    def test_percentage_ram_uses_the_same_host_total_as_incus(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(stats, "PROC", Path(tmp)):
+            self.assertIsNone(stats.memory_bytes("25%"))
+            (Path(tmp) / "meminfo").write_text("MemTotal:   33000123 kB\nMemFree: 11000000 kB\n")
+            self.assertEqual(stats.memory_bytes("25%"), 8_250_030_750)
+
 
 if __name__ == "__main__":
     unittest.main()

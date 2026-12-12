@@ -85,11 +85,27 @@ def vcpus(value):
     return count
 
 
-def memory_bytes(value):
+def byte_size(value):
     match = re.fullmatch(r"([0-9]+)(.*)", value)
     if not match or match[2] not in BYTE_UNITS:
         return None
     return int(match[1]) * BYTE_UNITS[match[2]] or None
+
+
+def memory_bytes(value):
+    if not re.fullmatch(r"\+?[0-9]+%", value):
+        return byte_size(value)
+    try:
+        with (PROC / "meminfo").open() as info:
+            for line in info:
+                key, _, size = line.partition(":")
+                if key == "MemTotal":
+                    # Match Incus ParseMemoryStr's units and order of operations.
+                    total_memory = byte_size("".join(size.split()))
+                    return (total_memory // 100 * int(value[:-1]) or None) if total_memory else None
+    except OSError:
+        return None
+    return None
 
 
 def allocation(vm):
