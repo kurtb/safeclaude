@@ -106,6 +106,14 @@ grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
 cp /run/test-rules /run/first-policy
 rm /run/test-rules
+chown 65534:65534 /etc/devvm/firewall.nft
+if /usr/local/lib/devvm/host-firewall.sh --restore >/run/restore-error 2>&1; then
+  echo 'firewall restore accepted a non-root-owned policy' >&2
+  exit 1
+fi
+grep -Fq 'firewall.nft must be root-owned' /run/restore-error
+test ! -e /run/test-rules
+chown 0:0 /etc/devvm/firewall.nft
 /usr/local/lib/devvm/host-firewall.sh --restore
 cmp /run/first-policy /run/test-rules
 grep -Fx 'test readback of -s list table bridge devvm' /run/devvm-firewall-applied/bridge
