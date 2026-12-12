@@ -246,6 +246,16 @@ downloads is on `allowlist.conf`, which also carries the two hosts mise itself
 needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
 
+The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+To run the offline personal and login parity tests against it, run from `vm/`:
+
+```sh
+scratch=$(mktemp -d)
+CGO_ENABLED=0 go build -o "$scratch/devvm-guest" ./cmd/devvm-guest
+DEVVM_GUEST_BINARY="$scratch/devvm-guest" python3 -B test/guest-personal-test.py
+rm -r "$scratch"
+```
+
 ## Adding hosts
 
 Sooner or later a build wants a host that isn't on `allowlist.conf`. The symptom
