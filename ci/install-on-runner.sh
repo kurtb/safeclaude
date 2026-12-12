@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Exercise the release archive on a disposable GitHub-hosted Ubuntu runner.
 set -euo pipefail
+case "$#:${1-}" in
+  0:|1:--check-cli-upgrade) ;;
+  *) echo "usage: $0 [--check-cli-upgrade]" >&2; exit 2 ;;
+esac
 ci=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${RUNNER_TEMP:?}/devvm-XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -30,3 +34,23 @@ sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
 # Exercise the piped entry point as the runner user, including real sudo.
 PATH="$work/bin:$PATH" bash < install.sh
 sudo ./devvm/install-host.sh --check
+if [[ ${1-} == --check-cli-upgrade ]]; then
+  check_list_binary() {
+    local installed=/usr/local/lib/devvm/devvm-list
+    test "$(stat -c '%u:%g:%a' "$installed")" = 0:0:755
+    cmp "devvm/bin/linux-$(dpkg --print-architecture)/devvm-list" "$installed"
+    bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
+  }
+  check_list_binary
+
+  mv devvm/bin "$work/compiled"
+  sudo ./devvm/install-host.sh --skip-packages
+  test ! -e /usr/local/lib/devvm/devvm-list
+  bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
+  mv "$work/compiled" devvm/bin
+
+  PATH="$work/bin:$PATH" bash < install.sh
+  check_list_binary
+  sudo ./devvm/install-host.sh --skip-packages
+  check_list_binary
+fi
