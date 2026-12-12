@@ -46,7 +46,7 @@ for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
 install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
-install -m 0644 "$vm"/allowlist.conf "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
+install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
 ln -s "$awk_bin" "$scratch/bin/awk"
@@ -108,6 +108,23 @@ ip -n source-test addr add 192.0.2.98/26 dev client
 ip route add 192.0.2.98/32 dev dvmp-1234abcd
 ip netns exec source-test bash -c 'echo test > /dev/udp/192.0.2.65/53'
 "$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets [1-9][0-9]* bytes [0-9]+ drop'
+# Reuse the isolated peer as an ordinary LAN interface. Verify the kernel
+# drops traffic for both listeners at the proxy address.
+ip link set dvmp-1234abcd down
+ip link set dvmp-1234abcd name test-lan
+ip link set test-lan up
+ip route replace 192.0.2.98/32 dev test-lan
+ip addr add 10.63.0.1/32 dev test-lan
+ip -n source-test route add 10.63.0.1/32 via 192.0.2.65
+for port in 3129 3130; do
+  "$nft_bin" -f /run/test-rules
+  if ip netns exec source-test timeout 1 bash -c 'exec 3<>/dev/tcp/10.63.0.1/"$1"' _ "$port"; then exit 1; fi
+  "$nft_bin" list chain inet devvm input | grep -E 'ip daddr 10\.63\.0\.1 tcp dport .*counter packets [1-9][0-9]* bytes [0-9]+ drop'
+done
+for gateway in 10.63.0.1 192.0.2.65; do
+  ip netns exec source-test bash -c 'echo test > /dev/udp/"$1"/53' _ "$gateway"
+  "$nft_bin" list chain inet devvm input | grep -F "ip daddr $gateway " | grep -E 'dport 53 counter packets [1-9][0-9]* bytes [0-9]+ drop'
+done
 ip netns del source-test
 trap 'rm -rf "$scratch"' EXIT
 grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
@@ -142,6 +159,28 @@ grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
 cp "$live" /run/good-domains
 cp /etc/devvm/haproxy.cfg /run/good-proxy
 cp "$base" /run/good-base
+cp /run/test-dns /run/good-dns
+dns_must_fail() {
+  if "$cli" allow --refresh >/run/error 2>&1; then exit 1; fi
+  grep -F "$1" /run/error
+  cmp /run/good-dns /run/test-dns
+  cmp /run/good-domains "$live"
+}
+mv "$base" /run/missing-base
+dns_must_fail 'cannot read allowlist'
+mv /run/missing-base "$base"
+DEVVM_DNS_UPSTREAM=256.0.0.1 dns_must_fail 'UPSTREAM'
+for list in "$base" "$extra"; do
+  cp "$list" /run/original-list
+  echo 'example.com/#' >> "$list"
+  dns_must_fail 'not a plain host name'
+  mv /run/original-list "$list"
+done
+printf '  cidr:MiXeD.test  \r\nmixed.test\n' >> "$extra"
+"$cli" allow --refresh
+grep -Fxc 'server=/mixed.test/1.1.1.1' /run/test-dns | grep -Fx 1
+sed -n 's|^server=/\([^/]*\)/.*|\1|p' /run/test-dns | cmp - "$live"
+cp "$live" /run/good-domains
 apply_must_fail() {
   if /usr/local/lib/devvm/host-egress.sh > /run/error 2>&1; then exit 1; fi
   grep -Fi "$1" /run/error

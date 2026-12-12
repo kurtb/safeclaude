@@ -75,6 +75,16 @@ NFT
     type filter hook input priority filter; policy accept;
     iifname "$NET" jump guest
     iifname "dvmp-*" jump guest
+    # The guest chain accepts redirected web traffic. Keep the listeners
+    # private even on hosts that route the coordinator address from the LAN.
+    ip daddr $PROXY_IP tcp dport { 3129, 3130 } counter drop
+    ip daddr $PROXY_IP meta l4proto { tcp, udp } th dport 53 counter drop
+NFT
+  while read -r bridge gateway _; do
+    [[ -n $bridge ]] || continue
+    printf '    ip daddr %s meta l4proto { tcp, udp } th dport 53 counter drop\n' "$gateway"
+  done <<< "$bridges"
+  cat <<NFT
   }
   chain guest {
     ct state established,related accept

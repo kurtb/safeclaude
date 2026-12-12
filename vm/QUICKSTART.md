@@ -68,7 +68,7 @@ devvm                          # create network+VM (first run), apply egress, bo
 
 The driver creates a dedicated bridge and subnet for the project, configures its DNS allowlist, and initializes the VM stopped. Before starting the VM it checks that the effective devices, including those inherited from Incus profiles, consist of one managed root disk and the project NIC, and that the effective config has no `raw.*` keys such as `raw.qemu` or `raw.apparmor`. It then applies the host firewall and proxy. A fresh VM opens a root shell.
 
-The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
+The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
 
 Exit that shell and run the installed guest setup from the host:
 
