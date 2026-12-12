@@ -50,7 +50,12 @@ build_raw_dnsmasq() {
     | while IFS= read -r d; do [ -n "$d" ] && echo "server=/$d/${DEVVM_DNS_UPSTREAM:-1.1.1.1}"; done
 }
 
+check_host_dnsmasq() {
+  /usr/bin/python3 -IB "$VMDIR/host/check-packages.py" --dnsmasq-only
+}
+
 ensure_network() {
+  check_host_dnsmasq
   if ! incus network show "$NET" >/dev/null 2>&1; then
     # Dedicated bridge; Incus firewalling OFF (our nftables own egress), nat=false
     # (the proxy originates on the host, so the guest needs no NAT — a forward-chain
@@ -236,6 +241,8 @@ prepare_project() {
   ensure_project_nic "$net"
   check_project_devices "$net"
   apply_egress
+  # Image downloads and the sudo prompt can take minutes after bridge setup.
+  check_host_dnsmasq
 }
 
 start_with_egress() {

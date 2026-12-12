@@ -18,7 +18,7 @@ echo "Checking installed packages against local APT indexes (run sudo apt update
 [[ ${1-} != --check ]] || exit 0
 
 # Never put the launcher or privileged runtime below a writable/symlinked dir.
-for d in /usr/local /usr/local/bin /usr/local/lib "$DEST" "$DEST/drivers" "$DEST/lib"; do
+for d in /usr/local /usr/local/bin /usr/local/lib "$DEST" "$DEST/drivers" "$DEST/lib" "$DEST/host"; do
   [[ -e "$d" || -L "$d" ]] || continue
   mode="$(stat -c %a "$d")"
   if [[ ! -d "$d" || -L "$d" || $(stat -c %u "$d") != 0 ]] || (( 8#$mode & 022 )); then
@@ -39,8 +39,9 @@ install -d -o root -g root -m 0755 /etc/systemd/system/nftables.service.d
 install -T -o root -g root -m 0644 "$SRC/proxy/nftables-devvm.conf" /etc/systemd/system/nftables.service.d/devvm.conf
 systemctl daemon-reload
 systemctl enable --now devvm-firewall.service
-install -d -o root -g root -m 0755 "$DEST/drivers" "$DEST/lib"
+install -d -o root -g root -m 0755 "$DEST/drivers" "$DEST/lib" "$DEST/host"
 # Only ship named runtime files, never extra files from a working tree.
+install -o root -g root -m 0644 "$SRC/host/check-packages.py" "$DEST/host/"
 install -o root -g root -m 0755 "$SRC"/{devvm,guest-setup,guest-tools,guest-cloud-tools,guest-personal}.sh "$SRC/gh-auth-setup" "$DEST/"
 install -o root -g root -m 0755 "$SRC"/drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh "$DEST/drivers/"
 install -o root -g root -m 0755 "$SRC"/lib/{doctor,guest-doctor,guest-editor-setup}.sh "$DEST/lib/"

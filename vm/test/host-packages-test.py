@@ -88,26 +88,29 @@ class PackageTests(unittest.TestCase):
             preflight.check_dnsmasq_service({"dnsmasq": Record(is_installed=False)})
             systemctl.assert_not_called()
 
-    def test_installed_dnsmasq_requires_inactive_persistent_mask(self):
+    def test_installed_dnsmasq_requires_inactive_disabled_or_masked(self):
         cache = {"dnsmasq": Record(is_installed=True)}
         for loaded, active, unit, accepted in [
             ("masked", "inactive", "masked", True),
             ("masked", "active", "masked", False),
             ("masked", "failed", "masked", False),
             ("masked", "inactive", "masked-runtime", False),
-            ("loaded", "inactive", "disabled", False),
+            ("loaded", "inactive", "disabled", True),
+            ("loaded", "inactive", "enabled", False),
+            ("loaded", "active", "disabled", False),
+            ("loaded", "activating", "disabled", False),
+            ("loaded", "failed", "disabled", False),
+            ("loaded", "inactive", "masked", False),
             ("loaded", "active", "enabled", False),
             ("not-found", "inactive", "", False),
         ]:
             state = f"LoadState={loaded}\nActiveState={active}\nUnitFileState={unit}\n"
             with self.subTest(state=state), patch.object(preflight.subprocess, "check_output", return_value=state):
                 if accepted:
-                    self.assertIn("persistently masked", preflight.check_dnsmasq_service(cache))
+                    self.assertIn(unit, preflight.check_dnsmasq_service(cache))
                 else:
-                    with self.assertRaisesRegex(ValueError, "must be inactive and persistently masked") as error:
+                    with self.assertRaisesRegex(ValueError, "must be inactive"):
                         preflight.check_dnsmasq_service(cache)
-                    if active == "failed":
-                        self.assertIn("systemctl reset-failed dnsmasq.service", str(error.exception))
 
     def test_unavailable_systemctl_fails_preflight(self):
         cache = {"dnsmasq": Record(is_installed=True)}
@@ -116,8 +119,10 @@ class PackageTests(unittest.TestCase):
             with self.subTest(error=error), patch.object(preflight.apt, "Cache", return_value=cache), \
                     patch.object(preflight, "check_package", return_value="available"), \
                     patch.object(preflight.subprocess, "check_output", side_effect=error), \
-                    contextlib.redirect_stdout(io.StringIO()) as output:
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()) as output:
                 self.assertEqual(preflight.main(), 1)
+                self.assertEqual(preflight.main(dnsmasq_only=True), 1)
                 self.assertIn("FAIL dnsmasq:", output.getvalue())
 
     def test_unowned_or_modified_command_not_executed(self):

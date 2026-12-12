@@ -37,13 +37,25 @@ jobs:
       - name: Exercise a vendor-required standalone dnsmasq package
         if: matrix.guest == 'vm'
         run: |
+          # Prevent APT from starting the service on this disposable runner.
           sudo systemctl mask dnsmasq.service
           sudo apt-get update
           sudo apt-get install -y dnsmasq
+          sudo systemctl unmask dnsmasq.service
+          sudo systemctl disable dnsmasq.service
       - name: Install current stable Incus and devvm
         run: |
           ci/install-on-runner.sh
           sudo incus admin init --minimal
+      - name: Check that devvm leaves dnsmasq disabled and detects a later change
+        if: matrix.guest == 'vm'
+        run: |
+          test "$(systemctl show -p UnitFileState --value dnsmasq.service)" = disabled
+          test "$(systemctl show -p ActiveState --value dnsmasq.service)" = inactive
+          sudo systemctl enable dnsmasq.service
+          if sudo devvm up </dev/null >"$RUNNER_TEMP/blocked" 2>&1; then exit 1; fi
+          grep -F 'FAIL dnsmasq:' "$RUNNER_TEMP/blocked"
+          sudo systemctl disable dnsmasq.service
       - name: Exercise installed CLI and guest
         env:
           GUEST: ${{ matrix.guest }}

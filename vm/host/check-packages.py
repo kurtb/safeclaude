@@ -256,23 +256,33 @@ def check_candidate(cache, name, minimum):
 def check_dnsmasq_service(cache):
     if "dnsmasq" not in cache or not cache["dnsmasq"].is_installed:
         return "no full service package installed"
-    # A disabled unit can still be started, and a runtime mask vanishes on reboot.
-    # Read all three properties from the manager; an unavailable unit/bus is not proof.
+    # A disabled unit can start on demand. Recheck on each bridge setup and in doctor.
     state = subprocess.check_output([
         "/usr/bin/systemctl", "show", "--property=LoadState,ActiveState,UnitFileState",
         "dnsmasq.service",
     ], text=True, timeout=10)
     properties = set(state.splitlines())
-    if properties != {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
-        fix = "if unused, run sudo systemctl mask --now dnsmasq.service"
-        if "ActiveState=failed" in properties:
-            fix += " and clear its failed state with sudo systemctl reset-failed dnsmasq.service"
-        raise ValueError(f"standalone dnsmasq.service must be inactive and persistently masked; {fix}")
-    return "standalone service inactive and persistently masked"
+    if properties == {"LoadState=loaded", "ActiveState=inactive", "UnitFileState=disabled"}:
+        return "standalone service inactive and disabled"
+    if properties == {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
+        return "standalone service inactive and persistently masked"
+    raise ValueError("standalone dnsmasq.service must be inactive and either disabled or persistently masked. "
+                     "It can conflict with Incus DNS/DHCP. Check systemctl status dnsmasq.service "
+                     "and keep any required host service intact.")
 
 
-def main(*, candidates=False):
+def main(*, candidates=False, dnsmasq_only=False):
     cache = apt.Cache(memonly=True)
+    failed = False
+    try:
+        service = check_dnsmasq_service(cache)
+        if not dnsmasq_only:
+            print(f"OK   dnsmasq: {service}")
+    except (ValueError, OSError, subprocess.SubprocessError) as err:
+        print(f"FAIL dnsmasq: {err}", file=sys.stderr)
+        failed = True
+    if dnsmasq_only:
+        return int(failed)
     checks = [
         ("incus", None, "7.5.1"), ("incus-client", "incus", "7.5.1"),
         ("haproxy", "haproxy", "2.8"), ("nftables", "nft", None),
@@ -283,7 +293,6 @@ def main(*, candidates=False):
         checks.append(("git", None, None))
     if "incus-base" in cache and cache["incus-base"].is_installed:
         checks.insert(1, ("incus-base", None, "7.5.1"))
-    failed = False
     for name, command, minimum in checks:
         try:
             details = (check_candidate(cache, name, minimum) if candidates
@@ -295,13 +304,8 @@ def main(*, candidates=False):
                 fix += " (Zabbly stable recommended: https://github.com/zabbly/incus#stable-repository)"
             print(f"FAIL {name}: {err}; {fix}")
             failed = True
-    try:
-        print(f"OK   dnsmasq: {check_dnsmasq_service(cache)}")
-    except (ValueError, OSError, subprocess.SubprocessError) as err:
-        print(f"FAIL dnsmasq: {err}")
-        failed = True
     return int(failed)
 
 
 if __name__ == "__main__":
-    sys.exit(main(candidates=sys.argv[1:] == ["--candidates"]))
+    sys.exit(main(candidates=sys.argv[1:] == ["--candidates"], dnsmasq_only=sys.argv[1:] == ["--dnsmasq-only"]))

@@ -9,7 +9,9 @@ Each step says *what* and *why*; run them yourself and read the output.
 
 ## Phase 0 — host prerequisites (one-time)
 
-Incus uses the `dnsmasq-base` binary for each bridge. Some vendor packages also require the standalone `dnsmasq` package. On those hosts, check whether the standalone service supplies DNS or DHCP to anything you use. If it is unused, retain the package and run `sudo systemctl mask --now dnsmasq.service` before installing devvm. The installer checks that the service is inactive and persistently masked. Merely disabling it or using a runtime-only mask doesn't meet that check. Incus can still start its own bridge processes.
+Incus uses the `dnsmasq-base` binary for each bridge. Some vendor packages also require the full `dnsmasq` package. Keep it installed and check the standalone service with `systemctl show -p LoadState,ActiveState,UnitFileState dnsmasq.service`. If it is loaded, inactive and disabled, leave it alone. An inactive, persistently masked service also works.
+
+SafeClaude checks this state at installation, before configuring VM networks and in `devvm doctor`. A disabled service can still start on demand. Keep it inactive while guests run because it can compete with Incus for DNS and DHCP. If the host needs the standalone service, use a separate Incus host. If you masked it solely for a previous SafeClaude install and it was previously disabled, stop your guests first, then run `sudo systemctl unmask dnsmasq.service` and check the state again.
 
 ```bash
 # 0a. Confirm hardware virt + nested virt (needed for minikube's kvm2 inside).
