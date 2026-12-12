@@ -1,0 +1,220 @@
+package operator
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func put(t *testing.T, path, data string, mode os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mockPath(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return bin
+}
+
+func run(t *testing.T, verb string, extra ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var out, errOut bytes.Buffer
+	err = Run(ctx, append([]string{verb, "devvm-demo-12345678", "", "../.."}, extra...), nil, &out, &errOut)
+	if ctx.Err() != nil {
+		t.Fatalf("operator command timed out: %v; stderr: %s", ctx.Err(), &errOut)
+	}
+	return out.String(), errOut.String(), err
+}
+
+func TestSSHConfig(t *testing.T) {
+	bin := mockPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	state := filepath.Join(home, ".ssh", "devvm", "devvm-demo-12345678")
+	pub := "ssh-ed25519 " + strings.Repeat("A", 68)
+	hostKey := "ssh-ed25519 " + strings.Repeat("B", 68)
+	t.Setenv("TEST_PUB", pub)
+	t.Setenv("TEST_HOST_KEY", hostKey)
+	put(t, filepath.Join(bin, "ssh-keygen"), `#!/bin/sh
+set -eu
+if [ "$1" = -lf ]; then
+    [ "$2" = - ]
+    IFS= read -r key
+    [ "$key" = "$TEST_HOST_KEY" ]
+    printf 'fingerprint output must not appear in the config\n'
+else
+    [ "$#" = 9 ] && [ "$1 $2 $3 $4 $6 $8" = '-q -t ed25519 -N -C -f' ]
+    [ -z "$5" ] && [ -z "$7" ]
+    [ ! -e "$9" ]
+    (umask 077; printf 'test identity\n' > "$9")
+    printf '%s test-label\n' "$TEST_PUB" > "$9.pub"
+fi
+`, 0o700)
+	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
+set -eu
+[ "$1 $2 $3 $4" = 'exec -T devvm-demo-12345678 --' ] || exit 23
+shift 4
+case "$1" in
+    test)
+        [ "$2 $3" = '-x /usr/local/bin/devvm-guest' ] || exit 23
+        [ "${TEST_GUEST_CLI:-}" = yes ] ;;
+    bash)
+        [ "$2 $3" = '-s --' ] && [ "$4" = "$TEST_PUB" ] || exit 23
+        grep -Fq 'ssh_host_ed25519_key' ;;
+    /usr/local/bin/devvm-guest)
+        [ "$2" = editor-setup ] && [ "$3" = "$TEST_PUB" ] || exit 23 ;;
+    *) exit 23 ;;
+esac
+[ "$1" = test ] || printf '%s\n' "$TEST_HOST_KEY"
+`, 0o700)
+
+	old := exec.CommandContext(t.Context(), "../../drivers/incus-editor.sh", "ssh-config", "devvm-demo-12345678", "../..")
+	first, err := old.CombinedOutput()
+	if err != nil {
+		t.Fatalf("Bash ssh-config: %v: %s", err, first)
+	}
+	// Start Go with no pin or identity and compare both legacy and upgraded guests.
+	if err := os.RemoveAll(state); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"legacy", "upgraded"} {
+		t.Run(version, func(t *testing.T) {
+			t.Setenv("TEST_GUEST_CLI", map[string]string{"upgraded": "yes"}[version])
+			got, stderr, err := run(t, "ssh-config")
+			if err != nil || stderr != "" || got != string(first) {
+				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, first)
+			}
+			pinPath := filepath.Join(state, "known_hosts")
+			pin, err := os.ReadFile(pinPath)
+			if want := "devvm-demo-12345678 " + hostKey + "\n"; err != nil || string(pin) != want {
+				t.Fatalf("pin = %q, err = %v; want %q", pin, err, want)
+			}
+			for _, file := range []string{"identity", "identity.pub", "known_hosts", ".lock"} {
+				info, err := os.Stat(filepath.Join(state, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm()&0o077 != 0 {
+					t.Errorf("%s is not private: %v", file, info.Mode())
+				}
+			}
+		})
+	}
+	t.Setenv("TEST_HOST_KEY", "ssh-ed25519 "+strings.Repeat("C", 68))
+	out, _, err := run(t, "ssh-config")
+	if out != "" || err == nil || !strings.Contains(err.Error(), "SSH host key changed") {
+		t.Fatalf("ssh-config with changed pin: output = %q, err = %v", out, err)
+	}
+	pin, err := os.ReadFile(filepath.Join(state, "known_hosts"))
+	if want := "devvm-demo-12345678 " + hostKey + "\n"; err != nil || string(pin) != want {
+		t.Fatalf("existing pin changed: pin = %q, err = %v", pin, err)
+	}
+}
+
+const copyIncus = `#!/bin/sh
+set -eu
+if [ "$1 $2" = 'file push' ]; then
+    test "$#" = 11
+    test "$3 $4 $5 $6 $7 $8 $9" = '--mode 0600 --uid 1000 --gid 1001 --'
+    test "${10}" = "$TEST_INPUT"
+    test "${11}" = 'devvm-demo-12345678/has space'
+    exit "${TEST_PUSH_EXIT:-0}"
+fi
+test "$1 $2 $3 $4" = 'exec -T devvm-demo-12345678 --'
+shift 4
+case "$1 $2 $3" in
+    'sh -c test ! -e "$1" && test ! -L "$1"')
+        test "$4" = _ && test "$5" = '/has space' ;;
+    'sh -c test -f "$1" && test ! -L "$1"')
+        test "$4" = _ && test "${5#/}" != "$5" && test "$5" != /missing ;;
+    'id -u dev') echo 1000 ;;
+    'id -g dev') echo 1001 ;;
+    *) case "$1 $2 $3" in
+        'cat -- /eight bytes') printf '12345678' ;;
+        'cat -- /nine bytes') printf '123456789' ;;
+        'cat -- /read-error') printf '123'; exit 19 ;;
+        'cat -- /stream') exec cat /dev/zero ;;
+        *) exit 23 ;;
+    esac ;;
+esac
+`
+
+func TestCopyPull(t *testing.T) {
+	put(t, filepath.Join(mockPath(t), "incus"), copyIncus, 0o700)
+	for _, tc := range []struct {
+		name, max, guest, size, wantErr string
+	}{
+		{name: "at cap", max: "8", guest: "/eight bytes", size: "12345678"},
+		{name: "default cap", guest: "/nine bytes", size: "123456789"},
+		{name: "over cap", max: "8", guest: "/nine bytes", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
+		{name: "continuous input", max: "8", guest: "/stream", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
+		{name: "read error", max: "8", guest: "/read-error", wantErr: "pull failed; no host file was written"},
+		{name: "missing file", max: "8", guest: "/missing", wantErr: "pull requires a regular guest file"},
+		{name: "invalid cap", max: "0", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DEVVM_CP_MAX", tc.max)
+			parent := t.TempDir()
+			host := filepath.Join(parent, "new host file")
+			_, stderr, err := run(t, "cp", "pull", tc.guest, host)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("pull error = %v; stderr = %q; want %q", err, stderr, tc.wantErr)
+				}
+				if _, err := os.Lstat(host); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("failed pull left a destination: %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("pull failed: %v; stderr = %q", err, stderr)
+				}
+				data, err := os.ReadFile(host)
+				if err != nil || string(data) != tc.size {
+					t.Fatalf("file = %q, err = %v; want %q", data, err, tc.size)
+				}
+				info, err := os.Stat(host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != 0o600 {
+					t.Fatalf("file mode = %v", info.Mode())
+				}
+				if _, _, err := run(t, "cp", "pull", tc.guest, host); err == nil || !strings.Contains(err.Error(), "new host file") {
+					t.Fatalf("pull to existing file: err = %v", err)
+				}
+			}
+			dirs, err := filepath.Glob(filepath.Join(parent, ".devvm-pull.*"))
+			if err != nil || len(dirs) != 0 {
+				t.Fatalf("staging dirs = %v, err = %v", dirs, err)
+			}
+		})
+	}
+}
+
+func TestCopyPush(t *testing.T) {
+	put(t, filepath.Join(mockPath(t), "incus"), copyIncus, 0o700)
+	host := filepath.Join(t.TempDir(), "source file")
+	put(t, host, "data", 0o600)
+	t.Setenv("TEST_INPUT", host)
+	if _, stderr, err := run(t, "cp", "push", host, "/has space"); err != nil {
+		t.Fatalf("push failed: %v; stderr = %q", err, stderr)
+	}
+	t.Setenv("TEST_PUSH_EXIT", "19")
+	_, _, err := run(t, "cp", "push", host, "/has space")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 19 {
+		t.Fatalf("push err = %v; want Incus exit code 19", err)
+	}
+}
