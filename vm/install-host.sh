@@ -33,7 +33,7 @@ if [[ -L "$CLI" || ( -e "$CLI" && ! -f "$CLI" ) ]] || { [[ -f "$CLI" ]] && ! cmp
   echo "refusing to overwrite unrelated $CLI; move it aside and retry" >&2; exit 1
 fi
 list_bin=""
-if [[ -d "$SRC/bin" ]]; then
+if [[ -f "$SRC/.release-bundle" ]]; then
   if ! arch=$(dpkg --print-architecture); then
     echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
     exit 1

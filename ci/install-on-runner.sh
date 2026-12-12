@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Exercise the release archive on a disposable GitHub-hosted Ubuntu runner.
 set -euo pipefail
-case "$#:${1-}" in
-  0:|1:--check-cli-upgrade) ;;
-  *) echo "usage: $0 [--check-cli-upgrade]" >&2; exit 2 ;;
-esac
+if (( $# > 1 )) || [[ $# == 1 && $1 != --check-cli-upgrade ]]; then
+  echo "usage: $0 [--check-cli-upgrade]" >&2
+  exit 2
+fi
 ci=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${RUNNER_TEMP:?}/devvm-XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -18,6 +18,12 @@ ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/gh"
 echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
 cd "$work/$tag"
 "$ci/package-vm.sh" "$PWD"
+if [[ ${1-} == --check-cli-upgrade ]]; then
+  mkdir "$work/rebuild"
+  "$ci/package-vm.sh" "$work/rebuild"
+  echo "Checking release archive reproducibility"
+  cmp devvm.tar.gz "$work/rebuild/devvm.tar.gz"
+fi
 printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; cat devvm.tar.gz.sha256; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
@@ -45,11 +51,18 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   check_list_binary "fresh release install"
 
   echo "Checking devvm list with the shell-only layout"
+  mv devvm/.release-bundle "$work/"
   mv devvm/bin "$work/compiled"
   sudo ./devvm/install-host.sh --skip-packages
   test ! -e /usr/local/lib/devvm/devvm-list
   bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
+  echo "Checking that a checkout with an unrelated bin directory still installs"
+  mkdir devvm/bin
+  sudo ./devvm/install-host.sh --skip-packages
+  test ! -e /usr/local/lib/devvm/devvm-list
+  rmdir devvm/bin
   mv "$work/compiled" devvm/bin
+  mv "$work/.release-bundle" devvm/
 
   PATH="$work/bin:$PATH" bash < install.sh
   check_list_binary "upgrade from the shell-only layout"

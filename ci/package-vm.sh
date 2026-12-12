@@ -10,6 +10,7 @@ trap 'rm -rf -- "$stage"' EXIT
 git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
 (
   cd "$stage/devvm"
+  touch .release-bundle
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \

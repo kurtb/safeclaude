@@ -16,8 +16,12 @@ func main() {
 	case errors.Is(err, exec.ErrNotFound):
 		fmt.Fprintln(os.Stderr, "incus not installed")
 		os.Exit(1)
+	case errors.Is(err, exec.ErrDot):
+		fmt.Fprintf(os.Stderr, "devvm list: %v; use an absolute Incus directory in PATH\n", err)
+		os.Exit(126)
 	default:
 		fmt.Fprintf(os.Stderr, "devvm list: %v\n", err)
+		// Match shell statuses when Incus or its interpreter disappears or cannot run.
 		if errors.Is(err, os.ErrNotExist) {
 			os.Exit(127)
 		}
