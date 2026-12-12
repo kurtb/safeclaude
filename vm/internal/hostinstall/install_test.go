@@ -165,6 +165,9 @@ func TestRuntimeInstall(t *testing.T) {
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
 				f.create(f.path(runtimeDir+"/devvm-list"), "old list binary", 0o755)
+				for _, name := range []string{"guest-doctor.sh", "guest-editor-setup.sh"} {
+					f.create(f.path(runtimeDir+"/lib/"+name), "old guest script", 0o755)
+				}
 				for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
 					f.create(f.path(runtimeDir+"/"+name), "previous "+name, 0o755)
 				}
@@ -220,7 +223,10 @@ func TestRuntimeInstall(t *testing.T) {
 			if err != nil || string(gotLauncher) != launcherData {
 				t.Fatalf("stable launcher = %q, err = %v", gotLauncher, err)
 			}
-			for _, name := range []string{squidConf, runtimeDir + "/devvm-list"} {
+			for _, name := range []string{
+				squidConf, runtimeDir + "/devvm-list",
+				runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
+			} {
 				if _, err := os.Lstat(f.path(name)); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("legacy file %s still present: %v", name, err)
 				}

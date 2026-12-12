@@ -17,10 +17,16 @@ func TestGuestDoctorParity(t *testing.T) {
 	fixtures := map[string]string{
 		"su": `
 [ "$1 $2 $3 $4 $5" = '- dev -s /bin/bash -c' ] || exit 23
-if [ "${TEST_TOOLS_MISSING:-}" = yes ]; then
+if [ "$#" = 6 ]; then
+  if [ "${TEST_TOOLS_MISSING:-}" = yes ]; then
     echo 'FAIL  missing guest tool: docker' >&2
     exit 1
+  fi
+  exit 0
 fi
+[ "$#" = 9 ] && [ "$6" = 'command -v "$1" >/dev/null' ] &&
+    [ "$7 $8" = '-- devvm-doctor' ] || exit 23
+[ "${TEST_TOOLS_MISSING:-}" != yes ] || [ "$9" != docker ]
 `,
 		"getent": `
 [ "$1" = ahostsv4 ] && [ "$#" = 2 ] || exit 23

@@ -52,6 +52,8 @@ func TestSSHConfig(t *testing.T) {
 	hostKey := "ssh-ed25519 " + strings.Repeat("B", 68)
 	t.Setenv("TEST_PUB", pub)
 	t.Setenv("TEST_HOST_KEY", hostKey)
+	staging := filepath.Join(t.TempDir(), "staging")
+	t.Setenv("TEST_STAGING", staging)
 	put(t, filepath.Join(bin, "ssh-keygen"), `#!/bin/sh
 set -eu
 if [ "$1" = -lf ]; then
@@ -69,6 +71,15 @@ fi
 `, 0o700)
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
 set -eu
+if [ "$1 $2" = 'file push' ]; then
+    [ "$#" = 11 ] && [ "$3 $4 $5 $6 $7 $8 $9" = '--mode 0700 --uid 0 --gid 0 --' ]
+    [ "${10}" = /usr/local/lib/devvm/devvm-guest ]
+    [ "${11}" = "devvm-demo-12345678$(cat "$TEST_STAGING/dir")/devvm-guest" ]
+    [ -z "$(cat)" ]
+    [ "${TEST_PUSH_FAIL:-}" != yes ] || exit 19
+    touch "$TEST_STAGING/binary"
+    exit 0
+fi
 [ "$1 $2 $3 $4" = 'exec -T devvm-demo-12345678 --' ] || exit 23
 shift 4
 case "$1" in
@@ -76,16 +87,37 @@ case "$1" in
         [ "$2 $3" = '-x /usr/local/bin/devvm-guest' ] || exit 23
         [ "${TEST_GUEST_CLI:-}" = yes ] ;;
     bash)
+        [ "${TEST_BASH_BASELINE:-}" = yes ]
         [ "$2 $3" = '-s --' ] && [ "$4" = "$TEST_PUB" ] || exit 23
-        grep -Fq 'ssh_host_ed25519_key' ;;
+        grep -Fq 'ssh_host_ed25519_key'
+        printf '%s\n' "$TEST_HOST_KEY" ;;
+    mkdir)
+        [ "$2 $3 $4" = '-m 0700 --' ] && [ -z "$(cat)" ]
+        case "$5" in /usr/local/lib/devvm-helper-*) ;; *) exit 23 ;; esac
+        mkdir "$TEST_STAGING"
+        printf '%s\n' "$5" > "$TEST_STAGING/dir" ;;
+    rm)
+        [ "$2 $3" = '-rf --' ] && [ "$4" = "$(cat "$TEST_STAGING/dir")" ]
+        rm -r -- "$TEST_STAGING" ;;
+    /usr/local/lib/devvm-helper-*/devvm-guest)
+        [ "$1" = "$(cat "$TEST_STAGING/dir")/devvm-guest" ] && [ -f "$TEST_STAGING/binary" ]
+        [ -z "$(cat)" ]
+        case "$2" in
+            editor-setup) [ "$#" = 3 ] && [ "$3" = "$TEST_PUB" ]
+                printf '%s\n' "$TEST_HOST_KEY" ;;
+            doctor) [ "$#" = 4 ] && [ "$3 $4" = 'first.test second.test' ]
+                printf 'doctor output\n' ;;
+            *) exit 23 ;;
+        esac ;;
     /usr/local/bin/devvm-guest)
-        [ "$2" = editor-setup ] && [ "$3" = "$TEST_PUB" ] || exit 23 ;;
+        [ "${TEST_GUEST_CLI:-}" = yes ] && [ "$2" = editor-setup ] && [ "$3" = "$TEST_PUB" ]
+        printf '%s\n' "$TEST_HOST_KEY" ;;
     *) exit 23 ;;
 esac
-[ "$1" = test ] || printf '%s\n' "$TEST_HOST_KEY"
 `, 0o700)
 
 	old := exec.CommandContext(t.Context(), "../../drivers/incus-editor.sh", "ssh-config", "devvm-demo-12345678", "../..")
+	old.Env = append(os.Environ(), "TEST_BASH_BASELINE=yes")
 	first, err := old.CombinedOutput()
 	if err != nil {
 		t.Fatalf("Bash ssh-config: %v: %s", err, first)
@@ -100,6 +132,9 @@ esac
 			got, stderr, err := run(t, "ssh-config")
 			if err != nil || stderr != "" || got != string(first) {
 				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, first)
+			}
+			if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("staged helper not cleaned: %v", err)
 			}
 			pinPath := filepath.Join(state, "known_hosts")
 			pin, err := os.ReadFile(pinPath)
@@ -117,6 +152,38 @@ esac
 			}
 		})
 	}
+	t.Run("staging failure", func(t *testing.T) {
+		t.Setenv("TEST_PUSH_FAIL", "yes")
+		out, _, err := run(t, "ssh-config")
+		var exit *exec.ExitError
+		if out != "" || !errors.As(err, &exit) || exit.ExitCode() != 19 {
+			t.Fatalf("ssh-config with failed staging: output = %q, err = %v", out, err)
+		}
+		if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("helper directory not cleaned after failure: %v", err)
+		}
+	})
+	t.Run("legacy doctor", func(t *testing.T) {
+		input := filepath.Join(t.TempDir(), "input")
+		put(t, input, "unused host stdin", 0o600)
+		f, err := os.Open(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		var out, stderr bytes.Buffer
+		c := commands{ctx: t.Context(), name: "devvm-demo-12345678", stdin: f, stderr: &stderr}
+		if err := c.guestStage(&out, "doctor", "first.test", "second.test"); err != nil || out.String() != "doctor output\n" || stderr.Len() != 0 {
+			t.Fatalf("doctor output = %q, stderr = %q, err = %v", &out, &stderr, err)
+		}
+		if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("staged helper not cleaned: %v", err)
+		}
+	})
 	t.Setenv("TEST_HOST_KEY", "ssh-ed25519 "+strings.Repeat("C", 68))
 	out, _, err := run(t, "ssh-config")
 	if out != "" || err == nil || !strings.Contains(err.Error(), "SSH host key changed") {
