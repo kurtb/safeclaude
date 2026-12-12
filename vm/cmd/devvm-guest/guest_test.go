@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -201,6 +202,38 @@ echo "$4" > "$HOME/download"
 				t.Errorf("temp directories remain: %v, %v", paths, err)
 			}
 		})
+	}
+}
+
+type outputFunc func(data []byte) (int, error)
+
+func (f outputFunc) Write(data []byte) (int, error) { return f(data) }
+
+func TestCloudInterruptionCleansDownload(t *testing.T) {
+	g, _, _ := sampleGuest(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g.ctx = ctx
+	g.out = outputFunc(func(data []byte) (int, error) {
+		if bytes.Contains(data, []byte("download started")) {
+			cancel()
+		}
+		return len(data), nil
+	})
+	stub(t, g, "dpkg", "echo amd64")
+	stub(t, g, "gcloud", "exit 0")
+	stub(t, g, "kubectl", "exit 0")
+	stub(t, g, "curl", `
+while [ "$1" != "-o" ]; do shift; done
+printf 'partial release' > "$2"
+echo 'download started'
+exec sleep 30
+`)
+	if err := g.cloudTools(); err == nil || ctx.Err() == nil {
+		t.Fatalf("cloudTools error = %v; cancellation = %v", err, ctx.Err())
+	}
+	if paths, err := filepath.Glob(filepath.Join(g.home, ".local/.devvm-cloud.*")); err != nil || len(paths) != 0 {
+		t.Errorf("interrupted downloads remain: %v, %v", paths, err)
 	}
 }
 
