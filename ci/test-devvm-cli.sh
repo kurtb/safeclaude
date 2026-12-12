@@ -3,6 +3,7 @@
 set -euo pipefail
 host=${1:?expected host CLI}
 guest=${2-}
+vm=$(cd "$(dirname "$0")/../vm" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/bin" "$work/project"
@@ -32,6 +33,10 @@ expect() {
 }
 expect 0 "$host" --help
 grep -Fq 'stats ' "$work/out"
+# shellcheck disable=SC2016 # Expanded by the Bash process under test.
+expect 0 bash -ec 'source "$1"; declare -F devvm; echo shell-still-running' _ "$vm/devvm.sh"
+grep -Fxq devvm "$work/out"
+grep -Fxq shell-still-running "$work/out"
 expect 2 "$host" stats --name repo
 grep -Fxq 'usage: devvm stats' "$work/err"
 expect 2 "$host" stats unexpected
