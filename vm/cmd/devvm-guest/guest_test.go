@@ -149,6 +149,29 @@ func TestToolboxNodeSwitchAndProfile(t *testing.T) {
 	}
 }
 
+func TestToolboxAgentsUsesNewDefaultNode(t *testing.T) {
+	g, _, _ := sampleGuest(t)
+	fnm := filepath.Join(g.home, ".local/share/fnm")
+	current := filepath.Join(fnm, "aliases/default/bin")
+	old := filepath.Join(g.home, "previous-node/bin")
+	put(t, filepath.Join(current, "node"), "#!/bin/sh\necho v24.15.0\n", 0755)
+	put(t, filepath.Join(current, "npm"), "#!/bin/sh\nnode --version > \"$HOME/gemini-node\"\n", 0755)
+	put(t, filepath.Join(old, "node"), "#!/bin/sh\necho v22.1.0\n", 0755)
+	put(t, filepath.Join(old, "npm"), "#!/bin/sh\nnode --version > \"$HOME/gemini-node\"\n", 0755)
+	put(t, filepath.Join(fnm, "fnm"), "#!/bin/sh\nexit 0\n", 0755)
+	put(t, filepath.Join(g.home, ".bun/bin/bun"), "#!/bin/sh\nexit 0\n", 0755)
+	for _, name := range []string{"sudo", "codex", "agent"} {
+		stub(t, g, name, "exit 0")
+	}
+	g = g.withEnv("PATH="+old+":"+current+":"+g.getenv("PATH"), "NODE_VERSION=24", "DEVVM_KEEP_BYPASS_PROMPT=1")
+	if err := g.tools([]string{"node", "agents"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(g.home, "gemini-node")); got != "v24.15.0\n" {
+		t.Errorf("Gemini npm used Node %q; want v24.15.0", got)
+	}
+}
+
 func TestCloudChecksumBeforeExtraction(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {

@@ -77,6 +77,9 @@ func (g *guest) tools(groups []string) (retErr error) {
 			return err
 		}
 		t.refreshPath()
+		if name == "node" {
+			t.preferDefaultNode()
+		}
 	}
 
 	t.step("Done")
@@ -132,6 +135,18 @@ func (t *toolbox) writeRC() error {
 		}
 	}
 	return nil
+}
+
+func (t *toolbox) preferDefaultNode() {
+	// An inherited fnm shell may still point to the previously selected version.
+	dir := filepath.Join(t.fnm, "aliases/default/bin")
+	path := []string{dir}
+	for _, entry := range filepath.SplitList(t.getenv("PATH")) {
+		if entry != dir {
+			path = append(path, entry)
+		}
+	}
+	t.guest = t.withEnv("PATH=" + strings.Join(path, string(os.PathListSeparator)))
 }
 
 func appendText(path, text string) error {
