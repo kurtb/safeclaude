@@ -14,7 +14,7 @@ git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/devvm-list" ./cmd/devvm-list
+      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/devvm" ./cmd/devvm
   done
 )
 mtime=$(git -C "$repo" show -s --format=%ct "$commit")

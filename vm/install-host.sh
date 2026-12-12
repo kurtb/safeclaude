@@ -32,18 +32,18 @@ fi
 if [[ -L "$CLI" || ( -e "$CLI" && ! -f "$CLI" ) ]] || { [[ -f "$CLI" ]] && ! cmp -s "$SRC/host/devvm" "$CLI"; }; then
   echo "refusing to overwrite unrelated $CLI; move it aside and retry" >&2; exit 1
 fi
-list_bin=""
+cli_bin=""
 if [[ -f "$SRC/.release-bundle" ]]; then
   if ! arch=$(dpkg --print-architecture); then
     echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
     exit 1
   fi
   case "$arch" in
-    amd64) list_bin="$SRC/bin/linux-amd64/devvm-list" ;;
-    arm64) list_bin="$SRC/bin/linux-arm64/devvm-list" ;;
+    amd64) cli_bin="$SRC/bin/linux-amd64/devvm" ;;
+    arm64) cli_bin="$SRC/bin/linux-arm64/devvm" ;;
     *) echo "this release supports only amd64 and arm64 hosts" >&2; exit 1 ;;
   esac
-  [[ -f "$list_bin" && -x "$list_bin" ]] || { echo "missing release binary: $list_bin" >&2; exit 1; }
+  [[ -f "$cli_bin" && -x "$cli_bin" ]] || { echo "missing release binary: $cli_bin" >&2; exit 1; }
 fi
 
 "$SRC/host/install-egress.sh"
@@ -60,11 +60,12 @@ install -o root -g root -m 0755 "$SRC"/drivers/{linux-incus,incus-editor,darwin-
 install -o root -g root -m 0755 "$SRC"/lib/{doctor,guest-doctor,guest-editor-setup}.sh "$DEST/lib/"
 install -o root -g root -m 0644 "$SRC/lib/host-vscode-settings.py" "$DEST/lib/"
 install -o root -g root -m 0644 "$SRC"/lib/{clean,stats,host-proxy-usage}.py "$DEST/lib/"
-if [[ -n "$list_bin" ]]; then
-  install -T -o root -g root -m 0755 "$list_bin" "$DEST/devvm-list"
+if [[ -n "$cli_bin" ]]; then
+  install -T -o root -g root -m 0755 "$cli_bin" "$DEST/devvm"
 else
-  rm -f -- "$DEST/devvm-list"
+  rm -f -- "$DEST/devvm"
 fi
+rm -f -- "$DEST/devvm-list"
 [[ -d /usr/local/bin ]] || install -d -o root -g root -m 0755 /usr/local/bin
 install -T -o root -g root -m 0755 "$SRC/host/devvm" "$CLI"
 echo "Installed $CLI; from a project directory, run: devvm"

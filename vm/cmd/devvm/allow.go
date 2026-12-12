@@ -1,0 +1,164 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const localAllowlist = "/etc/devvm/allowlist.local"
+
+var exactHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
+
+func normalizeHost(input string) (host string, legacy, valid bool) {
+	host = asciiLower(input)
+	host = strings.TrimPrefix(host, "http://")
+	host = strings.TrimPrefix(host, "https://")
+	host, _, _ = strings.Cut(host, "/")
+	host = strings.TrimSuffix(host, ".")
+	host, legacy = strings.CutPrefix(host, "cidr:")
+	return host, legacy, exactHostname.MatchString(host)
+}
+
+func allowedIn(path, host string) bool {
+	lines, err := os.ReadFile(path)
+	if err != nil {
+		// The Bash CLI treated unreadable lists as no match. The host
+		// enforcement path still validates both lists before applying.
+		return false
+	}
+	for line := range strings.SplitSeq(string(lines), "\n") {
+		if line == host || line == "cidr:"+host {
+			return true
+		}
+	}
+	return false
+}
+
+func printAllowlist(base string) {
+	fmt.Printf("extra egress allowlist (%s):\n", localAllowlist)
+	lines, err := os.ReadFile(localAllowlist)
+	if err != nil || len(lines) == 0 {
+		fmt.Println("  (none)")
+	} else {
+		for line := range strings.SplitAfterSeq(string(lines), "\n") {
+			if line != "" {
+				fmt.Print("  ", line)
+			}
+		}
+	}
+	fmt.Printf("base list: %s\n", base)
+}
+
+func updateAllowlist(file, host string, remove bool) int {
+	if remove {
+		escaped := strings.ReplaceAll(host, ".", `\.`)
+		cmd := command("sudo", "sed", "-i", "-e", "/^"+escaped+"$/d", "-e", "/^cidr:"+escaped+"$/d", file)
+		return commandStatus(cmd.Run(), "sudo")
+	}
+	if status := commandStatus(command("sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
+		return status
+	}
+	cmd := command("sudo", "tee", "-a", file)
+	cmd.Stdin, cmd.Stdout = strings.NewReader(host+"\n"), io.Discard
+	if status := commandStatus(cmd.Run(), "sudo"); status != 0 {
+		return status
+	}
+	if status := commandStatus(command("sudo", "chown", "root:root", file).Run(), "sudo"); status != 0 {
+		return status
+	}
+	return commandStatus(command("sudo", "chmod", "0644", file).Run(), "sudo")
+}
+
+func allow(dir, driver string, args []string) int {
+	refresh := func() int {
+		return commandStatus(command(driver, "refresh", "_", "", dir).Run(), driver)
+	}
+	remove := false
+	if len(args) > 0 {
+		switch args[0] {
+		case "--rm":
+			remove, args = true, args[1:]
+		case "--refresh":
+			if len(args) != 1 {
+				fmt.Fprintln(os.Stderr, "devvm allow --refresh takes no hosts (it changes nothing, only re-applies)")
+				return 1
+			}
+			return refresh()
+		case "-h", "--help":
+			fmt.Println("usage: devvm allow [host ...] | --rm host ... | --refresh")
+			return 0
+		default:
+			if strings.HasPrefix(args[0], "-") {
+				fmt.Fprintf(os.Stderr, "devvm allow: unknown option: %s\n", args[0])
+				return 1
+			}
+		}
+	}
+	installDir := os.Getenv("DEVVM_INSTALL_DIR")
+	if installDir == "" {
+		installDir = "/usr/local/lib/devvm"
+	}
+	base := installDir + "/allowlist.conf"
+	if len(args) == 0 {
+		if remove {
+			fmt.Fprintln(os.Stderr, "devvm allow --rm: name at least one host")
+			return 1
+		}
+		printAllowlist(base)
+		return 0
+	}
+	f, err := os.Open(base)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "devvm allow: no installed allowlist at %s — from a trusted safeclaude checkout run sudo ./vm/install-host.sh\n", base)
+		return 1
+	}
+	if err := f.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "devvm allow: close base list: %v\n", err)
+		return 1
+	}
+	hosts := make([]string, 0, len(args))
+	for _, arg := range args {
+		host, legacy, valid := normalizeHost(arg)
+		if legacy {
+			fmt.Fprintf(os.Stderr, "note: 'cidr:' is no longer needed (addresses are resolved per connection); adding %s as a plain host\n", host)
+		}
+		// Allow removal of overlong entries written by earlier releases.
+		if !valid || (!remove && len(host) > 253) {
+			fmt.Fprintf(os.Stderr, "devvm allow: not a host name: '%s' (exact names only — no wildcards, IPs or ports)\n", host)
+			return 1
+		}
+		hosts = append(hosts, host)
+	}
+	for _, host := range hosts {
+		extraAllowed := allowedIn(localAllowlist, host)
+		baseAllowed := allowedIn(base, host)
+		switch {
+		case remove && extraAllowed:
+			if status := updateAllowlist(localAllowlist, host, true); status != 0 {
+				return status
+			}
+			fmt.Printf("removed: %s\n", host)
+		case remove && baseAllowed:
+			fmt.Fprintf(os.Stderr, "%s is on the base list (vm/allowlist.conf), not an extra — edit that file and re-run install-host.sh\n", host)
+		case remove:
+			fmt.Printf("not in the extras: %s\n", host)
+		case extraAllowed || baseAllowed:
+			fmt.Printf("already allowed: %s\n", host)
+		default:
+			if status := updateAllowlist(localAllowlist, host, false); status != 0 {
+				return status
+			}
+			fmt.Printf("added: %s\n", host)
+		}
+	}
+	if refresh() != 0 {
+		fmt.Fprintln(os.Stderr, "devvm allow: the list was saved but was NOT fully applied — DNS and the proxy may now")
+		fmt.Fprintln(os.Stderr, "  disagree (it still fails closed). Fix the error above, then run: devvm allow --refresh")
+		return 1
+	}
+	return 0
+}

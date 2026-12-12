@@ -204,6 +204,7 @@ _devvm_allow() {
 
 devvm() (
   set -euo pipefail
+  if [[ -x "$_DEVVM_HERE/devvm" ]]; then exec "$_DEVVM_HERE/devvm" "$@"; fi
   local args=() raw="" verb name drv repo=""
   if [ "${1:-}" = allow ]; then shift; _devvm_allow "$@"; return; fi
   while [ "$#" -gt 0 ]; do
