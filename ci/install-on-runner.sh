@@ -5,11 +5,17 @@ ci=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${RUNNER_TEMP:?}/devvm-XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export fixture="$work"
-mkdir "$work/bin" "$work/v1.0.0"
+tag=v1.4.0
+commit=$(git -C "$ci" rev-parse HEAD)
+mkdir "$work/bin" "$work/$tag"
 ln -s "$ci/../vm/test/release-curl.sh" "$work/bin/curl"
-echo 'https://github.com/kurtb/safeclaude/releases/tag/v1.0.0' > "$work/latest"
-cd "$work/v1.0.0"
+ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/git"
+ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/gh"
+echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
+cd "$work/$tag"
 "$ci/package-vm.sh" "$PWD"
+printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
+{ printf '%s\n' "$commit"; cat devvm.tar.gz.sha256; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
 
