@@ -3,8 +3,10 @@
 import os
 import pty
 import select
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -122,6 +124,22 @@ esac
         (self.home / "fail-setup").unlink()
         self.cmd(*AUTH)
         self.assertEqual((self.home / "calls").read_text().splitlines()[-2:], ["token", "setup-git"])
+
+    @unittest.skipUnless(GUEST, "requires a Go build")
+    def test_auth_pipe_can_be_interrupted_while_open(self):
+        self.fake_gh()
+        with subprocess.Popen(AUTH, env=self.env, cwd=self.home,
+                              stdin=subprocess.PIPE) as proc:
+            try:
+                deadline = time.monotonic() + 5
+                while not (self.home / "calls").exists():
+                    self.assertLess(time.monotonic(), deadline, "gh auth token did not run")
+                    time.sleep(0.01)
+                proc.send_signal(signal.SIGINT)
+                self.assertEqual(proc.wait(timeout=5), -signal.SIGINT)
+                self.assertFalse((self.home / "stored").exists())
+            finally:
+                proc.kill()
 
     def test_auth_prompt_does_not_echo(self):
         self.fake_gh()
