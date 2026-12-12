@@ -26,6 +26,7 @@ func (d driver) rawDNS() (string, error) {
 	const extra = "/etc/devvm/allowlist.local"
 	const readAccess = 4 // R_OK
 
+	// The parent directory and distribution files are managed by install-host.
 	p, err := os.Lstat(parser)
 	if err != nil || p.Mode() != 0o644 || p.Sys().(*syscall.Stat_t).Uid != 0 {
 		return "", errors.New("Missing or unsafe installed allowlist files. Run sudo ./vm/install-host.sh from a trusted checkout")
@@ -47,12 +48,12 @@ func (d driver) rawDNS() (string, error) {
 	}
 
 	var raw bytes.Buffer
-	err = d.command(d.stdin, &raw, d.stderr, path, args...)
+	err = d.command(nil, &raw, d.stderr, path, args...)
 	return strings.TrimRight(raw.String(), "\n"), err
 }
 
 func (d driver) checkDNSMasq() error {
-	return d.command(d.stdin, d.stdout, d.stderr, python, "-IB", filepath.Join(d.vmDir, "host/check-packages.py"), "--dnsmasq-only")
+	return d.command(nil, d.stdout, d.stderr, python, "-IB", filepath.Join(d.vmDir, "host/check-packages.py"), "--dnsmasq-only")
 }
 
 func (d driver) ensureLegacyNetwork() error {
@@ -73,8 +74,12 @@ func (d driver) ensureLegacyNetwork() error {
 }
 
 func (d driver) createProjectNetwork(net, raw string) error {
-	return d.incus("network", "create", net, "ipv4.address=auto", "ipv4.nat=false", "ipv4.firewall=false",
-		"ipv6.address=none", "dns.mode=none", "user.devvm.owner="+d.name, "raw.dnsmasq="+raw)
+	return d.incus(d.projectNetworkArgs(net, raw)...)
+}
+
+func (d driver) projectNetworkArgs(net, raw string) []string {
+	return []string{"network", "create", net, "ipv4.address=auto", "ipv4.nat=false", "ipv4.firewall=false",
+		"ipv6.address=none", "dns.mode=none", "user.devvm.owner=" + d.name, "raw.dnsmasq=" + raw}
 }
 
 func (d driver) ensureProjectNetwork(net string) error {
@@ -214,7 +219,7 @@ func (d driver) applyEgress() error {
 	if syscall.Access(egress, executeAccess) != nil {
 		return errors.New("host egress not installed; from a trusted safeclaude checkout run sudo ./vm/install-host.sh")
 	}
-	return d.command(d.stdin, d.stdout, d.stderr, "sudo", egress)
+	return d.command(nil, d.stdout, d.stderr, "sudo", egress)
 }
 
 func (d driver) prepare(create bool) (string, error) {

@@ -106,16 +106,16 @@ func (d driver) command(stdin io.Reader, stdout, stderr io.Writer, path string, 
 }
 
 func (d driver) incus(args ...string) error {
-	return d.command(d.stdin, d.stdout, d.stderr, d.incusPath, args...)
+	return d.command(nil, d.stdout, d.stderr, d.incusPath, args...)
 }
 
 func (d driver) probe(args ...string) bool {
-	return d.command(d.stdin, io.Discard, io.Discard, d.incusPath, args...) == nil
+	return d.command(nil, io.Discard, io.Discard, d.incusPath, args...) == nil
 }
 
 func (d driver) output(args ...string) (string, error) {
 	var out strings.Builder
-	err := d.command(d.stdin, &out, d.stderr, d.incusPath, args...)
+	err := d.command(nil, &out, d.stderr, d.incusPath, args...)
 	return strings.TrimRight(out.String(), "\n"), err
 }
 
@@ -198,7 +198,7 @@ func (d driver) shell() error {
 	if d.stdin == os.Stdin && d.stdout == os.Stdout && d.stderr == os.Stderr {
 		return syscall.Exec(d.incusPath, append([]string{"incus"}, args...), os.Environ())
 	}
-	return d.incus(args...)
+	return d.command(d.stdin, d.stdout, d.stderr, d.incusPath, args...)
 }
 
 func (d driver) remove() error {
@@ -225,7 +225,7 @@ func (d driver) remove() error {
 }
 
 func (d driver) restore(label string) error {
-	if err := d.command(d.stdin, io.Discard, d.stderr, d.incusPath, "snapshot", "show", d.name, label); err != nil {
+	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "snapshot", "show", d.name, label); err != nil {
 		return err
 	}
 	if _, err := d.prepare(false); err != nil {
@@ -241,7 +241,7 @@ func (d driver) restore(label string) error {
 	if err := d.waitAgent(); err != nil {
 		return err
 	}
-	return d.incus("exec", d.name, "--", "sh", "-c", `
+	return d.incus("exec", d.name, "-T", "--", "sh", "-c", `
 state=$(timeout 120 systemctl is-system-running --wait)
 case "$state" in running|degraded) exit 0 ;; esac
 echo "guest boot did not finish after restore (state: ${state:-unknown})" >&2

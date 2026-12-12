@@ -173,7 +173,7 @@ func imageBuildContext(parent context.Context) (context.Context, func()) {
 	}
 }
 
-func (d driver) buildOnBridge(net, pool, old string, payload *os.File) (result error) {
+func (d driver) buildOnBridge(net, pool, old string, payload *os.File) error {
 	if err := d.ensureLegacyNetwork(); err != nil {
 		return err
 	}
@@ -181,7 +181,13 @@ func (d driver) buildOnBridge(net, pool, old string, payload *os.File) (result e
 	if err != nil {
 		return err
 	}
-	if err := d.createProjectNetwork(net, raw); err != nil {
+	return d.withBuilder(net, raw, pool, func() error {
+		return d.provisionAndPublish(net, old, payload)
+	})
+}
+
+func (d driver) withBuilder(net, raw, pool string, build func() error) (result error) {
+	if err := d.createBuilderResource(d.projectNetworkArgs(net, raw)...); err != nil {
 		return err
 	}
 	var vmCreated bool
@@ -189,7 +195,7 @@ func (d driver) buildOnBridge(net, pool, old string, payload *os.File) (result e
 		cleanup := d
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 2*time.Minute)
 		defer cancel()
-		cleanup.ctx, cleanup.stdin = ctx, nil
+		cleanup.ctx = ctx
 		if vmCreated {
 			result = errors.Join(result, cleanup.incus("delete", "-f", d.name))
 		}
@@ -197,12 +203,37 @@ func (d driver) buildOnBridge(net, pool, old string, payload *os.File) (result e
 	}()
 
 	// Use the pool, not the default profile: no host devices or cloud-init data.
-	if err := d.command(nil, d.stdout, d.stderr, d.incusPath, "init", ubuntuImage, d.name, "--vm", "--no-profiles",
+	if err := d.createBuilderResource("init", ubuntuImage, d.name, "--vm", "--no-profiles",
 		"--storage", pool, "--network", net, "-d", "root,size="+baseDisk,
 		"-c", "limits.cpu=2", "-c", "limits.memory=3GiB", "-c", "boot.autostart=false"); err != nil {
 		return err
 	}
 	vmCreated = true
+	if cause := context.Cause(d.ctx); cause != nil {
+		return cause
+	}
+	return build()
+}
+
+func (d driver) createBuilderResource(args ...string) error {
+	if cause := context.Cause(d.ctx); cause != nil {
+		return cause
+	}
+	// Once Incus receives a create request, wait for the result so cleanup knows
+	// what succeeded. Neither a CLI cancellation nor a terminal signal to the
+	// CLI's process group should orphan that operation.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 20*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, d.incusPath, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdout, cmd.Stderr = d.stdout, d.stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("incus %s: %w", args[0], err)
+	}
+	return nil
+}
+
+func (d driver) provisionAndPublish(net, old string, payload *os.File) error {
 	if _, err := d.checkProjectDevices(net); err != nil {
 		return err
 	}
@@ -237,7 +268,7 @@ func (d driver) publishBaseImage(old string) error {
 	// Keep QCOW2 separate so dir pools don't extract it before each import.
 	cmd := exec.CommandContext(d.ctx, d.incusPath, "publish", d.name, "local:", "--quiet", "--format", "split",
 		"--compression", "none", "devvm.base="+baseAlias, "description=SafeClaude Ubuntu 24.04 base")
-	cmd.Stdin, cmd.Stderr = d.stdin, d.stderr
+	cmd.Stderr = d.stderr
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
@@ -260,7 +291,7 @@ func (d driver) publishBaseImage(old string) error {
 		if err != nil {
 			return err
 		}
-		// Retarget in one operation, retaining the old image and usable alias.
+		// Retarget atomically; concurrent replacements are last-writer-wins.
 		payload := `{"target":"` + fingerprint + `"}`
 		query := "local:/1.0/images/aliases/" + baseAlias + "?project=" + url.QueryEscape(project)
 		if err := d.incus("query", "-X", "PATCH", "-d", payload, query); err != nil {
