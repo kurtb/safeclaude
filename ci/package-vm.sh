@@ -15,6 +15,8 @@ git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
       go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/devvm-list" ./cmd/devvm-list
+    GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/devvm-host-network" ./cmd/devvm-host-network
   done
 )
 mtime=$(git -C "$repo" show -s --format=%ct "$commit")

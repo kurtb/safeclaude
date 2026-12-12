@@ -7,6 +7,20 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST=/usr/local/lib/devvm
 
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
+binary=
+case "$#:${1-}" in
+  2:--binary) binary=$2 ;;
+  0:)
+    if [[ -f "$SRC/.release-bundle" ]]; then
+      arch=$(dpkg --print-architecture)
+      case "$arch" in amd64|arm64) ;; *) echo "unsupported release architecture: $arch" >&2; exit 1 ;; esac
+      binary="$SRC/bin/linux-$arch/devvm-host-network"
+    fi ;;
+  *) echo "usage: $0 [--binary PATH]" >&2; exit 2 ;;
+esac
+if [[ -n "$binary" && ( ! -f "$binary" || ! -x "$binary" ) ]]; then
+  echo "missing network helper: $binary" >&2; exit 1
+fi
 command -v haproxy >/dev/null \
   || { echo "haproxy is not installed. Install it first:  apt install haproxy" >&2; exit 1; }
 # The proxy config uses do-resolve and address matching on variables.
@@ -17,10 +31,19 @@ read -r hmaj hmin <<<"${hv:-0 0}"
   || { echo "haproxy 2.8 or newer is required (found: $(haproxy -v | head -1))" >&2; exit 1; }
 
 install -d -o root -g root -m 0755 "$DEST"
-# Flatten the files host-egress.sh needs into one root-owned dir.
+if [[ -n "$binary" ]]; then
+  candidate=$(mktemp "$DEST/.devvm-host-network.XXXXXX")
+  trap 'rm -f "$candidate"' EXIT
+  install -T -o root -g root -m 0755 "$binary" "$candidate"
+  mv -fT "$candidate" "$DEST/devvm-host-network"
+  scripts="$SRC/host"
+else
+  scripts="$SRC/lib"
+fi
+# Preserve the installed paths used by systemd and the Incus driver.
+install -o root -g root -m 0755 "$scripts"/host-{firewall,egress}.sh "$DEST/"
+if [[ -z "$binary" ]]; then rm -f "$DEST/devvm-host-network"; fi
 install -o root -g root -m 0644 "$SRC/allowlist.py" "$DEST/allowlist.py"
-install -o root -g root -m 0755 "$SRC/lib/host-firewall.sh" "$DEST/host-firewall.sh"
-install -o root -g root -m 0755 "$SRC/lib/host-egress.sh"   "$DEST/host-egress.sh"
 install -o root -g root -m 0644 "$SRC/allowlist.conf"       "$DEST/allowlist.conf"
 install -o root -g root -m 0644 "$SRC/proxy/haproxy.cfg"    "$DEST/haproxy.cfg"
 install -o root -g root -m 0644 "$SRC/proxy/bogons.lst"     "$DEST/bogons.lst"

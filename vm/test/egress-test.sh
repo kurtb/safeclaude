@@ -3,8 +3,7 @@
 # (egress-rig.sh). Each test is a thing a guest must — or must not — be able to
 # do. Exits non-zero if any fails.
 #
-#   sudo vm/test/egress-test.sh           # brings the rig up, tests, leaves it up
-#   sudo vm/test/egress-test.sh --down    # ...and tears it down afterwards
+#   sudo vm/test/egress-test.sh --down /path/to/devvm-host-network
 #
 # Uses a namespace-local HTTP/TLS origin and DNS fixture. RIG_LIVE=1 also
 # checks one external allowlisted host. The loopback HTTP port must be free.
@@ -17,7 +16,9 @@ PROXY_IP="${RIG_PROXY_IP:-10.99.0.1}"
 V6="${RIG_V6:-fd00:99::1}"
 HOSTPUB="${RIG_HOSTPUB:-192.0.9.1}"
 
-"$RIG" up >/dev/null || { echo "rig failed to come up" >&2; exit 1; }
+rig_args=(up)
+if [[ -n ${2:-} ]]; then rig_args+=("$2"); fi
+"$RIG" "${rig_args[@]}" >/dev/null || { echo "rig failed to come up" >&2; exit 1; }
 g() { "$RIG" run "$@"; }                     # run as the guest
 code() { g curl --cacert /run/devvm-rig/cert -sS -o /dev/null --max-time 12 -w '%{http_code}' "$@" 2>/dev/null; }
 

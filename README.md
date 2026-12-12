@@ -18,7 +18,7 @@ Running it again on the same release reapplies the host installation. Your Incus
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundle includes a native `devvm list` helper for each architecture. No Go toolchain is needed on the host. A checkout install uses the shell implementation. The native helper requires Incus to be found through an absolute directory in `PATH`.
+The release bundle includes native helpers for `devvm list` and host egress enforcement on each architecture. No Go toolchain is needed on the host. A checkout install uses the shell implementations. The native list helper requires Incus to be found through an absolute directory in `PATH`.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 

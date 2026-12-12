@@ -147,7 +147,7 @@ differed from its own — which for round-robin names such as `github.com` was
 most of them. Neither can be configured away in Squid's intercept mode.
 
 **Validated in the local rig** ([`test/egress-rig.sh`](test/egress-rig.sh)): the
-shared `host/install-egress.sh` installer, `host-egress.sh` and `haproxy.cfg`, with a network
+shared `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
 namespace standing in for the guest. [`test/egress-test.sh`](test/egress-test.sh)
 uses local DNS, HTTP and TLS fixtures to check the policy, including:
 
@@ -160,7 +160,7 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 - SSH, other ports, host services and outside DNS are unreachable;
 - with the proxy stopped, nothing gets out.
 
-Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated tests use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
+Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs the Go version in `go.mod` to build the network helper, and ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2`. Install the system packages with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated tests use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 
 To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
 

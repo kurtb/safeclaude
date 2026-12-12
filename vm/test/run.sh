@@ -36,7 +36,10 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
   echo "Static checks passed. SKIP namespace tests (run sudo vm/test/run.sh)."
   exit 0
 fi
-sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" <<'ISOLATED'
+build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
+(cd "$vm" && GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -o "$build/devvm-host-network" ./cmd/devvm-host-network)
+sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$build/devvm-host-network" <<'ISOLATED'
 vm=$1
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -46,7 +49,7 @@ nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
-install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
+install -m 0755 "$vm"/host/host-{egress,firewall}.sh "$2" /usr/local/lib/devvm/
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
@@ -94,6 +97,11 @@ grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
+cp /run/test-rules /run/first-policy
+rm /run/test-rules
+/usr/local/lib/devvm/host-firewall.sh --restore
+cmp /run/first-policy /run/test-rules
+grep -Fx 'test readback of -s list table bridge devvm' /run/devvm-firewall-applied/bridge
 "$nft_bin" -f /run/test-rules
 "$nft_bin" -s list chain inet devvm input | grep -F 'iifname "lo" return'
 # The kernel normalizes the gateway to the network prefix. Both bridge types
@@ -209,7 +217,7 @@ apply_must_fail 'generated proxy config is invalid'
 "$vm/test/driver-test.sh" "$vm" "$scratch/bin"
 ISOLATED
 if [[ ${1-} == --rig ]]; then
-  sudo "$vm/test/egress-test.sh" --down
+  sudo "$vm/test/egress-test.sh" --down "$build/devvm-host-network"
 else
   echo "SKIP systemd egress rig (run with --rig on a disposable host)"
 fi
