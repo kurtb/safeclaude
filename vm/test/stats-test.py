@@ -63,6 +63,8 @@ class UsageTests(unittest.TestCase):
                 self.assertEqual(stats.sample(4312, "abcd"), stats.Sample(123, 150, 1234 * stats.PAGE_SIZE, 9.5))
             self.assertIsNone(stats.sample(4312, "other"))
             self.assertIsNone(stats.sample(4399, "abcd"))
+            (process / "cmdline").write_bytes(b"/usr/bin/qemu-system-x86_64\0")
+            self.assertIsNone(stats.sample(4312, "abcd"))
             (process / "cmdline").write_bytes(b"/usr/bin/some-other-process\0-uuid\0abcd\0")
             self.assertIsNone(stats.sample(4312, "abcd"))
 
@@ -80,8 +82,10 @@ class UsageTests(unittest.TestCase):
             self.assertEqual(stats.measure("work", [running, restarted, missing]), {running["name"]: (0.5, 200)})
 
     def test_failed_state_query_is_missing_data(self):
-        with patch.object(stats, "query", side_effect=subprocess.TimeoutExpired("incus", 15)):
+        with patch.object(stats, "query", side_effect=subprocess.TimeoutExpired("incus", 15)), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
             self.assertIsNone(stats.process_id("work", vm("running")))
+        self.assertIn("could not read Incus state for devvm-running-1122aabb", errors.getvalue())
 
 
 class ReportTests(unittest.TestCase):
@@ -112,6 +116,9 @@ class ReportTests(unittest.TestCase):
 
     def test_all_stopped_is_zero_usage(self):
         self.assertRegex(self.report([vm("stopped", state="Stopped")], {}), r"TOTAL +2 +3072\.0 +0\.00 +0\.0\n")
+
+    def test_no_samples_gives_an_operator_hint(self):
+        self.assertIn("Check Incus state and /proc read permissions.", self.report([vm("running")], {}))
 
     def test_allocation_config_variants(self):
         self.assertEqual(stats.allocation(vm("test", expanded_config={})), (1, 1024**3))

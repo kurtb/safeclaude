@@ -60,6 +60,7 @@ def inventory():
 def vcpus(value):
     if re.fullmatch(r"[0-9]+", value):
         return int(value) or None
+    # Incus also accepts an explicit topology or a set of pinned CPUs.
     if "=" in value:
         dimensions = {"sockets", "cores", "threads"}
         count = 1
@@ -118,9 +119,13 @@ def allocation(vm):
 
 def process_id(project, vm):
     try:
-        return query(f"/instances/{vm['name']}/state", project=project, quiet=True).get("pid")
+        state = query(f"/instances/{vm['name']}/state", project=project, quiet=True)
+        if isinstance(state, dict):
+            return state.get("pid")
     except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+        pass
+    print(f"devvm stats: could not read Incus state for {vm['name']}", file=sys.stderr)
+    return None
 
 
 def proc_file(directory, name):
@@ -218,6 +223,8 @@ def stats():
         mib(sum(rss for _, rss in usage.values()) if all_sampled else None))
     print(f"Configured allocations | Host usage ({len(usage)}/{len(active)} non-stopped VMs sampled)")
     print("- = stopped; n/a = unavailable (not counted as zero).")
+    if active and not usage:
+        print("No QEMU processes could be sampled. Check Incus state and /proc read permissions.")
     print("Usage covers only VM QEMU processes, not shared services or helper processes. RSS may count shared pages more than once.")
 
 
