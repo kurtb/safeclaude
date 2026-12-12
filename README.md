@@ -4,7 +4,7 @@ SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. The `dev
 
 ## Install
 
-Install Git and a current [GitHub CLI](https://cli.github.com/) (`gh`) on the Linux host. No GitHub account or sign-in is needed. Run as your normal user:
+For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. Run as your normal user:
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
@@ -45,7 +45,7 @@ asset=install.sh  # or devvm.tar.gz for a specific version
 
 After successful verification, run `bash ./install.sh` to install the latest release. To install a specific version, verify its `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`.
 
-The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. There is no checksum-only fallback. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. For manual verification of v1.3.0, sign in to `gh` and omit `--bundle release-provenance.json`.
+The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. There is no checksum-only fallback. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
 
 After installing the host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them. If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
 

@@ -27,7 +27,8 @@ cat /sys/module/kvm_intel/parameters/nested 2>/dev/null \
 #   If it's N: echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm.conf
 #   then: sudo modprobe -r kvm_intel && sudo modprobe kvm_intel   (AMD: kvm_amd)
 
-# Install Git and a current GitHub CLI (gh) first; no account or sign-in needed.
+# For releases after v1.3.0, install Git and GitHub CLI 2.72.0 or later first.
+# No GitHub account or sign-in is needed.
 # Run as your normal user. The script checks the archive and its signed
 # build provenance before requesting sudo to make host changes.
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash

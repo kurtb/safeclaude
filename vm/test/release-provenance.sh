@@ -2,6 +2,10 @@
 # Offline Git and attestation verification fixture. The fake bundle contains
 # the signed commit and archive checksum on separate lines.
 set -euo pipefail
+if [[ ${0##*/} == gh && $* == --version ]]; then
+  echo "gh version ${TEST_GH_VERSION:-2.72.0}"
+  exit 0
+fi
 repo=kurtb/safeclaude
 read -r latest < "${fixture:?}/latest"
 tag=${latest##*/}
@@ -12,6 +16,7 @@ case "${0##*/}" in
     cat "$fixture/$tag/refs"
     ;;
   gh)
+    [[ ! -v GH_TOKEN && ! -v GITHUB_TOKEN && ! -v GH_ENTERPRISE_TOKEN && ! -v GITHUB_ENTERPRISE_TOKEN ]]
     {
       read -r commit
       read -r checksum

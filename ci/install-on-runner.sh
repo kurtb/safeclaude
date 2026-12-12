@@ -5,7 +5,7 @@ ci=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${RUNNER_TEMP:?}/devvm-XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export fixture="$work"
-tag=v1.4.0
+tag=v9.0.0
 commit=$(git -C "$ci" rev-parse HEAD)
 mkdir "$work/bin" "$work/$tag"
 ln -s "$ci/../vm/test/release-curl.sh" "$work/bin/curl"

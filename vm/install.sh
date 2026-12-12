@@ -29,8 +29,11 @@ apply_archive() (
 main() (
   set -euo pipefail
   [[ $# == 0 ]] || { echo "usage: bash install.sh" >&2; exit 2; }
-  if ! command -v git >/dev/null || ! command -v gh >/dev/null; then
-    echo "Install Git and a current GitHub CLI (https://cli.github.com/) to verify the SafeClaude release. No GitHub sign-in is needed." >&2
+  local gh_version min_gh=2.72.0
+  if ! command -v git >/dev/null || ! gh_version=$(gh --version 2>/dev/null) ||
+      [[ ! $gh_version =~ ^gh\ version\ ([0-9]+\.[0-9]+\.[0-9]+) ]] ||
+      ! dpkg --compare-versions "${BASH_REMATCH[1]}" ge "$min_gh"; then
+    echo "Install Git and GitHub CLI $min_gh or later (https://cli.github.com/) to verify the SafeClaude release. No GitHub sign-in is needed." >&2
     exit 1
   fi
   local work resolved tag asset manifest ref commit
@@ -69,7 +72,8 @@ main() (
     echo "Could not download SafeClaude $tag release provenance. Unsigned releases cannot be installed with this script." >&2
     exit 1
   fi
-  if ! GH_PROMPT_DISABLED=1 gh attestation verify devvm.tar.gz --hostname github.com \
+  if ! env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+      GH_CONFIG_DIR="$work/gh" GH_PROMPT_DISABLED=1 gh attestation verify devvm.tar.gz --hostname github.com \
       --bundle release-provenance.json --repo "$repo" --source-ref refs/heads/main \
       --source-digest "$commit" --signer-workflow "$repo/.github/workflows/release.yml" \
       --deny-self-hosted-runners; then

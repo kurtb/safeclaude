@@ -48,6 +48,7 @@ install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
+# The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
 "$vm/test/release-install-test.sh"
 cat >"$scratch/bin/incus" <<'INCUS'

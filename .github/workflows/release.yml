@@ -92,6 +92,7 @@ jobs:
       - name: Verify the release provenance bundle
         env:
           BUNDLE_PATH: ${{ steps.provenance.outputs.bundle-path }}
+          GH_PROMPT_DISABLED: '1'
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
@@ -111,5 +112,5 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$TAG" --generate-notes \
-            --notes "To install or upgrade on Linux, install Git and a current GitHub CLI (no sign-in needed), then run install.sh. To verify the installer itself before running it, see the [installation and migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
+            --notes "To install or upgrade on Linux, install Git and GitHub CLI 2.72.0 or later (no sign-in needed), then run install.sh. To verify the installer itself before running it, see the [installation and migration guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
             install.sh devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json
