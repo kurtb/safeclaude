@@ -91,15 +91,16 @@ check_proxy_config() {
 }
 
 report_proxy_usage() {
+  # sudo must run the root-owned installed helper, not code from $VMDIR.
   local net="$1" cidr usage label="$1"
   if [[ "$net" = devvmbr0 ]]; then
     label="$net (legacy; quota shared by all VMs on this bridge)"
   fi
   if [[ ! -S /run/devvm-proxy-applied/usage.sock ]]; then
-    echo "INFO  proxy connection usage for $label unavailable (no stats socket; upgrade host and refresh egress)"
+    echo "INFO  proxy connection usage for $label unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)"
   elif ! cidr="$(incus network get "$net" ipv4.address)"; then
     echo "INFO  proxy connection usage for $label unavailable (could not read bridge IPv4 subnet)"
-  elif usage="$(sudo /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr")"; then
+  elif usage="$(sudo -n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr")"; then
     printf '%s for %s\n' "$usage" "$label"
   else
     echo "INFO  proxy connection usage for $label unavailable"
@@ -157,7 +158,6 @@ cmd_doctor() {
     devvmbr0|"dvmp-${name##*-}") ;;
     *) echo "FAIL  $name is attached to an unexpected network: $net" >&2; return 1 ;;
   esac
-  report_proxy_usage "$net"
   doctor_check 'effective Incus devices limited to root disk and project NIC, no raw.* config' check_project_devices "$net"
   doctor_check "host nftables enforcement ($net)" check_firewall "$net"
   expected_dns="$(build_raw_dnsmasq)" || return 1
@@ -169,6 +169,7 @@ cmd_doctor() {
     echo 'FAIL  installed base list and extras must contain exact hostnames' >&2; return 1
   fi
   doctor_check 'proxy loaded installed base list plus local extras' cmp -s /run/devvm-proxy-applied/allowed-domains - <<<"$expected_domains"
+  report_proxy_usage "$net"
   mapfile -t domains <<<"$expected_domains"
   if ! is_running; then echo "FAIL  $name must be running for guest checks" >&2; return 1; fi
   echo "Checking ${#domains[@]} allowlisted domains inside $name ..."

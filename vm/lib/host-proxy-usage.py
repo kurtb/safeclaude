@@ -30,7 +30,7 @@ def connection_count(reply, key):
     if not entries:
         size, used = map(int, table.groups())
         if used >= size:
-            raise ValueError("no matching entry and the proxy stick table is full")
+            raise ValueError("proxy stick table full; this subnet has no tracked entry")
         return 0
     if len(entries) == 1 and f"key={key}" in entries[0].split():
         count = re.search(r"\bconn_cur=([0-9]+)(?:\s|$)", entries[0])
@@ -59,7 +59,7 @@ def usage(cidr, applied=APPLIED):
     current = connection_count(reply, key)
     summary = f"proxy connections in accepting worker: {current}/{cap} active on {subnet}"
     if current >= cap:
-        return f"WARN  {summary} (at cap; new connections may be rejected)"
+        return f"WARN  {summary} (quota full at sample time; new connections may be rejected)"
     return f"INFO  {summary}"
 
 

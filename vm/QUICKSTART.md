@@ -105,6 +105,7 @@ exit
 sudo nft list table inet devvm        # DNAT to the proxy + input/forward chains
 systemctl status devvm-proxy          # the by-name proxy
 journalctl -u devvm-proxy -n 20       # connection logs: name -> address
+incus network show devvmbr0           # firewall/nat/dns all off (we own them)
 incus list                            # your VM
 ```
 
@@ -121,8 +122,9 @@ HTTP and HTTPS against the proxy cap for the bridge's `/24` in the worker
 accepting new connections. After an allowlist reload, connections still open
 in older workers do not count against that worker's quota. A warning means
 the quota is full at that moment, not that a refusal was logged. The check
-is advisory and may prompt for sudo. If the stats socket is missing after a
-host upgrade, run `devvm allow --refresh` to apply the upgraded proxy config.
+is advisory and skips the reading if sudo needs another password prompt.
+If the stats socket is missing after a host upgrade, run
+`devvm allow --refresh` to apply the upgraded proxy config.
 
 Doctor labels a VM on `devvmbr0` as legacy. You can also check directly from
 the host: find the VM name with `incus list`, then run
