@@ -91,6 +91,15 @@ GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
+  marker=/var/tmp/devvm-restore-test
+  printf 'before\n' | incus exec "$name" -T -- tee "$marker" >/dev/null
+  devvm snapshot restore-check
+  printf 'after\n' | incus exec "$name" -T -- tee "$marker" >/dev/null
+  devvm restore restore-check
+  [[ $(incus exec "$name" -T -- cat "$marker") == before ]]
+  [[ $(incus config device get "$name" eth0 network) == "$net" ]]
+  incus exec "$name" -T -- rm "$marker"
+  incus snapshot delete "$name" restore-check
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
     "$root/vm/test/guest-tools-live.sh" "$name"
   fi
