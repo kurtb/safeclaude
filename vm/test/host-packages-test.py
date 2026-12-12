@@ -119,11 +119,12 @@ class PackageTests(unittest.TestCase):
             with self.subTest(error=error), patch.object(preflight.apt, "Cache", return_value=cache), \
                     patch.object(preflight, "check_package", return_value="available"), \
                     patch.object(preflight.subprocess, "check_output", side_effect=error), \
-                    contextlib.redirect_stdout(io.StringIO()), \
-                    contextlib.redirect_stderr(io.StringIO()) as output:
+                    contextlib.redirect_stdout(io.StringIO()) as output, \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual(preflight.main(), 1)
-                self.assertEqual(preflight.main(dnsmasq_only=True), 1)
                 self.assertIn("FAIL dnsmasq:", output.getvalue())
+                self.assertEqual(preflight.main(dnsmasq_only=True), 1)
+                self.assertIn("FAIL dnsmasq:", errors.getvalue())
 
     def test_unowned_or_modified_command_not_executed(self):
         pkg = Record(name="incus-client", fullname="incus-client:amd64")

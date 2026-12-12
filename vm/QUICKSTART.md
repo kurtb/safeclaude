@@ -11,7 +11,13 @@ Each step says *what* and *why*; run them yourself and read the output.
 
 Incus uses the `dnsmasq-base` binary for each bridge. Some vendor packages also require the full `dnsmasq` package. Keep it installed and check the standalone service with `systemctl show -p LoadState,ActiveState,UnitFileState dnsmasq.service`. If it is loaded, inactive and disabled, leave it alone. An inactive, persistently masked service also works.
 
-SafeClaude checks this state at installation, before configuring VM networks and in `devvm doctor`. A disabled service can still start on demand. Keep it inactive while guests run because it can compete with Incus for DNS and DHCP. If the host needs the standalone service, use a separate Incus host. If you masked it solely for a previous SafeClaude install and it was previously disabled, stop your guests first, then run `sudo systemctl unmask dnsmasq.service` and check the state again.
+Keep `python3-apt` installed. SafeClaude uses it to check for the full package during installation, network refresh, VM startup, upgrade, restore and `devvm doctor`. These checks only cover the moment they run. A disabled service can still start on demand and compete with Incus for DNS and DHCP while guests run. If that happens, run `devvm stop` in each project and check `systemctl status dnsmasq.service`. Use a separate Incus host if you need the standalone service running.
+
+If you applied a mask solely for SafeClaude and the service was originally disabled and inactive, you can restore that state.
+
+1. Stop any running SafeClaude guests with `devvm stop` in each project.
+2. Run `sudo systemctl unmask dnsmasq.service`.
+3. Check the state again before starting a guest.
 
 ```bash
 # 0a. Confirm hardware virt + nested virt (needed for minikube's kvm2 inside).

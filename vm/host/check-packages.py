@@ -1,5 +1,6 @@
 """Read-only Debian/Ubuntu host preflight. Run with the distro's python3."""
 
+import argparse
 import base64
 import collections
 import functools
@@ -267,8 +268,9 @@ def check_dnsmasq_service(cache):
     if properties == {"LoadState=masked", "ActiveState=inactive", "UnitFileState=masked"}:
         return "standalone service inactive and persistently masked"
     raise ValueError("standalone dnsmasq.service must be inactive and either disabled or persistently masked. "
-                     "It can conflict with Incus DNS/DHCP. Check systemctl status dnsmasq.service "
-                     "and keep any required host service intact.")
+                     f"Observed {', '.join(sorted(properties))}. It can conflict with Incus DNS/DHCP. "
+                     "Stop running guests with devvm stop in each project. Check systemctl status "
+                     "dnsmasq.service and keep any required host service intact.")
 
 
 def main(*, candidates=False, dnsmasq_only=False):
@@ -279,7 +281,7 @@ def main(*, candidates=False, dnsmasq_only=False):
         if not dnsmasq_only:
             print(f"OK   dnsmasq: {service}")
     except (ValueError, OSError, subprocess.SubprocessError) as err:
-        print(f"FAIL dnsmasq: {err}", file=sys.stderr)
+        print(f"FAIL dnsmasq: {err}", file=sys.stderr if dnsmasq_only else sys.stdout)
         failed = True
     if dnsmasq_only:
         return int(failed)
@@ -308,4 +310,9 @@ def main(*, candidates=False, dnsmasq_only=False):
 
 
 if __name__ == "__main__":
-    sys.exit(main(candidates=sys.argv[1:] == ["--candidates"], dnsmasq_only=sys.argv[1:] == ["--dnsmasq-only"]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--candidates", action="store_true")
+    mode.add_argument("--dnsmasq-only", action="store_true")
+    args = parser.parse_args()
+    sys.exit(main(candidates=args.candidates, dnsmasq_only=args.dnsmasq_only))

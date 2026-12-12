@@ -54,7 +54,7 @@ jobs:
           test "$(systemctl show -p ActiveState --value dnsmasq.service)" = inactive
           sudo systemctl enable dnsmasq.service
           if sudo devvm up </dev/null >"$RUNNER_TEMP/blocked" 2>&1; then exit 1; fi
-          grep -F 'FAIL dnsmasq:' "$RUNNER_TEMP/blocked"
+          grep -E '^FAIL dnsmasq: standalone dnsmasq.service .*UnitFileState=enabled' "$RUNNER_TEMP/blocked"
           sudo systemctl disable dnsmasq.service
       - name: Exercise installed CLI and guest
         env:
