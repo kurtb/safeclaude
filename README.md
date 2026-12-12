@@ -61,6 +61,8 @@ devvm                  # clone a public HTTPS origin and enter the guest as dev
 
 The private image contains only the base tools and never comes from a project VM. Rebuild it to update new VMs; existing VMs are unchanged. Without a prepared image, `devvm` opens a bare root shell: exit, run `devvm upgrade` on the host, then run `devvm` again. Run `devvm doctor` on the host to check the tools and network.
 
+Both the image build and a fresh guest upgrade install Docker from Docker's signed APT repository at `download.docker.com`, already on the stock allowlist. No local allowlist changes are needed.
+
 Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 
 New VMs get 4 vCPUs and 8 GiB of RAM by default. Run `devvm stats` on the host to see [CPU and RAM allocations and usage](vm/README.md#vm-resource-usage) across SafeClaude VMs in the current local Incus project.

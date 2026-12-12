@@ -35,9 +35,25 @@ step "Docker"
 if command -v docker >/dev/null 2>&1; then
   echo "already installed: $(docker --version)"
 else
-  # NOTE: get.docker.com is an unpinned root installer (upstream provides no
-  # pinned URL); the egress allowlist is the mitigation.
-  curl -fsSL --retry 3 https://get.docker.com | sh
+  # Use the same signed APT repo as the old installer, without depending on
+  # the separate get.docker.com endpoint. Keep its source path for retries.
+  (
+    . /etc/os-release
+    suite=${UBUNTU_CODENAME:-${VERSION_CODENAME:?}}
+    arch=$(dpkg --print-architecture)
+    repo=https://download.docker.com/linux/ubuntu
+    keyring=/etc/apt/keyrings/docker.asc
+    key=$(mktemp)
+    trap 'rm -f -- "$key"' EXIT
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$repo/gpg" -o "$key"
+    install -d -m 0755 /etc/apt/keyrings
+    install -m 0644 "$key" "$keyring"
+    printf 'deb [arch=%s signed-by=%s] %s %s stable\n' "$arch" "$keyring" "$repo" "$suite" \
+      > /etc/apt/sources.list.d/docker.list
+    apt-get -o APT::Update::Error-Mode=any update
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-ce-rootless-extras \
+      docker-buildx-plugin docker-compose-plugin docker-model-plugin
+  )
 fi
 
 # Work happens as `dev`, not root: Claude Code refuses

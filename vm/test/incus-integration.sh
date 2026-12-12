@@ -78,8 +78,9 @@ if getent ahostsv4 example.com; then echo "off-list DNS answered" >&2; exit 1; f
 if timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/22'; then echo "SSH egress allowed" >&2; exit 1; fi
 GUEST
 if [[ $mode == vm ]]; then
+  incus exec "$name" -- bash -c '! command -v docker >/dev/null'
   devvm upgrade
-  incus exec "$name" -- su - dev -c 'claude --version && docker --version'
+  incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
