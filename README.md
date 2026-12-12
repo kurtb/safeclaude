@@ -65,6 +65,8 @@ Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-au
 
 New VMs get 4 vCPUs and 8 GiB of RAM by default. Run `devvm stats` on the host to see [CPU and RAM allocations and usage](vm/README.md#vm-resource-usage) across SafeClaude VMs in the current local Incus project.
 
+If downloads reset under load, see [proxy connection limits](vm/QUICKSTART.md#proxy-connection-limits) to check whether the project's proxy quota is full.
+
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
 
 ## Migrating from the Docker runner

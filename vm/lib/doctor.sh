@@ -90,6 +90,27 @@ check_proxy_config() {
     cmp -s /etc/devvm/haproxy.cfg -
 }
 
+proxy_stats_available() {
+  [[ -S /run/devvm-proxy-applied/usage.sock ]]
+}
+
+report_proxy_usage() {
+  # sudo must run the root-owned installed helper, not code from $VMDIR.
+  local net="$1" cidr usage label="$1"
+  if [[ "$net" = devvmbr0 ]]; then
+    label="$net (legacy; quota shared by all VMs on this bridge)"
+  fi
+  if ! proxy_stats_available; then
+    echo "INFO  proxy connection usage for $label unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)"
+  elif ! cidr="$(incus network get "$net" ipv4.address)"; then
+    echo "INFO  proxy connection usage for $label unavailable (could not read bridge IPv4 subnet)"
+  elif usage="$(sudo -n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr" 2>&1)"; then
+    printf '%s for %s\n' "$usage" "$label"
+  else
+    printf 'INFO  proxy connection usage for %s unavailable (%s)\n' "$label" "$usage"
+  fi
+}
+
 # Advisory only: VS Code user data does not show that Remote-SSH is in use,
 # so this never fails doctor. Remote-SSH gives guest code a channel to the
 # host VS Code client. Report the host defaults that stop Git credential
@@ -152,6 +173,7 @@ cmd_doctor() {
     echo 'FAIL  installed base list and extras must contain exact hostnames' >&2; return 1
   fi
   doctor_check 'proxy loaded installed base list plus local extras' cmp -s /run/devvm-proxy-applied/allowed-domains - <<<"$expected_domains"
+  report_proxy_usage "$net"
   mapfile -t domains <<<"$expected_domains"
   if ! is_running; then echo "FAIL  $name must be running for guest checks" >&2; return 1; fi
   echo "Checking ${#domains[@]} allowlisted domains inside $name ..."
