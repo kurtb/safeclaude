@@ -105,7 +105,8 @@ if [[ $mode == vm ]]; then
   incus network list --format json | jq -e '
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
   git remote remove origin
-  for clone in first second; do
+  # Measure consecutive fresh instances on the same runner, pool and image.
+  for clone in {1..5}; do
     (
       label="$name-$clone"
       guest=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "$label")
@@ -128,8 +129,8 @@ GUEST
       echo "Prepared $clone project VM usable in $SECONDS seconds (no repository clone)."
     )
   done
-  paste "$project/first.ids" "$project/second.ids" |
-    awk 'NF != 2 || $1 == $2 { bad=1 } END { exit (bad || NR != 4) }'
+  paste "$project"/{1..5}.ids |
+    awk 'NF != 5 { bad=1 } { for (i=1; i<=NF; i++) if (seen[NR, $i]++) bad=1 } END { exit (bad || NR != 4) }'
 fi
 # The stock nftables.service flushes the whole ruleset on each of these.
 # Its devvm drop-in must put the same guest firewall back every time.

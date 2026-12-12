@@ -361,8 +361,8 @@ fstrim --quiet-unsupported /
 # Incus creates a new drive for each VM initialized from the image.
 GUEST
   incus stop "$name" --timeout 120
-  # This image is local; avoid decompressing a tarball on every dir-pool init.
-  result="$(LC_ALL=C incus publish "$name" local: --quiet --compression none "devvm.base=$BASE_ALIAS" \
+  # Keep the QCOW2 separate so dir pools don't extract it before each import.
+  result="$(LC_ALL=C incus publish "$name" local: --quiet --format split --compression none "devvm.base=$BASE_ALIAS" \
     "description=SafeClaude Ubuntu 24.04 base")"
   fingerprint="${result##* }"
   [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] || {
