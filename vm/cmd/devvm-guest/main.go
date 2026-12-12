@@ -87,6 +87,10 @@ func (g *guest) dispatch(args []string) error {
 		return nil
 	case "setup":
 		return g.setup()
+	case "upgrade":
+		return g.upgrade()
+	case "sanitize-image":
+		return g.sanitizeImage("/")
 	case "tools":
 		return g.tools(args[1:])
 	case "cloud-tools":
