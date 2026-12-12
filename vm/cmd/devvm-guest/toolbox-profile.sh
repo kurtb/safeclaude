@@ -1,4 +1,4 @@
-# Managed by vm/guest-tools.sh — re-running it overwrites this file.
+# Managed by devvm-guest tools — re-running it overwrites this file.
 export NPM_CONFIG_PREFIX="$HOME/.npm-global"
 export FNM_DIR="$HOME/.local/share/fnm"
 for _d in "$HOME/.local/bin" "$NPM_CONFIG_PREFIX/bin" "$FNM_DIR" \
