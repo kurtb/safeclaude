@@ -28,10 +28,15 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; cat devvm.tar.gz.sha256; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
+arch=$(dpkg --print-architecture)
+bundle="$PWD/devvm/bin/linux-$arch"
+if [[ ${1-} == --check-cli-upgrade ]]; then
+  DEVVM_GUEST_BINARY="$bundle/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
+fi
 
 # python-apt needs a URI with a site to check the package origin.
 mirror=http://azure.archive.ubuntu.com/ubuntu/
-if [[ $(dpkg --print-architecture) == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
+if [[ $arch == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
 sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.list.d/ubuntu.sources
 # The runner grants write access to local tool dirs. The installer requires
 # root-owned parent paths for its privileged runtime.
@@ -42,31 +47,33 @@ PATH="$work/bin:$PATH" bash < install.sh
 sudo ./devvm/install-host.sh --check
 if [[ ${1-} == --check-cli-upgrade ]]; then
   check_cli_binary() {
-    local installed=/usr/local/lib/devvm/devvm
-    echo "Checking the Go CLI after $1"
-    test "$(stat -c '%u:%g:%a' "$installed")" = 0:0:755
-    cmp "devvm/bin/linux-$(dpkg --print-architecture)/devvm" "$installed"
-    bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
-    bash "$ci/test-devvm-cli.sh" "$ci/../vm/devvm.sh" "$installed"
+    local installed=/usr/local/lib/devvm name
+    echo "Checking the Go runtime after $1"
+    for name in devvm devvm-host-network devvm-guest; do
+      test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+      cmp "$bundle/$name" "$installed/$name"
+    done
+    for name in host-egress.sh host-firewall.sh; do
+      test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+      cmp "devvm/host/$name" "$installed/$name"
+      grep -Fxq "exec $installed/devvm-host-network $(case $name in host-egress.sh) echo apply ;; *) echo firewall ;; esac) \"\$@\"" "$installed/$name"
+    done
+    test ! -e "$installed/devvm-list"
+    test ! -e "$installed/drivers/linux-incus.sh"
+    bash "$ci/test-devvm-list.sh" "$ci/../vm/test/legacy-devvm.sh" /usr/local/bin/devvm
+    bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest"
   }
   check_cli_binary "fresh release install"
 
-  echo "Checking devvm list with the shell-only layout"
-  mv devvm/.release-bundle "$work/"
-  mv devvm/bin "$work/compiled"
-  sudo ./devvm/install-host.sh --skip-packages
-  test ! -e /usr/local/lib/devvm/devvm
-  bash "$ci/test-devvm-list.sh" "$ci/../vm/devvm.sh" /usr/local/bin/devvm
-  echo "Checking that a checkout with an unrelated bin directory still installs"
-  mkdir devvm/bin
-  sudo ./devvm/install-host.sh --skip-packages
-  test ! -e /usr/local/lib/devvm/devvm
-  rmdir devvm/bin
-  mv "$work/compiled" devvm/bin
-  mv "$work/.release-bundle" devvm/
-
+  echo "Preparing the legacy runtime layout with the original launcher"
+  legacy="$ci/../vm"
+  installed=/usr/local/lib/devvm
+  sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
+  sudo install -m 0755 "$legacy/drivers/linux-incus.sh" "$installed/drivers/"
+  sudo install -m 0755 "$legacy/lib/"host-{egress,firewall}.sh "$installed/"
+  sudo install -m 0755 /usr/bin/false "$installed/devvm-list"
   PATH="$work/bin:$PATH" bash < install.sh
-  check_cli_binary "upgrade from the shell-only layout"
+  check_cli_binary "upgrade from the legacy layout"
   sudo ./devvm/install-host.sh --skip-packages
   check_cli_binary "release reinstall"
 fi

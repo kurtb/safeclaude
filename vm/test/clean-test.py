@@ -3,7 +3,6 @@
 import contextlib
 import copy
 import io
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -110,13 +109,6 @@ class CleanupTests(unittest.TestCase):
         with patch.object(clean, "read_resource", side_effect=read), self.assertRaisesRegex(ValueError, "changed"):
             clean.clean(True)
         self.run_incus.assert_not_called()
-
-
-class ArgumentTests(unittest.TestCase):
-    def test_cleanup_rejects_ambiguous_arguments(self):
-        for args in [("--name", "project"), ("--ye",), ("--yes", "--yes")]:
-            result = subprocess.run([str(vm_dir / "devvm.sh"), "clean", *args], capture_output=True)
-            self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

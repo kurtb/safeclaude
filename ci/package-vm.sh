@@ -10,6 +10,9 @@ trap 'rm -rf -- "$stage"' EXIT
 git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
 (
   cd "$stage/devvm"
+  rm -rf -- test
+  rm -f -- drivers/{linux-incus,incus-editor}.sh lib/{doctor,host-egress,host-firewall}.sh \
+    host/install-{egress,packages}.sh
   touch .release-bundle
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"

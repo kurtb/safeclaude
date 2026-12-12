@@ -40,15 +40,6 @@ class InventoryTests(unittest.TestCase):
         incus.assert_called_once_with("project", "get-current", "local:")
         query.assert_called_with("/instances", project="work", recursion=1, filter="name eq ^devvm-.*")
 
-    def test_help_and_host_only_argument_validation(self):
-        help_text = subprocess.check_output([VM_DIR / "devvm.sh", "help"], text=True)
-        self.assertIn("stats", help_text)
-        for extra in (["--name", "repo"], ["unexpected"]):
-            result = subprocess.run([VM_DIR / "devvm.sh", "stats", *extra], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("usage: devvm stats", result.stderr)
-
-
 class UsageTests(unittest.TestCase):
     def test_reads_cpu_and_rss_for_matching_process_only(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(stats, "PROC", Path(tmp)):

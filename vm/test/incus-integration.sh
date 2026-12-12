@@ -14,8 +14,9 @@ project=$(mktemp -d)
 cd "$project"
 git init -q
 git remote add origin https://github.com/kurtb/safeclaude.git
-# Use the same project identity as the installed command.
-name=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "")
+hash=$(printf '%s' "$(pwd -P)" | sha1sum)
+slug=$(basename "$project" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+name="devvm-$slug-${hash:0:8}"
 net=dvmp-${name##*-}
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Test project already exists" >&2; exit 1
@@ -95,6 +96,7 @@ GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
+  "$root/vm/test/editor-test.sh" "$name"
   marker=/var/tmp/devvm-restore-test
   printf 'before\n' | incus exec "$name" -T -- tee "$marker" >/dev/null
   devvm snapshot restore-check
@@ -146,7 +148,8 @@ if [[ $mode == vm ]]; then
   for clone in {1..5}; do
     (
       label="$name-$clone"
-      guest=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "$label")
+      hash=$(printf '%s' "name:$label" | sha1sum)
+      guest="devvm-$label-${hash:0:8}"
       trap 'devvm rm --name "$label"' EXIT
       SECONDS=0
       devvm up --name "$label" </dev/null

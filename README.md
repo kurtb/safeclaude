@@ -18,7 +18,7 @@ Running it again on the same release reapplies the host installation. Your Incus
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundles the Go `devvm` CLI, so the host doesn't need Go. Upgrade by reinstalling the full bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
+The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 

@@ -38,11 +38,12 @@ fi
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the namespace tests" >&2; exit 1; }
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
-cp -R "$vm"/{drivers,lib,host} "$runtime/"
+cp -R "$vm"/{lib,host} "$runtime/"
 (
   cd "$vm"
   GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
 )
+bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
 sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" <<'ISOLATED'
 vm=$1 cli=$2
 scratch=$(mktemp -d)
@@ -95,16 +96,8 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
   ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
 fi
 ip -n source-test link set client up
-# Keep the temporary checkout fallback and release helper in sync.
 egress=/usr/local/lib/devvm/host-egress.sh
 "$egress"
-mkdir /run/bash-egress
-cp /etc/devvm/{firewall.nft,allowed-domains,bogons,haproxy.cfg} /run/bash-egress/
-install -m 0755 "$vm"/host/host-{egress,firewall}.sh /usr/local/lib/devvm/
-"$egress"
-for file in firewall.nft allowed-domains bogons haproxy.cfg; do
-  cmp "/run/bash-egress/$file" "/etc/devvm/$file"
-done
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 [[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null

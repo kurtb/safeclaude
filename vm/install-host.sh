@@ -25,7 +25,7 @@ bin=$(mktemp -d)
 trap 'rm -rf -- "$bin"' EXIT
 (
   cd "$src"
-  GOTOOLCHAIN=local GOWORK=off GOFLAGS= CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+  GOTOOLCHAIN=local GOWORK=off GOFLAGS='' CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
     go build -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/...
 )
 "$bin/devvm" __install-host "$src" "$bin" "$@"

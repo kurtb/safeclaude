@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Live test of the driver extension against a DISPOSABLE running, egress-clamped
-# VM with the dev account. Run as the Incus user: editor-test.sh <devvm-name>.
+# Live test against a DISPOSABLE running VM with the dev account.
+# Run from the VM's project directory as its operator.
 set -euo pipefail
 name="${1:?usage: editor-test.sh devvm-DISPOSABLE-VM}"; [[ "$name" =~ ^devvm-[a-z0-9-]+$ ]]
-vmdir="$(cd "$(dirname "$0")/.." && pwd)"
-editor() { "$vmdir/drivers/incus-editor.sh" "$1" "$name" "$vmdir" "${@:2}"; }
+editor() { devvm "$@"; }
 tmp="$(mktemp -d)"; guest=""
 cleanup() {
   if [[ "$guest" =~ ^/tmp/devvm-editor\.[a-zA-Z0-9]+$ ]]; then incus exec "$name" -- rm -rf -- "$guest"; fi

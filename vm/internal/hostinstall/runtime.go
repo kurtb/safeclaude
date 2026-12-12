@@ -43,11 +43,8 @@ var runtimeAssets = []asset{
 	{"guest-cloud-tools.sh", "guest-cloud-tools.sh", "0755"},
 	{"guest-personal.sh", "guest-personal.sh", "0755"},
 	{"gh-auth-setup", "gh-auth-setup", "0755"},
-	{"drivers/linux-incus.sh", "drivers/linux-incus.sh", "0755"},
-	{"drivers/incus-editor.sh", "drivers/incus-editor.sh", "0755"},
 	{"drivers/darwin-lima.sh", "drivers/darwin-lima.sh", "0755"},
 	{"drivers/windows-wsl2.sh", "drivers/windows-wsl2.sh", "0755"},
-	{"lib/doctor.sh", "lib/doctor.sh", "0755"},
 	{"lib/guest-doctor.sh", "lib/guest-doctor.sh", "0755"},
 	{"lib/guest-editor-setup.sh", "lib/guest-editor-setup.sh", "0755"},
 	{"lib/host-vscode-settings.py", "lib/host-vscode-settings.py", "0644"},
@@ -118,7 +115,12 @@ func (i *installer) installRuntime() error {
 	if err := i.installFile(launcherSource, i.path(launcher), "0755"); err != nil {
 		return err
 	}
-	return removeFile(i.path(runtimeDir + "/devvm-list"))
+	for _, name := range []string{"devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh", "lib/doctor.sh"} {
+		if err := removeFile(i.path(filepath.Join(runtimeDir, name))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkDir(path string, uid uint32) error {
