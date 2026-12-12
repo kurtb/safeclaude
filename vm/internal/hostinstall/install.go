@@ -40,6 +40,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 				cmd.Env = append(os.Environ(), env...)
 			}
 			if err := cmd.Run(); err != nil {
+				if _, ok := err.(*exec.ExitError); ok {
+					return err
+				}
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			return nil
@@ -71,14 +74,18 @@ func (i *installer) runHost(args []string) int {
 		return 1
 	}
 	if err := i.install(mode); err != nil {
-		fmt.Fprintln(i.stderr, err)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
+			// A child's own diagnostics were already forwarded.
+			if err != exit {
+				fmt.Fprintln(i.stderr, err)
+			}
 			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 				return 128 + int(status.Signal())
 			}
 			return exit.ExitCode()
 		}
+		fmt.Fprintln(i.stderr, err)
 		return 1
 	}
 	return 0
@@ -127,6 +134,26 @@ func (i *installer) output(name string, args ...string) (string, error) {
 
 func (i *installer) installFile(src, dest, mode string) error {
 	return i.command("install", "-T", "-o", "root", "-g", "root", "-m", mode, "--", src, dest)
+}
+
+func (i *installer) replaceExecutable(src, dest string) (err error) {
+	work, err := os.MkdirTemp(filepath.Dir(dest), ".devvm-install-")
+	if err != nil {
+		return fmt.Errorf("stage %s: %w", dest, err)
+	}
+	defer func() {
+		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+	staged := filepath.Join(work, filepath.Base(dest))
+	if err := i.installFile(src, staged, "0755"); err != nil {
+		return err
+	}
+	if err := os.Rename(staged, dest); err != nil {
+		return fmt.Errorf("replace %s: %w", dest, err)
+	}
+	return nil
 }
 
 func (i *installer) makeDir(path string) error {

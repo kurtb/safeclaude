@@ -22,14 +22,14 @@ const (
 
 var binaries = []string{"devvm-host-network", "devvm-guest", "devvm"}
 
+var networkShims = []string{"host-egress.sh", "host-firewall.sh"}
+
 type asset struct {
 	source, dest, mode string
 }
 
 var egressAssets = []asset{
 	{"allowlist.py", "allowlist.py", "0644"},
-	{"lib/host-firewall.sh", "host-firewall.sh", "0755"},
-	{"lib/host-egress.sh", "host-egress.sh", "0755"},
 	{"allowlist.conf", "allowlist.conf", "0644"},
 	{"proxy/haproxy.cfg", "haproxy.cfg", "0644"},
 	{"proxy/bogons.lst", "bogons.lst", "0644"},
@@ -82,6 +82,11 @@ func (i *installer) installRuntime() error {
 			return fmt.Errorf("installer binary is not an executable file: %s", path)
 		}
 	}
+	for _, name := range networkShims {
+		if _, err := os.Stat(filepath.Join(i.src, "host", name)); err != nil {
+			return fmt.Errorf("check host network shim %s: %w", name, err)
+		}
+	}
 	if err := i.checkHAProxy(); err != nil {
 		return err
 	}
@@ -91,7 +96,12 @@ func (i *installer) installRuntime() error {
 		}
 	}
 	for _, name := range binaries {
-		if err := i.installFile(filepath.Join(i.binDir, name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
+		if err := i.replaceExecutable(filepath.Join(i.binDir, name), i.path(filepath.Join(runtimeDir, name))); err != nil {
+			return err
+		}
+	}
+	for _, name := range networkShims {
+		if err := i.replaceExecutable(filepath.Join(i.src, "host", name), i.path(filepath.Join(runtimeDir, name))); err != nil {
 			return err
 		}
 	}
@@ -119,7 +129,8 @@ func checkDir(path string, uid uint32) error {
 	if err != nil {
 		return fmt.Errorf("check install directory: %w", err)
 	}
-	if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != uid || info.Mode().Perm()&0o022 != 0 {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || stat.Uid != uid || info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("refusing unsafe install directory: %s (must be root-owned, not a symlink or group/world writable)", path)
 	}
 	return nil

@@ -15,6 +15,7 @@ func TestInstallPackages(t *testing.T) {
 		name, distro, indexes, key string
 		wantError                  string
 		wantUpdates                int
+		existingSource, dpkgFails  bool
 	}{
 		{
 			name: "existing signed source reused", distro: "ID=ubuntu\nVERSION_CODENAME=noble\n",
@@ -32,12 +33,25 @@ func TestInstallPackages(t *testing.T) {
 			name: "unsupported release writes nothing", distro: "ID=ubuntu\nVERSION_CODENAME=jammy\n",
 			wantError: "automatic package setup supports",
 		},
+		{
+			name: "conflicting source kept", distro: "ID=ubuntu\nVERSION_CODENAME=noble\n",
+			existingSource: true, wantError: "check existing APT source", wantUpdates: 1,
+		},
+		{
+			name: "architecture lookup fails", distro: "ID=ubuntu\nVERSION_CODENAME=noble\n",
+			dpkgFails: true, wantError: "cannot determine the release architecture",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.create(f.path("/etc/os-release"), tt.distro, 0o644)
 			if err := os.MkdirAll(f.path("/etc/apt/sources.list.d"), 0o755); err != nil {
 				t.Fatal(err)
+			}
+			const priorSource = "existing administrator-managed source\n"
+			sourcePath := f.path("/etc/apt/sources.list.d/zabbly-incus-stable.sources")
+			if tt.existingSource {
+				f.create(sourcePath, priorSource, 0o644)
 			}
 			updateCount := 0
 			verifiedCandidates, installing := false, false
@@ -75,6 +89,11 @@ func TestInstallPackages(t *testing.T) {
 						t.Fatal("APT did not run non-interactively")
 					}
 					return nil
+				case "dpkg":
+					if tt.dpkgFails {
+						return errors.New("dpkg fixture failure")
+					}
+					return f.commandStub(out, env, name, args...)
 				case "curl":
 					if !slices.Equal(args[:6], []string{"--disable", "--proto", "=https", "--proto-redir", "=https", "-fsSL"}) ||
 						args[6] != "https://pkgs.zabbly.com/key.asc" || args[7] != "-o" {
@@ -106,10 +125,14 @@ func TestInstallPackages(t *testing.T) {
 			if updateCount != tt.wantUpdates {
 				t.Errorf("APT update count = %d, want %d", updateCount, tt.wantUpdates)
 			}
-			source, err := os.ReadFile(f.path("/etc/apt/sources.list.d/zabbly-incus-stable.sources"))
+			source, err := os.ReadFile(sourcePath)
 			if tt.wantUpdates == 2 {
 				if err != nil || !strings.Contains(string(source), "Signed-By: /etc/apt/keyrings/zabbly-incus-stable.asc\n") {
 					t.Errorf("source does not use the scoped key: %s, %v", source, err)
+				}
+			} else if tt.existingSource {
+				if err != nil || string(source) != priorSource {
+					t.Errorf("existing APT source changed: %s, %v", source, err)
 				}
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("unexpected APT source change: %s, %v", source, err)

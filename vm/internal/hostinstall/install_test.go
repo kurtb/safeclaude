@@ -117,10 +117,23 @@ func TestReadOnlyCheckAndUsage(t *testing.T) {
 	}
 }
 
+func TestPreflightReportsFailureOnce(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/python3"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("system Python is unavailable")
+	}
+	f := newFixture(t)
+	src := t.TempDir()
+	f.create(filepath.Join(src, "host/check-packages.py"), "import sys\nprint('FAIL fixture', file=sys.stderr)\nsys.exit(7)\n", 0o644)
+	if code := Run([]string{src, "unused", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
+		t.Fatalf("exit = %d, stderr = %q", code, f.errs.String())
+	}
+}
+
 func TestRuntimeInstall(t *testing.T) {
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
+			f.copyBundleWithShims()
 			if err := os.MkdirAll(f.path("/etc/systemd/system"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -131,6 +144,24 @@ func TestRuntimeInstall(t *testing.T) {
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
 				f.create(f.path(runtimeDir+"/devvm-list"), "old list binary", 0o755)
+				for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
+					f.create(f.path(runtimeDir+"/"+name), "previous "+name, 0o755)
+				}
+				f.run = func(out io.Writer, env []string, cmd string, args ...string) error {
+					if cmd == "install" && args[0] == "-T" {
+						name := filepath.Base(args[9])
+						if slices.Contains([]string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"}, name) {
+							dest := f.path(runtimeDir + "/" + name)
+							if args[9] == dest {
+								t.Fatalf("%s was written in place: %v", dest, args)
+							}
+							if data, err := os.ReadFile(dest); err != nil || string(data) != "previous "+name {
+								t.Fatalf("%s not available while staging: %q, %v", dest, data, err)
+							}
+						}
+					}
+					return f.commandStub(out, env, cmd, args...)
+				}
 				if scenario == "shell upgrade" {
 					f.create(f.path(squidConf), "old squid config", 0o644)
 					f.create(f.path(proxyUnit), "old proxy service", 0o644)
@@ -144,6 +175,16 @@ func TestRuntimeInstall(t *testing.T) {
 			}
 			if err := f.installRuntime(); err != nil {
 				t.Fatal(err)
+			}
+			for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
+				want, err := os.ReadFile(filepath.Join(f.src, "host", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(f.path(runtimeDir + "/" + name))
+				if err != nil || !bytes.Equal(got, want) {
+					t.Errorf("installed %s does not match the native shim: %q, %v", name, got, err)
+				}
 			}
 			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-firewall.sh"} {
 				info, err := os.Stat(f.path(name))
@@ -173,6 +214,24 @@ func TestRuntimeInstall(t *testing.T) {
 				t.Error("firewall unit not enabled")
 			}
 		})
+	}
+}
+
+func (f *fixture) copyBundleWithShims() {
+	f.t.Helper()
+	src := f.t.TempDir()
+	if err := os.CopyFS(src, os.DirFS(f.src)); err != nil {
+		f.t.Fatal(err)
+	}
+	f.src = src
+	// The host-network port supplies these assets at cutover.
+	for name, subcommand := range map[string]string{"host-egress.sh": "apply", "host-firewall.sh": "firewall"} {
+		path := filepath.Join(src, "host", name)
+		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+			f.create(path, "#!/bin/sh\nexec /usr/local/lib/devvm/devvm-host-network "+subcommand+" \"$@\"\n", 0o644)
+		} else if err != nil {
+			f.t.Fatal(err)
+		}
 	}
 }
 

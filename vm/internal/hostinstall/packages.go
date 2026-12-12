@@ -39,6 +39,7 @@ func (i *installer) installPackages() error {
 	if err != nil {
 		return err
 	}
+	// Reuse the configured source; preflight still verifies candidate provenance.
 	if !hasZabblyIndex(indexes) {
 		if err := i.configureZabbly(codename, arch); err != nil {
 			return err
@@ -127,7 +128,11 @@ func (i *installer) configureZabbly(codename, arch string) (err error) {
 	if err != nil {
 		return fmt.Errorf("create temporary APT directory: %w", err)
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(work)) }()
+	defer func() {
+		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
 
 	const key = "/etc/apt/keyrings/zabbly-incus-stable.asc"
 	const source = "/etc/apt/sources.list.d/zabbly-incus-stable.sources"
