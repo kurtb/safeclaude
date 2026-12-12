@@ -53,9 +53,12 @@ jobs:
           test "$(systemctl show -p UnitFileState --value dnsmasq.service)" = disabled
           test "$(systemctl show -p ActiveState --value dnsmasq.service)" = inactive
           sudo systemctl enable dnsmasq.service
+          trap 'sudo systemctl disable dnsmasq.service' EXIT
           if sudo devvm up </dev/null >"$RUNNER_TEMP/blocked" 2>&1; then exit 1; fi
           grep -E '^FAIL dnsmasq: standalone dnsmasq.service .*UnitFileState=enabled' "$RUNNER_TEMP/blocked"
-          sudo systemctl disable dnsmasq.service
+          # Only the disposable VM runner opts into changing the host service.
+          printf '%s\n' bind-interfaces listen-address=127.0.0.1 address=/example.com/192.0.2.42 |
+            sudo tee /etc/dnsmasq.d/devvm-ci
       - name: Exercise installed CLI and guest
         env:
           GUEST: ${{ matrix.guest }}

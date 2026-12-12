@@ -107,7 +107,8 @@ class PackageTests(unittest.TestCase):
             state = f"LoadState={loaded}\nActiveState={active}\nUnitFileState={unit}\n"
             with self.subTest(state=state), patch.object(preflight.subprocess, "check_output", return_value=state):
                 if accepted:
-                    self.assertIn(unit, preflight.check_dnsmasq_service(cache))
+                    expected = "disabled" if unit == "disabled" else "persistently masked"
+                    self.assertEqual(preflight.check_dnsmasq_service(cache), f"standalone service inactive and {expected}")
                 else:
                     with self.assertRaisesRegex(ValueError, "must be inactive"):
                         preflight.check_dnsmasq_service(cache)

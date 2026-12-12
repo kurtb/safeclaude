@@ -39,6 +39,30 @@ esac
 incus list --format json | jq -e --arg n "$name" --arg t "$type" 'any(.[]; .name==$n and .type==$t and .status=="Running")'
 [[ $(incus config device get "$name" eth0 network) == "$net" ]]
 [[ $(incus network get "$net" ipv4.nat) == false ]]
+if [[ $mode == vm && ${2:-} == --test-clean && -f /etc/dnsmasq.d/devvm-ci ]]; then
+  # Only the disposable workflow installs the standalone loopback fixture.
+  # Its positive example.com answer must never reach the guest.
+  (
+    trap 'systemctl stop dnsmasq.service' EXIT
+    systemctl start dnsmasq.service
+    [[ $(dig @127.0.0.1 example.com A +short) == 192.0.2.42 ]]
+    if devvm allow --refresh >blocked 2>&1; then exit 1; fi
+    grep -E '^FAIL dnsmasq: .*ActiveState=active' blocked
+    incus exec "$name" -T -- bash -se <<'GUEST'
+getent ahostsv4 github.com
+if getent ahostsv4 example.com; then echo "standalone DNS reached guest" >&2; exit 1; fi
+GUEST
+  )
+  # A second resolver attempting to take the live project gateway must fail
+  # specifically on bind. Check guest connectivity and denial again below.
+  gateway=$(incus network get "$net" ipv4.address)
+  if LC_ALL=C timeout 5 dnsmasq --keep-in-foreground --conf-file=/dev/null --bind-interfaces \
+      --listen-address="${gateway%/*}" --pid-file= >conflict 2>&1; then
+    exit 1
+  fi
+  cat conflict
+  grep -Fq 'Address already in use' conflict
+fi
 incus exec "$name" -T -- bash -se <<'GUEST'
 curl -fsSL --retry 3 --max-time 30 https://github.com/robots.txt >/dev/null
 curl -fsSL --max-time 30 --resolve github.com:443:192.0.2.1 https://github.com/robots.txt >/dev/null

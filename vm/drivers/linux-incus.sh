@@ -242,6 +242,7 @@ prepare_project() {
   check_project_devices "$net"
   apply_egress
   # Image downloads and the sudo prompt can take minutes after bridge setup.
+  # Leave shared egress rules in force for running guests if this check fails.
   check_host_dnsmasq
 }
 
