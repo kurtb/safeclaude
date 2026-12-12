@@ -20,7 +20,7 @@ Read both Claude and Devin reviews and reply to each point. Fix blockers or expl
 
 Before requesting review on a change to the VM runtime:
 
-- **Firewall, DNS or proxy:** Exercise the affected path in an isolated namespace or Incus test. Check both what should be denied and what should still work. Rule text and mocked calls alone do not show what traffic actually does.
+- **Firewall, DNS or proxy:** Exercise the affected path in an isolated namespace or Incus test. Check both what should be denied and what should still work. Rule text and mocked calls alone do not show what traffic actually does. If the namespace suite skips (see Quality checks), record it as a coverage gap.
 - **Host prerequisites or installed files:** Check that the release bundle and host installer provide what the runtime needs. Verify affected clean-install and upgrade paths, as a normal operator when permissions matter. Document any new prerequisite, reinstall or refresh step, and how to recover if it is missed.
 
 Note what you verified and any gaps in the PR description. Use the [review retrospective](.github/REVIEW_RETROSPECTIVE.md) to propose improvements based on recurring feedback.
