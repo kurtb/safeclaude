@@ -145,7 +145,7 @@ Treat the VM as a fresh dev machine. `devvm` never handles your credentials — 
 log in inside the VM, as the `dev` user, with what *that VM* should hold:
 
 ```bash
-claude --version                       # installed by guest-setup.sh
+claude --version                       # installed by devvm upgrade
 gh auth login --with-token             # paste a fine-grained token scoped to this
                                        # VM's repos (read-only unless the agent
                                        # should push), then Ctrl-D
@@ -160,13 +160,14 @@ claude --dangerously-skip-permissions  # fine here: egress is capped on the host
 You are `dev`, not root (Claude's skip-permissions mode and minikube's docker
 driver both refuse root), with `docker` access and passwordless `sudo`.
 
-`guest-setup.sh` installs only git/`gh`/Docker/Claude Code. For the everyday
-toolbox, run the optional second script as
-`dev` (idempotent; re-run any time):
+`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code.
+It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
+exit and run `devvm upgrade` from the project's host checkout. Run the optional
+toolbox as `dev` inside the guest (idempotent; re-run any time):
 
 ```bash
-bash ~/workspace/safeclaude/vm/guest-tools.sh          # everything, ~1 min
-bash ~/workspace/safeclaude/vm/guest-tools.sh agents   # or one group
+/usr/local/bin/devvm-guest tools          # everything
+/usr/local/bin/devvm-guest tools agents   # or one group
 ```
 
 | Group | Installs |
@@ -183,8 +184,8 @@ Open a new shell afterwards to pick up `PATH` and the aliases.
 group is how you move:
 
 ```bash
-bash vm/guest-tools.sh node                   # move the default up to the newest LTS
-NODE_VERSION=<major> bash vm/guest-tools.sh node   # make a specific line the default
+/usr/local/bin/devvm-guest tools node                  # set default to newest LTS
+NODE_VERSION=24 /usr/local/bin/devvm-guest tools node  # set default to a specific line
 fnm install 24 && fnm use 24                  # switch only the current shell
 fnm ls                                        # what's installed
 ```
@@ -267,7 +268,7 @@ For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pu
 
 ## Optional cloud tools
 
-Inside the guest as `dev`, run `bash ~/workspace/safeclaude/vm/guest-cloud-tools.sh` from a SafeClaude clone, then `minikube start --driver=docker`. The installer supplies gcloud, Pulumi, kubectl, Helm and minikube. If a registry pull fails, inspect the Location header with `curl -sSI https://registry.k8s.io/v2/pause/manifests/3.10`. Run `devvm allow HOSTNAME` on the host for the exact regional redirect destination if the project needs it.
+Inside the guest as `dev`, run `/usr/local/bin/devvm-guest cloud-tools`, then `minikube start --driver=docker`. The installer supplies gcloud, Pulumi, kubectl, Helm and minikube. If a registry pull fails, inspect the Location header with `curl -sSI https://registry.k8s.io/v2/pause/manifests/3.10`. Run `devvm allow HOSTNAME` on the host for the exact regional redirect destination if the project needs it.
 
 ## Personal tools and logins
 

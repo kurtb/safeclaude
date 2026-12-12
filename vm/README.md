@@ -14,9 +14,9 @@ that can be shared.
 | Shared (all OS) | Per-OS driver |
 |---|---|
 | `allowlist.conf` — egress allowlist (domain names) | `drivers/linux-incus.sh` (implemented) |
-| `guest-setup.sh` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
+| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
 | `test/` — local rig + boundary tests for the egress stack (no Incus needed) | `drivers/windows-wsl2.sh` (stub) |
-| `guest-tools.sh` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
+| `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
 | `lib/host-egress.sh` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
 | `devvm.sh` — CLI + OS detection/dispatch | |
 
@@ -88,7 +88,7 @@ in-guest with `devvm`, connect VS Code Remote-SSH with `devvm ssh-config`, or tr
 **The guest is a fresh dev machine.** If you've built a private local base image
 with `devvm rebuild-image`, new VMs start with the base tools installed. Without
 an image, a new VM boots bare and opens a root shell. Exit and run
-`devvm upgrade` on the host to apply [`guest-setup.sh`](guest-setup.sh)
+`devvm upgrade` on the host to apply `devvm-guest setup`
 inside the VM (see [`QUICKSTART.md`](QUICKSTART.md)). It runs in the foreground and
 installs only what every project needs (git, `gh`, Docker, Claude Code) and
 creates the unprivileged **`dev`** user (in the `docker` group, with passwordless
@@ -235,13 +235,13 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 
 ## Guest toolbox
 
-`guest-setup.sh` (root) installs the minimum: git, `gh`, Docker, Claude
-Code and the `dev` user. `guest-tools.sh` (as `dev`, optional) adds
+`devvm-guest setup` (root) installs the minimum: git, `gh`, Docker, Claude
+Code and the `dev` user. `/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
 `yolo-*` aliases — in five groups (`base`, `node`, `mise`, `agents`, `git`).
-Both are idempotent. Apply the base setup with `devvm upgrade`. Run the optional groups by hand inside the VM. See
-[QUICKSTART.md](QUICKSTART.md). Everything `guest-tools.sh`
+Both are idempotent. Run `devvm upgrade` on the host to put the binary in an existing guest.
+Run the optional groups by hand inside the VM. See [QUICKSTART.md](QUICKSTART.md). Everything the toolbox
 downloads is on `allowlist.conf`, which also carries the two hosts mise itself
 needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
