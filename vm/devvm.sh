@@ -7,8 +7,8 @@
 # allowlist are shared.
 #
 # CLONE-ONLY model: no host filesystem is mounted into the VM. devvm reads the
-# current folder's git remote and the guest clones it; edit in-VM via
-# `devvm shell`. (Keeps the host unreachable from a guest-root agent.)
+# current folder's git remote and the guest clones it; edit in-VM.
+# (Keeps the host unreachable from a guest-root agent.)
 #
 #   source ~/.../vm/devvm.sh   # safe to source: no top-level `set -e`
 #   devvm help                # commands and new VM sizing
@@ -68,8 +68,10 @@ _devvm_origin_url() {
 _devvm_help() {
   cat <<'HELP'
 Usage: devvm [COMMAND] [--name PROJECT]
-  up                 Create or start the project's VM and enter a shell (default)
-  shell              Enter a running VM
+With no command, create or start the project's VM and enter a shell.
+
+  up                 Same as running devvm with no command
+  shell              Attach to a running VM without starting it or cloning
   stop               Stop the VM
   rm                 Delete the VM and all of its snapshots
   clean [--yes]      Preview all local project VM and bridge removals; --yes deletes them

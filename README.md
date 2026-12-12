@@ -46,14 +46,14 @@ After a host upgrade, run `devvm allow --refresh` to apply the new firewall rule
 From the **host**, in the project's Git checkout:
 
 ```bash
-devvm up         # first boot opens a bare guest shell
+devvm            # first boot opens a bare guest shell
 exit             # back on the host
 devvm upgrade    # install the dev user, GitHub CLI, Docker and Claude Code
 devvm doctor     # check the guest tools, firewall, DNS and proxy
-devvm up         # clone a public HTTPS origin and enter the guest as dev
+devvm            # clone a public HTTPS origin and enter the guest as dev
 ```
 
-Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm up` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
+Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
 
