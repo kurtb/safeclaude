@@ -13,6 +13,8 @@ import (
 	"unsafe"
 )
 
+var errLoginInterrupted = errors.New("guest login interrupted")
+
 func (g *guest) auth() error {
 	if g.euid == 0 {
 		return errors.New("run gh-auth-setup as dev inside the VM, not root")
@@ -112,6 +114,9 @@ func (g *guest) promptToken(attr syscall.Termios) (token string, retErr error) {
 		}
 		return input.line, nil
 	case sig := <-interrupted:
+		if sig == syscall.SIGINT {
+			return "", errLoginInterrupted
+		}
 		return "", fmt.Errorf("guest login interrupted: %s", sig)
 	}
 }
