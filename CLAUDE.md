@@ -12,7 +12,13 @@ These have been raised in review repeatedly and are decided. Reviewers (human or
 - **The supported host is Linux with Incus.** The macOS and WSL2 drivers are stubs.
 - **Guest `dev` has passwordless sudo.** The boundary is enforced on the host, where guest root cannot reach it.
 
+## Pull requests
+
+Kurt authorizes merging SafeClaude PRs once all checks pass on the final commit. Read the Claude and Devin reviews, respond to each point, and explain any suggestion you decline. Resolve blockers before merging. If the head changes, check the new commit again.
+
 ## Versioning & releases
+
+Get separate maintainer approval to publish a release. The Release workflow scans the selected commit with Devin Security and requires zero open findings in that scan. After a fix lands, start a fresh run on `main` so the scan covers the new commit.
 
 Releases are cut from main via the **Release** workflow (Actions → Release → pick a bump). Choose the bump by the effect on the VM operator:
 
