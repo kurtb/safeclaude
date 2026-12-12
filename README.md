@@ -62,6 +62,7 @@ devvm            # clone a public HTTPS origin and enter the guest as dev
 ```
 
 Fresh guests install Docker from Docker's signed APT repository at `download.docker.com`, already on the stock allowlist. No local allowlist changes are needed.
+Upgrade disables the guest's DNS cache so stale aliases don't trigger off-list lookups; DNS and egress are still enforced on the host.
 
 Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 

@@ -12,10 +12,19 @@
 #
 # Runs in the foreground so failures are visible, and is IDEMPOTENT: re-run it
 # any time; finished steps are skipped. Everything it downloads goes through the
-# host egress allowlist — "Could not resolve host" means that host isn't on it.
+# host egress allowlist.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (in the VM): sudo bash $0" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
+
+if systemctl is-active --quiet systemd-resolved.service; then
+  step "Guest DNS cache"
+  # A cached CNAME can outlive its address, sending the next lookup to an
+  # off-list alias. Let the bridge resolve the original name and cache replies.
+  install -d -m 0755 /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nCache=no\n' > /etc/systemd/resolved.conf.d/60-devvm-no-cache.conf
+  systemctl restart systemd-resolved.service
+fi
 
 step "Base packages (curl, git, jq, gh)"
 export DEBIAN_FRONTEND=noninteractive
