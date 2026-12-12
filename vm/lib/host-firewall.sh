@@ -42,7 +42,9 @@ add table inet devvm
 delete table inet devvm
 table inet devvm {
   # Check the source before conntrack, DNS, proxy redirects and forwarding.
-  # Only DHCP discovery can start without an address. Incus disables IPv6.
+  # A valid route alone could include another subnet. The prefix alone could
+  # include an address routed elsewhere. Require both for guest IPv4, except
+  # initial DHCP broadcasts. IPv6 reaches the final drop.
   chain antispoof {
     type filter hook prerouting priority raw; policy accept;
     iifname "$NET" jump guest_source

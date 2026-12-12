@@ -76,8 +76,15 @@ extra=/etc/devvm/allowlist.local
 live=/etc/devvm/allowed-domains
 host=vm-ci.example
 # Exercise a non-/24 project in this private network namespace.
-ip link add dvmp-1234abcd type dummy
+ip netns add source-test
+ip link add dvmp-1234abcd type veth peer name client netns source-test
 ip addr add 192.0.2.65/27 dev dvmp-1234abcd
+ip link set dvmp-1234abcd up
+# Keep automatic IPv6 neighbor discovery out of the drop counter.
+if [[ -e /proc/sys/net/ipv6 ]]; then
+  ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
+fi
+ip -n source-test link set client up
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
@@ -94,6 +101,13 @@ grep -F 'fib saddr . iif oif missing counter drop' /run/test-sources
 grep -F 'iifname "devvmbr0" ip saddr 10.63.0.0/24 return' /run/test-sources
 grep -F 'iifname "dvmp-1234abcd" ip saddr 192.0.2.64/27 return' /run/test-sources
 grep -Ex '[[:space:]]+counter drop' /run/test-sources
+# The isolated peer has a real return route but lies outside the /27. Its
+# ordinary DNS datagram must hit the final subnet drop, even with that route.
+ip -n source-test addr add 192.0.2.98/26 dev client
+ip route add 192.0.2.98/32 dev dvmp-1234abcd
+ip netns exec source-test bash -c 'echo test > /dev/udp/192.0.2.65/53'
+"$nft_bin" list chain inet devvm guest_source | grep -E '^[[:space:]]+counter packets 1 bytes 33 drop'
+ip netns del source-test
 grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
 "$cli" allow "$host"
 [[ $(grep -Fxc "$host" "$extra") == 1 ]]

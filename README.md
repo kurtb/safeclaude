@@ -39,9 +39,9 @@ commit=$(gh api "repos/kurtb/safeclaude/commits/$tag" --jq .sha) &&
 
 Verification fails for a file the Release workflow didn't build, even when its checksum matches. `--source-digest` binds the file to the commit that the release tag points to, so an older signed bundle swapped into a newer release also fails. GitHub immutable releases, when enabled for the repository, also stop a published tag or its assets from being changed. To avoid trusting the tag when you verify, set `commit` to the release commit SHA from another source you trust. Don't install a release that fails verification. To check a downloaded `install.sh`, run the same `gh attestation verify` command on it before `bash ./install.sh`. That script checks the bundle it downloads only against the release checksum.
 
-## Start a project
-
 After a host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them.
+
+## Start a project
 
 From the **host**, in the project's Git checkout:
 
