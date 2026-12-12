@@ -27,11 +27,8 @@ cat /sys/module/kvm_intel/parameters/nested 2>/dev/null \
 #   If it's N: echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm.conf
 #   then: sudo modprobe -r kvm_intel && sudo modprobe kvm_intel   (AMD: kvm_amd)
 
-# For releases after v1.3.0, install Git and GitHub CLI 2.72.0 or later first.
-# No GitHub account or sign-in is needed.
-# Run as your normal user. The script checks the archive and its signed
-# build provenance before requesting sudo to make host changes.
-curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
+# After verifying install.sh as described below, run as your normal user:
+bash ./install.sh
 
 # On a new Incus host, create a storage pool and default profile.
 sudo incus admin init --minimal
@@ -40,17 +37,19 @@ sudo usermod -aG incus-admin "$USER"
 # Log out and back in to activate the group.
 ```
 
-To upgrade the host later, rerun the same command. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
+For the first install, follow [Verify a release](../README.md#verify-a-release) to download and authenticate `install.sh` before running it. Releases after v1.3.0 need Git and GitHub CLI 2.72.0 or later, but no GitHub account or sign-in.
 
-The pipe trusts GitHub and HTTPS for `install.sh` itself. See [Verify a release](../README.md#verify-a-release) to verify the script before running it or to install a specific version. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
+Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
 
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
 
-Release installs ship a native `devvm list` helper without requiring Go on the host. Checkout installs use the shell implementation. With a release install, put the absolute path to Incus's directory in `PATH`; the helper rejects Incus found through a relative entry.
+Release installs ship the Go host and guest binaries without requiring Go on the host. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
+
+If an upgrade is interrupted, reinstall the verified bundle instead of copying the launcher or individual binaries by hand.
 
 ## Phase 2 — boot a project VM
 
@@ -120,6 +119,13 @@ and that the guest cannot choose where a connection really goes.
 
 Run `devvm stats` from any directory on the host to see per-VM and total [CPU and RAM allocations and usage](README.md#vm-resource-usage) for the current local Incus project.
 
+If a release install is interrupted or the network helper is missing, rerun the
+verified installer before starting guests. Release installs require root-owned
+policy files, not symlinks or group/world-writable files. If the firewall unit
+rejects the saved policy, keep guests stopped, fix the permissions on
+`/etc/devvm`, and run `sudo /usr/local/lib/devvm/host-firewall.sh` to regenerate
+the policy before retrying the firewall service and Incus.
+
 ### Proxy connection limits
 
 If a download resets under load, run `devvm doctor` from the host project
@@ -145,7 +151,7 @@ Treat the VM as a fresh dev machine. `devvm` never handles your credentials — 
 log in inside the VM, as the `dev` user, with what *that VM* should hold:
 
 ```bash
-claude --version                       # installed by guest-setup.sh
+claude --version                       # installed by devvm upgrade
 gh auth login --with-token             # paste a fine-grained token scoped to this
                                        # VM's repos (read-only unless the agent
                                        # should push), then Ctrl-D
@@ -160,13 +166,14 @@ claude --dangerously-skip-permissions  # fine here: egress is capped on the host
 You are `dev`, not root (Claude's skip-permissions mode and minikube's docker
 driver both refuse root), with `docker` access and passwordless `sudo`.
 
-`guest-setup.sh` installs only git/`gh`/Docker/Claude Code. For the everyday
-toolbox, run the optional second script as
-`dev` (idempotent; re-run any time):
+`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code.
+It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
+exit and run `devvm upgrade` from the project's host checkout. Run the optional
+toolbox as `dev` inside the guest (idempotent; re-run any time):
 
 ```bash
-bash ~/workspace/safeclaude/vm/guest-tools.sh          # everything, ~1 min
-bash ~/workspace/safeclaude/vm/guest-tools.sh agents   # or one group
+/usr/local/bin/devvm-guest tools          # everything
+/usr/local/bin/devvm-guest tools agents   # or one group
 ```
 
 | Group | Installs |
@@ -183,8 +190,8 @@ Open a new shell afterwards to pick up `PATH` and the aliases.
 group is how you move:
 
 ```bash
-bash vm/guest-tools.sh node                   # move the default up to the newest LTS
-NODE_VERSION=<major> bash vm/guest-tools.sh node   # make a specific line the default
+/usr/local/bin/devvm-guest tools node                  # set default to newest LTS
+NODE_VERSION=24 /usr/local/bin/devvm-guest tools node  # set default to a specific line
 fnm install 24 && fnm use 24                  # switch only the current shell
 fnm ls                                        # what's installed
 ```
@@ -265,9 +272,11 @@ Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket
 
 For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 
+On an older guest without `devvm-guest`, `devvm ssh-config` and `devvm doctor` use a temporary copy of the host-installed guest helper. They do not require `devvm upgrade` first if the guest already has its base setup.
+
 ## Optional cloud tools
 
-Inside the guest as `dev`, run `bash ~/workspace/safeclaude/vm/guest-cloud-tools.sh` from a SafeClaude clone, then `minikube start --driver=docker`. The installer supplies gcloud, Pulumi, kubectl, Helm and minikube. If a registry pull fails, inspect the Location header with `curl -sSI https://registry.k8s.io/v2/pause/manifests/3.10`. Run `devvm allow HOSTNAME` on the host for the exact regional redirect destination if the project needs it.
+Inside the guest as `dev`, run `/usr/local/bin/devvm-guest cloud-tools`, then `minikube start --driver=docker`. The installer supplies gcloud, Pulumi, kubectl, Helm and minikube. If a registry pull fails, inspect the Location header with `curl -sSI https://registry.k8s.io/v2/pause/manifests/3.10`. Run `devvm allow HOSTNAME` on the host for the exact regional redirect destination if the project needs it.
 
 ## Personal tools and logins
 

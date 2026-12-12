@@ -1,7 +1,8 @@
 # Personal tools and authentication inside devvm
 
 Nothing here logs in at boot, reads a host token, or mounts your home. Run the
-following **inside the guest, as `dev`**, from the safeclaude checkout.
+following **inside the guest, as `dev`**. If the tools are not installed, run
+`devvm upgrade` from the project on the host and reenter the guest.
 
 ## GitHub
 
@@ -16,11 +17,11 @@ when retiring the VM and never publish an enrolled image.
 ## Dotfiles and Claude skills (opt-in)
 
 ```sh
-bash vm/guest-tools.sh base node
+/usr/local/bin/devvm-guest tools base node
 # Open a new guest shell for the tools to be on PATH, then choose groups:
-bash vm/guest-personal.sh dotzsh dotvim
-DOTCLAUDE_REPO=https://github.com/YOUR-ORG/dotclaude DOTCLAUDE_REF=main bash vm/guest-personal.sh dotclaude
-bash vm/guest-personal.sh gstack
+/usr/local/bin/devvm-guest personal dotzsh dotvim
+DOTCLAUDE_REPO=https://github.com/YOUR-ORG/dotclaude DOTCLAUDE_REF=main /usr/local/bin/devvm-guest personal dotclaude
+/usr/local/bin/devvm-guest personal gstack
 ```
 
 The dotfile groups default to `kurtb/dotzsh`, `kurtb/dotvim` and
@@ -68,7 +69,7 @@ Two ways to provision the browser without that grant:
 2. Use an approved, **read-only** artifact mirror with a dedicated hostname
    and Playwright's directory layout. If needed the operator allows just that
    hostname on the host, then inside the guest runs
-   `PLAYWRIGHT_DOWNLOAD_HOST=https://<mirror> bash vm/guest-personal.sh gstack`.
+   `PLAYWRIGHT_DOWNLOAD_HOST=https://<mirror> /usr/local/bin/devvm-guest personal gstack`.
 
 If the browser download is blocked or Chromium will not launch, the command
 fails rather than reporting the browser skills ready. Recheck versions and
@@ -85,7 +86,7 @@ your agents, select that packaged binary:
 
 ```sh
 export GSTACK_CHROMIUM_PATH=/opt/google/chrome/chrome
-bash vm/guest-personal.sh gstack
+/usr/local/bin/devvm-guest personal gstack
 ```
 
 Keep that export in your guest shell profile. The bundled Playwright cache

@@ -1,0 +1,15 @@
+HostKey /etc/ssh/ssh_host_ed25519_key
+AllowUsers dev
+AuthorizedKeysFile /etc/ssh/devvm_authorized_keys
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+UsePAM yes
+AllowAgentForwarding no
+X11Forwarding no
+AllowTcpForwarding local
+PermitOpen localhost:* 127.0.0.1:* [::1]:*
+AllowStreamLocalForwarding no
+PermitTunnel no
+Subsystem sftp internal-sftp

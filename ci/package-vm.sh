@@ -10,11 +10,18 @@ trap 'rm -rf -- "$stage"' EXIT
 git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
 (
   cd "$stage/devvm"
+  rm -rf -- test
+  rm -f -- drivers/{linux-incus,incus-editor}.sh lib/{doctor,guest-doctor,guest-editor-setup,host-egress,host-firewall}.sh \
+    host/install-{egress,packages}.sh
   touch .release-bundle
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/devvm-list" ./cmd/devvm-list
+      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/" \
+        ./cmd/devvm ./cmd/devvm-host-network ./cmd/devvm-guest
+    GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+      go build -trimpath -buildvcs=false -mod=readonly -ldflags="-s -w" \
+        -o "$dest/devvm-release-linux-$arch" ./cmd/devvm-release
   done
 )
 mtime=$(git -C "$repo" show -s --format=%ct "$commit")

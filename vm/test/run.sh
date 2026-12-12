@@ -13,7 +13,6 @@ bash "$vm/../ci/test-release-scan.sh"
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
-python3 -B "$vm/test/guest-personal-test.py"
 python3 -B "$vm/test/host-vscode-settings-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
 "$vm/test/guest-doctor-test.sh"
@@ -36,8 +35,17 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
   echo "Static checks passed. SKIP namespace tests (run sudo vm/test/run.sh)."
   exit 0
 fi
-sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" <<'ISOLATED'
-vm=$1
+command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the namespace tests" >&2; exit 1; }
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+cp -R "$vm"/{lib,host} "$runtime/"
+(
+  cd "$vm"
+  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
+)
+bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
+sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'
+vm=$1 cli=$2
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cp -L /etc/{passwd,group,resolv.conf} "$scratch"
@@ -46,13 +54,13 @@ nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
-install -m 0755 "$vm"/lib/host-{egress,firewall}.sh /usr/local/lib/devvm/
+install -m 0755 "$vm"/host/host-{egress,firewall}.sh "$3" /usr/local/lib/devvm/
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
 # The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
-"$vm/test/release-install-test.sh"
+"$vm/test/release-install-test.sh" "$4"
 cat >"$scratch/bin/incus" <<'INCUS'
 #!/bin/sh
 case "$1 $2" in
@@ -65,7 +73,7 @@ INCUS
 cat >"$scratch/bin/nft" <<'NFT'
 #!/bin/sh
 case "$1" in
-  -f) cp "$2" /run/test-rules ;;
+  -f) test ! -e /run/test-nft-fail && cp "$2" /run/test-rules ;;
   -s) echo "test readback of $*" ;;
   *) exit 1 ;;
 esac
@@ -74,7 +82,6 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>/run/test-systemctl\n' >"$scratch/bin/
 printf '#!/bin/sh\nexec "$@"\n' >"$scratch/bin/sudo"
 chmod +x "$scratch/bin/"*
 
-cli="$vm/devvm.sh"
 extra=/etc/devvm/allowlist.local
 live=/etc/devvm/allowed-domains
 host=vm-ci.example
@@ -89,11 +96,27 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
   ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
 fi
 ip -n source-test link set client up
+egress=/usr/local/lib/devvm/host-egress.sh
+"$egress"
 "$cli" allow "https://VM-CI.EXAMPLE/path"
+[[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
+cp /run/test-rules /run/first-policy
+rm /run/test-rules
+chown 65534:65534 /etc/devvm/firewall.nft
+if /usr/local/lib/devvm/host-firewall.sh --restore >/run/restore-error 2>&1; then
+  echo 'firewall restore accepted a non-root-owned policy' >&2
+  exit 1
+fi
+grep -Fq 'firewall.nft must be root-owned' /run/restore-error
+test ! -e /run/test-rules
+chown 0:0 /etc/devvm/firewall.nft
+/usr/local/lib/devvm/host-firewall.sh --restore
+cmp /run/first-policy /run/test-rules
+grep -Fx 'test readback of -s list table bridge devvm' /run/devvm-firewall-applied/bridge
 "$nft_bin" -f /run/test-rules
 "$nft_bin" -s list chain inet devvm input | grep -F 'iifname "lo" return'
 # The kernel normalizes the gateway to the network prefix. Both bridge types
@@ -144,6 +167,7 @@ done
 base=/usr/local/lib/devvm/allowlist.conf
 echo installed-only.test >> "$base"
 "$cli" allow installed-only.test | grep -F 'already allowed: installed-only.test'
+"$cli" allow --rm installed-only.test 2>&1 | grep -F 'is on the base list'
 if grep -Fx installed-only.test "$extra"; then exit 1; fi
 "$cli" allow cidr:legacy.test > /run/output 2>&1
 grep -F 'no longer needed' /run/output
@@ -156,10 +180,21 @@ mv /run/base "$base"
 "$cli" allow retry.test
 grep -Fxc 'server=/retry.test/1.1.1.1' /run/test-dns | grep -Fx 1
 : >/run/test-systemctl
-"$cli" allow --rm "$host"
+applied=/run/devvm-proxy-applied/allowed-domains
+cp "$applied" /run/previously-applied
+cp /etc/devvm/firewall.nft /run/previous-firewall
+touch /run/test-nft-fail
+if "$cli" allow --rm "$host" >/run/error 2>&1; then exit 1; fi
+grep -F 'load firewall policy' /run/error
 if grep -F "$host" "$extra" "$live" /run/test-dns; then exit 1; fi
-grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
+grep -Fx "$host" "$applied"
+cmp /run/previously-applied "$applied"
+cmp /run/previous-firewall /etc/devvm/firewall.nft
+test ! -s /run/test-systemctl
+rm /run/test-nft-fail
 "$cli" allow --refresh
+grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
+cmp "$applied" "$live"
 cp "$live" /run/good-domains
 cp /etc/devvm/haproxy.cfg /run/good-proxy
 cp "$base" /run/good-base
@@ -206,10 +241,10 @@ mv /run/extras "$extra"
 mv /run/good-base "$base"
 echo invalid-directive >> /usr/local/lib/devvm/haproxy.cfg
 apply_must_fail 'generated proxy config is invalid'
-"$vm/test/driver-test.sh" "$vm" "$scratch/bin"
+"$vm/test/driver-test.sh" "$vm" "$scratch/bin" "$cli"
 ISOLATED
 if [[ ${1-} == --rig ]]; then
-  sudo "$vm/test/egress-test.sh" --down
+  sudo "$vm/test/egress-test.sh" --down "$runtime/devvm-host-network"
 else
   echo "SKIP systemd egress rig (run with --rig on a disposable host)"
 fi

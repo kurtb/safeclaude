@@ -12,8 +12,8 @@ printf '%s\n' "$@" >> "$DEVVM_TEST_ARGS"
 SH2
 chmod +x "$fixture/driver"
 export DEVVM_TEST_ARGS="$fixture/args"
-# shellcheck source=../devvm.sh
-. "$vm/devvm.sh"
+# shellcheck source=legacy-devvm.sh
+. "$vm/test/legacy-devvm.sh"
 _devvm_driver() { echo "$fixture/driver"; }
 
 git init -q "$fixture/project"

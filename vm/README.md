@@ -13,12 +13,12 @@ that can be shared.
 
 | Shared (all OS) | Per-OS driver |
 |---|---|
-| `allowlist.conf` — egress allowlist (domain names) | `drivers/linux-incus.sh` (implemented) |
-| `guest-setup.sh` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
+| `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
+| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
 | `test/` — local rig + boundary tests for the egress stack (no Incus needed) | `drivers/windows-wsl2.sh` (stub) |
-| `guest-tools.sh` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
-| `lib/host-egress.sh` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
-| `devvm.sh` — CLI + OS detection/dispatch | |
+| `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
+| `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
+| `cmd/devvm/` — CLI, OS detection and dispatch | |
 
 ```
 devvm help
@@ -88,7 +88,7 @@ in-guest with `devvm`, connect VS Code Remote-SSH with `devvm ssh-config`, or tr
 **The guest is a fresh dev machine.** If you've built a private local base image
 with `devvm rebuild-image`, new VMs start with the base tools installed. Without
 an image, a new VM boots bare and opens a root shell. Exit and run
-`devvm upgrade` on the host to apply [`guest-setup.sh`](guest-setup.sh)
+`devvm upgrade` on the host to apply `devvm-guest setup`
 inside the VM (see [`QUICKSTART.md`](QUICKSTART.md)). It runs in the foreground and
 installs only what every project needs (git, `gh`, Docker, Claude Code) and
 creates the unprivileged **`dev`** user (in the `docker` group, with passwordless
@@ -147,7 +147,7 @@ differed from its own — which for round-robin names such as `github.com` was
 most of them. Neither can be configured away in Squid's intercept mode.
 
 **Validated in the local rig** ([`test/egress-rig.sh`](test/egress-rig.sh)): the
-shared `host/install-egress.sh` installer, `host-egress.sh` and `haproxy.cfg`, with a network
+shared `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
 namespace standing in for the guest. [`test/egress-test.sh`](test/egress-test.sh)
 uses local DNS, HTTP and TLS fixtures to check the policy, including:
 
@@ -160,7 +160,7 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 - SSH, other ports, host services and outside DNS are unreachable;
 - with the proxy stopped, nothing gets out.
 
-Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated tests use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
+Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated checks build the CLI with the Go toolchain specified in `go.mod` and use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 
 To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
 
@@ -186,7 +186,14 @@ Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs aft
    stops, since each of those flushes the whole ruleset. The restore runs only
    after the flush, and the stock `/etc/nftables.conf` also clears the Incus
    tables and any other rules, so stop project VMs before host nftables
-   maintenance. A failed restore marks `nftables.service` as failed. The installer puts `devvm` on PATH. If you previously sourced `devvm.sh`, remove that line from your shell startup and open a new shell.
+   maintenance. A failed restore marks `nftables.service` as failed. At boot, an
+   unsafe saved policy (for example, one owned by a non-root user) fails the
+   required firewall unit and blocks Incus and the proxy from starting. With
+   guests stopped and `/etc/devvm` root-owned and not writable by other users,
+   regenerate the policy with `sudo /usr/local/lib/devvm/host-firewall.sh` before
+   restarting the firewall unit, Incus and the proxy. The installer puts `devvm`
+   on PATH. Sourcing `devvm.sh` still defines the command in Bash, but is no longer
+   necessary.
 2. Ensure your shell is in the `incus-admin` group (`newgrp incus-admin` or
    re-login) so `devvm` can talk to the Incus socket.
 
@@ -235,16 +242,26 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 
 ## Guest toolbox
 
-`guest-setup.sh` (root) installs the minimum: git, `gh`, Docker, Claude
-Code and the `dev` user. `guest-tools.sh` (as `dev`, optional) adds
+`devvm-guest setup` (root) installs the minimum: git, `gh`, Docker, Claude
+Code and the `dev` user. `/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
 `yolo-*` aliases — in five groups (`base`, `node`, `mise`, `agents`, `git`).
-Both are idempotent. Apply the base setup with `devvm upgrade`. Run the optional groups by hand inside the VM. See
-[QUICKSTART.md](QUICKSTART.md). Everything `guest-tools.sh`
+Both are idempotent. Run `devvm upgrade` on the host to put the binary in an existing guest.
+Run the optional groups by hand inside the VM. See [QUICKSTART.md](QUICKSTART.md). Everything the toolbox
 downloads is on `allowlist.conf`, which also carries the two hosts mise itself
 needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
+
+The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+To run the offline personal and login parity tests against it, run from `vm/`:
+
+```sh
+scratch=$(mktemp -d)
+CGO_ENABLED=0 go build -o "$scratch/devvm-guest" ./cmd/devvm-guest
+DEVVM_GUEST_BINARY="$scratch/devvm-guest" python3 -B test/guest-personal-test.py
+rm -r "$scratch"
+```
 
 ## Adding hosts
 

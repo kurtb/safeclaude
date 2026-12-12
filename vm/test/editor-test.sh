@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Live test of the driver extension against a DISPOSABLE running, egress-clamped
-# VM with the dev account. Run as the Incus user: editor-test.sh <devvm-name>.
+# Live test against a DISPOSABLE running VM with the dev account.
+# Run from the VM's project directory as its operator.
 set -euo pipefail
 name="${1:?usage: editor-test.sh devvm-DISPOSABLE-VM}"; [[ "$name" =~ ^devvm-[a-z0-9-]+$ ]]
-vmdir="$(cd "$(dirname "$0")/.." && pwd)"
-editor() { "$vmdir/drivers/incus-editor.sh" "$1" "$name" "$vmdir" "${@:2}"; }
+editor() { devvm "$@"; }
 tmp="$(mktemp -d)"; guest=""
 cleanup() {
   if [[ "$guest" =~ ^/tmp/devvm-editor\.[a-zA-Z0-9]+$ ]]; then incus exec "$name" -- rm -rf -- "$guest"; fi
@@ -16,6 +15,14 @@ must_fail() { if "$@"; then echo 'unexpected success' >&2; exit 1; fi; }
 
 editor ssh-config > "$tmp/config"
 editor ssh-config | cmp - "$tmp/config"
+(
+  cli=/usr/local/bin/devvm-guest
+  backup=$cli.editor-test
+  incus exec "$name" -- mv -T -- "$cli" "$backup"
+  trap 'incus exec "$name" -- mv -T -- "$backup" "$cli"' EXIT
+  editor ssh-config | cmp - "$tmp/config"
+  [[ -z "$(incus exec "$name" -- find /usr/local/lib -maxdepth 1 -name 'devvm-helper-*' -print -quit)" ]]
+)
 ssh -F "$tmp/config" -o BatchMode=yes "$name" \
   'test "$(id -un)" = dev && test -z "${SSH_AUTH_SOCK:-}" && cd ~/workspace'
 [[ -z "$(incus exec "$name" -- ss -H -ltn 'sport = :22')" ]]
