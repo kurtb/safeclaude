@@ -34,13 +34,7 @@ func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error 
 		}
 	}
 	failed := false
-	tools := exec.CommandContext(ctx, "su", "-", "dev", "-s", "/bin/bash", "-c", checkLoginTools)
-	tools.Stdout, tools.Stderr = stdout, stderr
-	if err := tools.Run(); err != nil {
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) {
-			fmt.Fprintln(stderr, err)
-		}
+	if !checkLoginTools(ctx, stderr) {
 		fmt.Fprintln(stderr, "FAIL  base guest setup for dev (run devvm upgrade)")
 		failed = true
 	} else {
@@ -82,13 +76,23 @@ func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error 
 }
 
 // Check PATH in dev's login environment, not the root process's environment.
-const checkLoginTools = `
-missing=0
-for tool in git gh curl jq docker claude; do
-  command -v "$tool" >/dev/null || { echo "FAIL  missing guest tool: $tool" >&2; missing=1; }
-done
-exit "$missing"
-`
+func checkLoginTools(ctx context.Context, stderr io.Writer) bool {
+	ok := true
+	for _, tool := range []string{"git", "gh", "curl", "jq", "docker", "claude"} {
+		cmd := exec.CommandContext(ctx, "su", "-", "dev", "-s", "/bin/bash", "-c", `command -v "$1" >/dev/null`, "--", "devvm-doctor", tool)
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				fmt.Fprintln(stderr, err)
+				return false
+			}
+			fmt.Fprintf(stderr, "FAIL  missing guest tool: %s\n", tool)
+			ok = false
+		}
+	}
+	return ok
+}
 
 func deniedName(domains []string) string {
 	for _, candidate := range []string{"example.com", "example.org", "example.net", "iana.org"} {

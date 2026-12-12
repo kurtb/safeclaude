@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -44,14 +45,11 @@ func (c commands) sshConfig(args []string) (err error) {
 	if err != nil {
 		return err
 	}
-	setup, err := c.guestStage("editor-setup", "guest-editor-setup.sh", pub)
-	if err != nil {
-		return err
-	}
-	hostKey, err := output(setup)
-	if err != nil {
+	var keyOutput bytes.Buffer
+	if err := c.guestStage(&keyOutput, "editor-setup", pub); err != nil {
 		return fmt.Errorf("set up guest SSH: %w", err)
 	}
+	hostKey := strings.TrimRight(keyOutput.String(), "\n")
 	if !publicKey.MatchString(hostKey) {
 		return errors.New("invalid guest SSH host key")
 	}

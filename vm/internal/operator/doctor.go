@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,11 +93,9 @@ func (c commands) doctor() error {
 		return ErrChecksFailed
 	}
 	fmt.Fprintf(c.stdout, "Checking %d allowlisted domains inside %s ...\n", len(domains), c.name)
-	smoke, err := c.guestStage("doctor", "guest-doctor.sh", domains...)
-	if err != nil {
+	err = c.guestStage(c.stdout, "doctor", domains...)
+	if _, ran := err.(*exec.ExitError); err != nil && !ran {
 		fmt.Fprintln(c.stderr, err)
-	} else {
-		err = smoke.Run()
 	}
 	check("guest smoke test", err == nil)
 	if failed {

@@ -275,6 +275,8 @@ Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket
 
 For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 
+On an older guest without `devvm-guest`, `devvm ssh-config` and `devvm doctor` use a temporary copy of the host-installed guest helper. They do not require `devvm upgrade` first if the guest already has its base setup.
+
 ## Optional cloud tools
 
 Inside the guest as `dev`, run `/usr/local/bin/devvm-guest cloud-tools`, then `minikube start --driver=docker`. The installer supplies gcloud, Pulumi, kubectl, Helm and minikube. If a registry pull fails, inspect the Location header with `curl -sSI https://registry.k8s.io/v2/pause/manifests/3.10`. Run `devvm allow HOSTNAME` on the host for the exact regional redirect destination if the project needs it.

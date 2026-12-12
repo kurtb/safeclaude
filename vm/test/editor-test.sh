@@ -15,6 +15,14 @@ must_fail() { if "$@"; then echo 'unexpected success' >&2; exit 1; fi; }
 
 editor ssh-config > "$tmp/config"
 editor ssh-config | cmp - "$tmp/config"
+(
+  cli=/usr/local/bin/devvm-guest
+  backup=$cli.editor-test
+  incus exec "$name" -- mv -T -- "$cli" "$backup"
+  trap 'incus exec "$name" -- mv -T -- "$backup" "$cli"' EXIT
+  editor ssh-config | cmp - "$tmp/config"
+  [[ -z "$(incus exec "$name" -- find /usr/local/lib -maxdepth 1 -name 'devvm-helper-*' -print -quit)" ]]
+)
 ssh -F "$tmp/config" -o BatchMode=yes "$name" \
   'test "$(id -un)" = dev && test -z "${SSH_AUTH_SOCK:-}" && cd ~/workspace'
 [[ -z "$(incus exec "$name" -- ss -H -ltn 'sport = :22')" ]]
