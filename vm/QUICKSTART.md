@@ -117,11 +117,12 @@ To check VM sizing and usage from the host, see [VM resource usage](README.md#vm
 
 If a download resets under load, run `devvm doctor` from the host project
 checkout while the workload is active. It reports active connections across
-HTTP and HTTPS against the proxy cap for the bridge's `/24`. A warning means
-the quota is full at that moment. The check is advisory and may prompt for
-sudo. It is not a history of refusals: the proxy does not log over-cap
-connections. If the stats socket is missing after a host upgrade, run
-`devvm allow --refresh` to apply the upgraded proxy config.
+HTTP and HTTPS against the proxy cap for the bridge's `/24` in the worker
+accepting new connections. After an allowlist reload, connections still open
+in older workers do not count against that worker's quota. A warning means
+the quota is full at that moment, not that a refusal was logged. The check
+is advisory and may prompt for sudo. If the stats socket is missing after a
+host upgrade, run `devvm allow --refresh` to apply the upgraded proxy config.
 
 Doctor labels a VM on `devvmbr0` as legacy. You can also check directly from
 the host: find the VM name with `incus list`, then run

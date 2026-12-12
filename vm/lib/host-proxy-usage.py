@@ -57,9 +57,10 @@ def usage(cidr, applied=APPLIED):
     if len(reply) > 4096:
         raise ValueError("unexpected reply from the proxy stats socket")
     current = connection_count(reply, key)
+    summary = f"proxy connections in accepting worker: {current}/{cap} active on {subnet}"
     if current >= cap:
-        return f"WARN  proxy connections: {current}/{cap} active on {subnet} (at cap; new connections may be rejected)"
-    return f"INFO  proxy connections: {current}/{cap} active on {subnet}"
+        return f"WARN  {summary} (at cap; new connections may be rejected)"
+    return f"INFO  {summary}"
 
 
 if __name__ == "__main__":

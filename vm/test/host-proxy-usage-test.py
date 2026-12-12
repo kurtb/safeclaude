@@ -34,7 +34,7 @@ class ProxyUsageTest(unittest.TestCase):
 
     def test_idle_project(self):
         self.assertEqual(self.report(f"{HEADER}\n\n\n"),
-                         "INFO  proxy connections: 0/256 active on 10.12.34.0/24")
+                         "INFO  proxy connections in accepting worker: 0/256 active on 10.12.34.0/24")
 
     def test_usage_at_and_below_cap(self):
         for count, status in [(42, "INFO"), (256, "WARN"), (257, "WARN")]:
@@ -42,7 +42,9 @@ class ProxyUsageTest(unittest.TestCase):
                 report = self.report(f"{HEADER}\n\n{HEADER}\n"
                                      f"0x1: key=10.63.0.0 use={count} exp=3590000 conn_cur={count}\n\n",
                                      "10.63.0.1/24")
-                self.assertTrue(report.startswith(f"{status}  proxy connections: {count}/256 active on 10.63.0.0/24"))
+                self.assertTrue(report.startswith(
+                    f"{status}  proxy connections in accepting worker: {count}/256 active on 10.63.0.0/24"
+                ))
                 self.assertEqual("new connections may be rejected" in report, status == "WARN")
 
     def test_unavailable_is_not_idle(self):
