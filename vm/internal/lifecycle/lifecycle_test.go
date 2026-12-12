@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,10 +10,31 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testVM = "devvm-lifecycle-0123abcd"
+
+func TestImageSignalExitCode(t *testing.T) {
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			parent, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			ctx, stop := imageBuildContext(parent)
+			defer stop()
+			if err := syscall.Kill(os.Getpid(), sig); err != nil {
+				t.Fatal(err)
+			}
+			<-ctx.Done()
+			var err interface{ ExitCode() int }
+			if got := context.Cause(ctx); !errors.As(got, &err) || err.ExitCode() != 128+int(sig) {
+				t.Fatalf("cancel cause = %v, want exit %d", got, 128+int(sig))
+			}
+		})
+	}
+}
 
 func stubIncus(t *testing.T, script string) (string, func() string) {
 	t.Helper()

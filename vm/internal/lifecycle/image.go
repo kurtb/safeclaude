@@ -106,7 +106,7 @@ func (d driver) createIfAbsent(net string) error {
 }
 
 func (d driver) rebuildImage() error {
-	ctx, stop := signal.NotifyContext(d.ctx, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := imageBuildContext(d.ctx)
 	defer stop()
 	d.ctx = ctx
 
@@ -148,6 +148,29 @@ func (d driver) rebuildImage() error {
 		return err
 	}
 	return d.buildOnBridge(net, pool, old, payload)
+}
+
+type interruptedBuild struct{ signal syscall.Signal }
+
+func (e interruptedBuild) Error() string { return "image build interrupted: " + e.signal.String() }
+
+func (e interruptedBuild) ExitCode() int { return 128 + int(e.signal) }
+
+func imageBuildContext(parent context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		select {
+		case sig := <-signals:
+			cancel(interruptedBuild{sig.(syscall.Signal)})
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel(nil)
+	}
 }
 
 func (d driver) buildOnBridge(net, pool, old string, payload *os.File) (result error) {
@@ -218,8 +241,8 @@ func (d driver) publishBaseImage(old string) error {
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		if d.ctx.Err() != nil {
-			return d.ctx.Err()
+		if cause := context.Cause(d.ctx); cause != nil {
+			return cause
 		}
 		return fmt.Errorf("incus publish: %w", err)
 	}
