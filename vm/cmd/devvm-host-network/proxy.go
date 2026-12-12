@@ -101,7 +101,11 @@ func (h host) prepareProxyFiles(n network) (proxyFiles, error) {
 		if err != nil || !dnsAddr.Addr().Is4() {
 			return proxyFiles{}, errors.New("DEVVM_PROXY_DNS must be ip:port")
 		}
-		cfg = strings.ReplaceAll(cfg, "\n  parse-resolv-conf\n", "\n  nameserver pinned "+dnsAddr.String()+"\n")
+		const resolver = "\n  parse-resolv-conf\n"
+		if strings.Count(cfg, resolver) != 1 {
+			return proxyFiles{}, errors.New("test rig requires one parse-resolv-conf directive")
+		}
+		cfg = strings.Replace(cfg, resolver, "\n  nameserver pinned "+dnsAddr.String()+"\n", 1)
 	}
 	base, err := os.ReadFile(filepath.Join(h.installDir, "bogons.lst"))
 	if err != nil {

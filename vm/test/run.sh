@@ -49,7 +49,7 @@ nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
-install -m 0755 "$vm"/host/host-{egress,firewall}.sh "$2" /usr/local/lib/devvm/
+install -m 0755 "$vm"/lib/host-{egress,firewall}.sh "$2" /usr/local/lib/devvm/
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
@@ -68,7 +68,7 @@ INCUS
 cat >"$scratch/bin/nft" <<'NFT'
 #!/bin/sh
 case "$1" in
-  -f) cp "$2" /run/test-rules ;;
+  -f) test ! -e /run/test-nft-fail && cp "$2" /run/test-rules ;;
   -s) echo "test readback of $*" ;;
   *) exit 1 ;;
 esac
@@ -92,6 +92,16 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
   ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
 fi
 ip -n source-test link set client up
+# Keep the temporary checkout fallback and release helper in sync.
+egress=/usr/local/lib/devvm/host-egress.sh
+"$egress"
+mkdir /run/bash-egress
+cp /etc/devvm/{firewall.nft,allowed-domains,bogons,haproxy.cfg} /run/bash-egress/
+install -m 0755 "$vm"/host/host-{egress,firewall}.sh /usr/local/lib/devvm/
+"$egress"
+for file in firewall.nft allowed-domains bogons haproxy.cfg; do
+  cmp "/run/bash-egress/$file" "/etc/devvm/$file"
+done
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
@@ -164,10 +174,21 @@ mv /run/base "$base"
 "$cli" allow retry.test
 grep -Fxc 'server=/retry.test/1.1.1.1' /run/test-dns | grep -Fx 1
 : >/run/test-systemctl
-"$cli" allow --rm "$host"
+applied=/run/devvm-proxy-applied/allowed-domains
+cp "$applied" /run/previously-applied
+cp /etc/devvm/firewall.nft /run/previous-firewall
+touch /run/test-nft-fail
+if "$cli" allow --rm "$host" >/run/error 2>&1; then exit 1; fi
+grep -F 'load firewall policy' /run/error
 if grep -F "$host" "$extra" "$live" /run/test-dns; then exit 1; fi
-grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
+grep -Fx "$host" "$applied"
+cmp /run/previously-applied "$applied"
+cmp /run/previous-firewall /etc/devvm/firewall.nft
+test ! -s /run/test-systemctl
+rm /run/test-nft-fail
 "$cli" allow --refresh
+grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
+cmp "$applied" "$live"
 cp "$live" /run/good-domains
 cp /etc/devvm/haproxy.cfg /run/good-proxy
 cp "$base" /run/good-base

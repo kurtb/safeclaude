@@ -71,7 +71,7 @@ func trusted(path string) error {
 	}
 	if info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0o022 != 0 ||
 		(!info.IsDir() && !info.Mode().IsRegular()) {
-		return fmt.Errorf("%s must be root-owned and not group/world-writable or a symlink", path)
+		return fmt.Errorf("%s must be root-owned, not group/world-writable, and not a symlink", path)
 	}
 	return nil
 }
