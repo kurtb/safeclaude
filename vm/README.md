@@ -147,7 +147,7 @@ differed from its own — which for round-robin names such as `github.com` was
 most of them. Neither can be configured away in Squid's intercept mode.
 
 **Validated in the local rig** ([`test/egress-rig.sh`](test/egress-rig.sh)): the
-shared `host/install-egress.sh` installer, `host-egress.sh` and `haproxy.cfg`, with a network
+shared `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
 namespace standing in for the guest. [`test/egress-test.sh`](test/egress-test.sh)
 uses local DNS, HTTP and TLS fixtures to check the policy, including:
 

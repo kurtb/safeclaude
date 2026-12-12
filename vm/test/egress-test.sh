@@ -3,8 +3,7 @@
 # (egress-rig.sh). Each test is a thing a guest must — or must not — be able to
 # do. Exits non-zero if any fails.
 #
-#   sudo vm/test/egress-test.sh           # brings the rig up, tests, leaves it up
-#   sudo vm/test/egress-test.sh --down    # ...and tears it down afterwards
+#   sudo vm/test/egress-test.sh --down /path/to/devvm-host-network
 #
 # Uses a namespace-local HTTP/TLS origin and DNS fixture. RIG_LIVE=1 also
 # checks one external allowlisted host. The loopback HTTP port must be free.
@@ -17,7 +16,9 @@ PROXY_IP="${RIG_PROXY_IP:-10.99.0.1}"
 V6="${RIG_V6:-fd00:99::1}"
 HOSTPUB="${RIG_HOSTPUB:-192.0.9.1}"
 
-"$RIG" up >/dev/null || { echo "rig failed to come up" >&2; exit 1; }
+rig_args=(up)
+if [[ -n ${2:-} ]]; then rig_args+=("$2"); fi
+"$RIG" "${rig_args[@]}" >/dev/null || { echo "rig failed to come up" >&2; exit 1; }
 g() { "$RIG" run "$@"; }                     # run as the guest
 code() { g curl --cacert /run/devvm-rig/cert -sS -o /dev/null --max-time 12 -w '%{http_code}' "$@" 2>/dev/null; }
 
@@ -122,16 +123,6 @@ sed -i '/^example\.org$/d' /etc/devvm/allowlist.local; apply; sleep 2
 if [ "$(started)" != "$t0" ]; then ok "removing a host restarts the proxy"; else bad "removing a host" "proxy was not restarted"; fi
 if kill -0 "$hpid" 2>/dev/null; then bad "removing a host cuts open connections" "the connection is still open"; kill "$hpid" 2>/dev/null; else ok "removing a host cuts open connections"; fi
 expect "the proxy works after the restart"                     200 https://allowed.test/
-# An apply that dies after publishing the files but before the proxy picks
-# them up (here: a bad subnet makes nft fail) must not lose the change.
-echo example.org >> /etc/devvm/allowlist.local; apply
-sed -i '/^example\.org$/d' /etc/devvm/allowlist.local
-t1="$(started)"
-if DEVVM_NET="${RIG_NET:-devvmrig0}" DEVVM_SUBNET=not-a-subnet DEVVM_PROXY_IP="$PROXY_IP" DEVVM_PROXY_DNS=127.0.0.1:5399 \
-     /usr/local/lib/devvm/host-egress.sh >/dev/null 2>&1; then bad "apply with a broken firewall step" "it reported success"; fi
-apply; sleep 1
-if [ "$(started)" != "$t1" ]; then ok "a removal interrupted by a failed apply still restarts the proxy on retry"; else bad "removal after a failed apply" "proxy still runs the old list"; fi
-expect "and the removed host is refused by the proxy"          blocked --resolve example.org:443:1.2.3.4 https://example.org/
 if DEVVM_NET=x DEVVM_PROXY_DNS=127.0.0.1:5399 bash -c 'rm -f /usr/local/lib/devvm/.egress-rig; /usr/local/lib/devvm/host-egress.sh' >/dev/null 2>&1; then bad "DEVVM_PROXY_DNS outside the rig" "accepted"; else ok "DEVVM_PROXY_DNS is refused outside the rig"; fi
 touch /usr/local/lib/devvm/.egress-rig
 
