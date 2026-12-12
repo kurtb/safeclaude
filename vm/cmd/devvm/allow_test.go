@@ -52,3 +52,16 @@ func TestAllowedInRequiresAnExactLine(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintAllowlistUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read a mode-000 file")
+	}
+	file := filepath.Join(t.TempDir(), "allowlist.local")
+	if err := os.WriteFile(file, []byte("extra.example\n"), 0000); err != nil {
+		t.Fatal(err)
+	}
+	if status := printAllowlist(file, "/unused/allowlist.conf"); status != 2 {
+		t.Errorf("printAllowlist on unreadable file = %d, want 2", status)
+	}
+}

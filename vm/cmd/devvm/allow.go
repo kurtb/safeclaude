@@ -38,12 +38,16 @@ func allowedIn(path, host string) bool {
 	return false
 }
 
-func printAllowlist(base string) {
-	fmt.Printf("extra egress allowlist (%s):\n", localAllowlist)
-	lines, err := os.ReadFile(localAllowlist)
-	if err != nil || len(lines) == 0 {
+func printAllowlist(file, base string) int {
+	fmt.Printf("extra egress allowlist (%s):\n", file)
+	if info, err := os.Stat(file); err != nil || info.Size() == 0 {
 		fmt.Println("  (none)")
 	} else {
+		lines, err := os.ReadFile(file)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
+			return 2
+		}
 		for line := range strings.SplitAfterSeq(string(lines), "\n") {
 			if line != "" {
 				fmt.Print("  ", line)
@@ -51,9 +55,15 @@ func printAllowlist(base string) {
 		}
 	}
 	fmt.Printf("base list: %s\n", base)
+	return 0
 }
 
 func updateAllowlist(file, host string, remove bool) int {
+	// Only a validated hostname may enter a privileged file operation.
+	if !exactHostname.MatchString(host) {
+		fmt.Fprintln(os.Stderr, "devvm allow: refusing to write an invalid hostname")
+		return 1
+	}
 	if remove {
 		escaped := strings.ReplaceAll(host, ".", `\.`)
 		cmd := command("sudo", "sed", "-i", "-e", "/^"+escaped+"$/d", "-e", "/^cidr:"+escaped+"$/d", file)
@@ -108,8 +118,7 @@ func allow(dir, driver string, args []string) int {
 			fmt.Fprintln(os.Stderr, "devvm allow --rm: name at least one host")
 			return 1
 		}
-		printAllowlist(base)
-		return 0
+		return printAllowlist(localAllowlist, base)
 	}
 	f, err := os.Open(base)
 	if err != nil {
