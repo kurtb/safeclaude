@@ -25,12 +25,18 @@ need() { command -v incus >/dev/null || { echo "incus not installed" >&2; exit 1
 # live host). `no-resolv` kills the default upstream; one server=/<domain>/<up>
 # per allowlisted host means only allowlisted zones resolve — everything else
 # gets no upstream => NXDOMAIN. Sourced from the installed root-owned allowlist
-# so DNS shares one list with the proxy. Fails loud if absent.
+# so DNS shares one list with the proxy. Validate before changing a bridge.
 build_raw_dnsmasq() {
   local extra=/etc/devvm/allowlist.local
-  local lists=(/usr/local/lib/devvm/allowlist.conf)
-  if [[ -e $extra ]]; then lists+=("$extra"); fi
-  /usr/bin/python3 -IB "$VMDIR/allowlist.py" --dns "${DEVVM_DNS_UPSTREAM:-1.1.1.1}" "${lists[@]}"
+  local lists=(/usr/local/lib/devvm/allowlist.conf) run=()
+  if [[ -e $extra ]]; then
+    lists+=("$extra")
+    # A root-only extras file still belongs in both policies. Only run the
+    # installed parser with privilege, never code from a checkout.
+    if [[ ! -r $extra ]]; then run=(sudo); fi
+  fi
+  "${run[@]}" /usr/bin/python3 -IB /usr/local/lib/devvm/allowlist.py \
+    --dns "${DEVVM_DNS_UPSTREAM:-1.1.1.1}" "${lists[@]}"
 }
 
 check_host_dnsmasq() {
