@@ -27,11 +27,8 @@ cat /sys/module/kvm_intel/parameters/nested 2>/dev/null \
 #   If it's N: echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm.conf
 #   then: sudo modprobe -r kvm_intel && sudo modprobe kvm_intel   (AMD: kvm_amd)
 
-# For releases after v1.3.0, install Git and GitHub CLI 2.72.0 or later first.
-# No GitHub account or sign-in is needed.
-# Run as your normal user. The script checks the archive and its signed
-# build provenance before requesting sudo to make host changes.
-curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
+# After verifying install.sh as described below, run as your normal user:
+bash ./install.sh
 
 # On a new Incus host, create a storage pool and default profile.
 sudo incus admin init --minimal
@@ -40,9 +37,9 @@ sudo usermod -aG incus-admin "$USER"
 # Log out and back in to activate the group.
 ```
 
-To upgrade the host later, rerun the same command. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
+For the first install, follow [Verify a release](../README.md#verify-a-release) to download and authenticate `install.sh` before running it. Releases after v1.3.0 need Git and GitHub CLI 2.72.0 or later, but no GitHub account or sign-in.
 
-The pipe trusts GitHub and HTTPS for `install.sh` itself. See [Verify a release](../README.md#verify-a-release) to verify the script before running it or to install a specific version. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
+Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
 
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 

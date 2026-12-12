@@ -23,9 +23,12 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   "$ci/package-vm.sh" "$work/rebuild"
   echo "Checking release archive reproducibility"
   cmp devvm.tar.gz "$work/rebuild/devvm.tar.gz"
+  for verifier in devvm-release-linux-{amd64,arm64}; do
+    cmp "$verifier" "$work/rebuild/$verifier"
+  done
 fi
 printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
-{ printf '%s\n' "$commit"; cat devvm.tar.gz.sha256; } >release-provenance.json
+{ printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
 arch=$(dpkg --print-architecture)
