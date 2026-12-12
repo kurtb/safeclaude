@@ -32,7 +32,9 @@ others don't:
 
 1. **Everything web goes through the proxy (nftables)** — all of the guest's
    `:80`/`:443` traffic is DNATed to the proxy on the bridge IP, whatever address
-   the guest aimed at.
+   the guest aimed at. Guest packets whose source address the host would not
+   route back out of the same bridge are dropped first, so guest root cannot
+   forge a source and have the host's DNS server or TCP stack answer elsewhere.
 2. **By-name proxy (a dedicated HAProxy, [`proxy/haproxy.cfg`](proxy/haproxy.cfg))**
    — reads the server name (TLS SNI, or HTTP Host), drops the connection unless
    that exact name is allowlisted, then **resolves the name itself and connects

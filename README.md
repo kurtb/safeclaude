@@ -41,6 +41,8 @@ Verification fails for a file the Release workflow didn't build, even when its c
 
 ## Start a project
 
+After a host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them.
+
 From the **host**, in the project's Git checkout:
 
 ```bash

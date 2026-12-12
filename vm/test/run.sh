@@ -75,12 +75,25 @@ cli="$vm/devvm.sh"
 extra=/etc/devvm/allowlist.local
 live=/etc/devvm/allowed-domains
 host=vm-ci.example
+# Exercise a non-/24 project in this private network namespace.
+ip link add dvmp-1234abcd type dummy
+ip addr add 192.0.2.65/27 dev dvmp-1234abcd
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 grep -Fx "$host" "$extra" >/dev/null
 grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
-"$nft_bin" -c -f /run/test-rules
+"$nft_bin" -f /run/test-rules
+# The kernel normalizes the gateway to the network prefix. Both bridge types
+# must reach the default-deny source check before conntrack or redirects.
+grep -F 'iifname "devvmbr0" jump guest_source' /run/test-rules
+grep -F 'iifname "dvmp-*" jump guest_source' /run/test-rules
+"$nft_bin" -s list chain inet devvm antispoof | grep -F 'hook prerouting priority raw'
+"$nft_bin" -s list chain inet devvm guest_source > /run/test-sources
+grep -F 'fib saddr . iif oif missing counter drop' /run/test-sources
+grep -F 'iifname "devvmbr0" ip saddr 10.63.0.0/24 return' /run/test-sources
+grep -F 'iifname "dvmp-1234abcd" ip saddr 192.0.2.64/27 return' /run/test-sources
+grep -Ex '[[:space:]]+counter drop' /run/test-sources
 grep -Fx 'restart devvm-proxy.service' /run/test-systemctl >/dev/null
 "$cli" allow "$host"
 [[ $(grep -Fxc "$host" "$extra") == 1 ]]
