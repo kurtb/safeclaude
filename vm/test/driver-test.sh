@@ -96,9 +96,10 @@ grep -Fx "delete -f $name" incus-calls
 
 (
   source "$vm/lib/doctor.sh"
+  proxy_stats_available() { return 1; }
   report_proxy_usage devvmbr0 | grep -F 'legacy; quota shared by all VMs on this bridge'
   report_proxy_usage devvmbr0 | grep -F 'no stats socket'
-  /usr/bin/python3 -c 'import socket; s = socket.socket(socket.AF_UNIX); s.bind("/run/devvm-proxy-applied/usage.sock")'
+  proxy_stats_available() { return 0; }
   incus() { return 1; }
   report_proxy_usage dvmp-1234abcd | grep -F 'could not read bridge IPv4 subnet'
   incus() { [[ "$*" = 'network get devvmbr0 ipv4.address' ]] && echo '10.63.0.1/24'; }
@@ -107,7 +108,6 @@ grep -Fx "delete -f $name" incus-calls
       echo 'INFO  proxy connections in accepting worker: 0/256 active on 10.63.0.0/24'
   }
   report_proxy_usage devvmbr0 | grep -F '0/256 active on 10.63.0.0/24 for devvmbr0 (legacy;'
-  sudo() { return 1; }
-  report_proxy_usage devvmbr0 | grep -F '(legacy; quota shared by all VMs on this bridge) unavailable'
-  rm /run/devvm-proxy-applied/usage.sock
+  sudo() { echo 'sudo: a password is required' >&2; return 1; }
+  report_proxy_usage devvmbr0 | grep -F 'unavailable (sudo: a password is required)'
 )

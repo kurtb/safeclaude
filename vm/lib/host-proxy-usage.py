@@ -53,6 +53,7 @@ def usage(cidr, applied=APPLIED):
         client.sendall(f"show table;show table {TABLE} key {key}\n".encode("ascii"))
         client.shutdown(socket.SHUT_WR)
         with client.makefile(encoding="ascii") as stream:
+            # Read one extra character so an oversized reply is not mistaken for a complete one.
             reply = stream.read(4097)
     if len(reply) > 4096:
         raise ValueError("unexpected reply from the proxy stats socket")
@@ -67,4 +68,4 @@ if __name__ == "__main__":
     try:
         print(usage(sys.argv[1]))
     except (OSError, ValueError) as exc:
-        sys.exit(f"  proxy connection usage: {exc}")
+        sys.exit(str(exc))

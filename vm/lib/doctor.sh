@@ -90,20 +90,24 @@ check_proxy_config() {
     cmp -s /etc/devvm/haproxy.cfg -
 }
 
+proxy_stats_available() {
+  [[ -S /run/devvm-proxy-applied/usage.sock ]]
+}
+
 report_proxy_usage() {
   # sudo must run the root-owned installed helper, not code from $VMDIR.
   local net="$1" cidr usage label="$1"
   if [[ "$net" = devvmbr0 ]]; then
     label="$net (legacy; quota shared by all VMs on this bridge)"
   fi
-  if [[ ! -S /run/devvm-proxy-applied/usage.sock ]]; then
+  if ! proxy_stats_available; then
     echo "INFO  proxy connection usage for $label unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)"
   elif ! cidr="$(incus network get "$net" ipv4.address)"; then
     echo "INFO  proxy connection usage for $label unavailable (could not read bridge IPv4 subnet)"
-  elif usage="$(sudo -n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr")"; then
+  elif usage="$(sudo -n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py "$cidr" 2>&1)"; then
     printf '%s for %s\n' "$usage" "$label"
   else
-    echo "INFO  proxy connection usage for $label unavailable"
+    printf 'INFO  proxy connection usage for %s unavailable (%s)\n' "$label" "$usage"
   fi
 }
 
