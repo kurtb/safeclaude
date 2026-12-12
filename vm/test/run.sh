@@ -92,6 +92,7 @@ grep -Fx "$host" "$live" >/dev/null
 grep -Fx "server=/$host/1.1.1.1" /run/test-dns >/dev/null
 grep -F 'table inet devvm' /run/test-rules >/dev/null
 "$nft_bin" -f /run/test-rules
+"$nft_bin" -s list chain inet devvm input | grep -F 'iifname "lo" return'
 # The kernel normalizes the gateway to the network prefix. Both bridge types
 # must reach the default-deny source check before conntrack or redirects.
 grep -F 'iifname "devvmbr0" jump guest_source' /run/test-rules

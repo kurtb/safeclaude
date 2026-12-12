@@ -10,7 +10,7 @@ import sys
 HOSTNAME = re.compile(rb"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 
 
-def read_domains(path):
+def read_domains(path, warn_legacy):
     with open(path, "rb") as lines:
         info = os.fstat(lines.fileno())
         if info.st_uid != 0 or info.st_mode & 0o022:
@@ -20,7 +20,9 @@ def read_domains(path):
             if not name or name.startswith(b"#"):
                 continue
             if name.startswith(b"cidr:"):
-                print("note: 'cidr:' prefixes in the allowlist are ignored", file=sys.stderr)
+                if warn_legacy:
+                    print("note: 'cidr:' prefixes in the allowlist are ignored", file=sys.stderr)
+                    warn_legacy = False
                 name = name[5:]
             name = name.lower()
             if len(name) > 253 or not HOSTNAME.fullmatch(name):
@@ -35,7 +37,7 @@ def main():
     args = parser.parse_args()
     # Validate every file before emitting any names, including on read errors.
     try:
-        domains = {name for path in args.files for name in read_domains(path)}
+        domains = {name for path in args.files for name in read_domains(path, warn_legacy=not args.dns)}
     except OSError as error:
         sys.exit(f"FATAL: cannot read allowlist: {error}")
     if not domains:
