@@ -83,10 +83,7 @@ func updateAllowlist(file, host string, remove bool) int {
 	return commandStatus(command("sudo", "chmod", "0644", file).Run(), "sudo")
 }
 
-func allow(dir, driver string, args []string) int {
-	refresh := func() int {
-		return commandStatus(command(driver, "refresh", "_", "", dir).Run(), driver)
-	}
+func allow(args []string, refresh func() int) int {
 	remove := false
 	if len(args) > 0 {
 		switch args[0] {

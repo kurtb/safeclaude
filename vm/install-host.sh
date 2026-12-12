@@ -1,77 +1,31 @@
 #!/usr/bin/env bash
-# Install from a trusted checkout; a new shell does not need the checkout.
+# Bootstrap the native installer from a verified release or trusted checkout.
 set -euo pipefail
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST=/usr/local/lib/devvm
-CLI=/usr/local/bin/devvm
-
+src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$#:${1-}" in
   1:--check) ;;
-  0:|1:--skip-packages) [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; } ;;
+  0:|1:--skip-packages) [ "$EUID" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; } ;;
   *) echo "usage: $0 [--check | --skip-packages]" >&2; exit 2 ;;
 esac
 
-if [[ $# == 0 ]]; then "$SRC/host/install-packages.sh"; fi
-[[ -x /usr/bin/python3 ]] || { echo "FAIL python3: sudo apt install python3-apt" >&2; exit 1; }
-echo "Checking installed packages against local APT indexes (run sudo apt update first)."
-/usr/bin/python3 -IB "$SRC/host/check-packages.py"
-[[ ${1-} != --check ]] || exit 0
-
-# Never put the launcher or privileged runtime below a writable/symlinked dir.
-for d in /usr/local /usr/local/bin /usr/local/lib "$DEST" "$DEST/drivers" "$DEST/lib" "$DEST/host"; do
-  [[ -e "$d" || -L "$d" ]] || continue
-  mode="$(stat -c %a "$d")"
-  if [[ ! -d "$d" || -L "$d" || $(stat -c %u "$d") != 0 ]] || (( 8#$mode & 022 )); then
-    echo "refusing unsafe install directory: $d (must be root-owned, not a symlink or group/world writable)" >&2
-    exit 1
-  fi
-done
-if [[ -e "$DEST/.egress-rig" ]]; then
-  echo "the test rig owns $DEST; tear down the rig before installing devvm" >&2; exit 1
+if ! arch=$(dpkg --print-architecture); then
+  echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
+  exit 1
 fi
-if [[ -L "$CLI" || ( -e "$CLI" && ! -f "$CLI" ) ]] || { [[ -f "$CLI" ]] && ! cmp -s "$SRC/host/devvm" "$CLI"; }; then
-  echo "refusing to overwrite unrelated $CLI; move it aside and retry" >&2; exit 1
-fi
-cli_bin=""
-if [[ -f "$SRC/.release-bundle" ]]; then
-  if ! arch=$(dpkg --print-architecture); then
-    echo "cannot determine the release architecture: dpkg --print-architecture failed" >&2
-    exit 1
-  fi
-  case "$arch" in
-    amd64) cli_bin="$SRC/bin/linux-amd64/devvm" ;;
-    arm64) cli_bin="$SRC/bin/linux-arm64/devvm" ;;
-    *) echo "this release supports only amd64 and arm64 hosts" >&2; exit 1 ;;
-  esac
-  [[ -f "$cli_bin" && -x "$cli_bin" ]] || { echo "missing release binary: $cli_bin" >&2; exit 1; }
+case "$arch" in amd64|arm64) ;; *) echo "SafeClaude supports only amd64 and arm64 hosts" >&2; exit 1 ;; esac
+if [[ -f "$src/.release-bundle" ]]; then
+  bin="$src/bin/linux-$arch"
+  [[ -f "$bin/devvm" && -x "$bin/devvm" ]] || { echo "missing release binary: $bin/devvm" >&2; exit 1; }
+  exec "$bin/devvm" __install-host "$src" "$bin" "$@"
 fi
 
-"$SRC/host/install-egress.sh"
-install -o root -g root -m 0644 "$SRC/proxy/devvm-firewall.service" /etc/systemd/system/
-install -d -o root -g root -m 0755 /etc/systemd/system/nftables.service.d
-install -T -o root -g root -m 0644 "$SRC/proxy/nftables-devvm.conf" /etc/systemd/system/nftables.service.d/devvm.conf
-systemctl daemon-reload
-systemctl enable --now devvm-firewall.service
-install -d -o root -g root -m 0755 "$DEST/drivers" "$DEST/lib" "$DEST/host"
-# Only ship named runtime files, never extra files from a working tree.
-install -o root -g root -m 0644 "$SRC/host/check-packages.py" "$DEST/host/"
-install -o root -g root -m 0755 "$SRC"/{devvm,guest-setup,guest-tools,guest-cloud-tools,guest-personal}.sh "$SRC/gh-auth-setup" "$DEST/"
-install -o root -g root -m 0755 "$SRC"/drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh "$DEST/drivers/"
-install -o root -g root -m 0755 "$SRC"/lib/{doctor,guest-doctor,guest-editor-setup}.sh "$DEST/lib/"
-install -o root -g root -m 0644 "$SRC/lib/host-vscode-settings.py" "$DEST/lib/"
-install -o root -g root -m 0644 "$SRC"/lib/{clean,stats,host-proxy-usage}.py "$DEST/lib/"
-if [[ -n "$cli_bin" ]]; then
-  install -T -o root -g root -m 0755 "$cli_bin" "$DEST/devvm"
-else
-  rm -f -- "$DEST/devvm"
-fi
-rm -f -- "$DEST/devvm-list"
-[[ -d /usr/local/bin ]] || install -d -o root -g root -m 0755 /usr/local/bin
-install -T -o root -g root -m 0755 "$SRC/host/devvm" "$CLI"
-echo "Installed $CLI; from a project directory, run: devvm"
-if ! pools=$(incus storage list --format csv -c n); then
-  echo "Could not inspect Incus storage. Check the daemon with: sudo incus info" >&2
-elif [[ -z $pools ]]; then
-  echo "Initialize storage for your first VM with: sudo incus admin init --minimal"
-fi
-echo "Apply egress now with: devvm allow --refresh   (or the next 'devvm up')."
+command -v go >/dev/null ||
+  { echo "Checkout installs require the Go version in vm/go.mod on PATH; verified release installs do not need Go." >&2; exit 1; }
+bin=$(mktemp -d)
+trap 'rm -rf -- "$bin"' EXIT
+(
+  cd "$src"
+  GOTOOLCHAIN=local GOWORK=off GOFLAGS= CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+    go build -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/...
+)
+"$bin/devvm" __install-host "$src" "$bin" "$@"

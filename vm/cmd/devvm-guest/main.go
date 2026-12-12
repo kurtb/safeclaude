@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 )
 
 type usageError string
@@ -33,6 +36,9 @@ func main() {
 		args = append([]string{"gh-auth-setup"}, args...)
 	}
 	if err := g.dispatch(args); err != nil {
+		if errors.Is(err, guestdoctor.ErrChecksFailed) {
+			os.Exit(1)
+		}
 		fmt.Fprintln(g.errOut, err)
 		var usage usageError
 		var child *exec.ExitError
@@ -51,7 +57,7 @@ func main() {
 }
 
 func (g *guest) dispatch(args []string) error {
-	const usage = "usage: devvm-guest {setup | tools [GROUP ...] | cloud-tools | personal GROUP [...] | gh-auth-setup | editor-setup PUBLIC_KEY}"
+	const usage = "usage: devvm-guest {setup | tools [GROUP ...] | cloud-tools | personal GROUP [...] | gh-auth-setup | editor-setup PUBLIC_KEY | doctor [DOMAIN ...]}"
 	if len(args) == 0 {
 		return usageError(usage)
 	}
@@ -74,6 +80,8 @@ func (g *guest) dispatch(args []string) error {
 			return usageError("usage: devvm-guest editor-setup PUBLIC_KEY")
 		}
 		return g.editorSetup(args[1])
+	case "doctor":
+		return guestdoctor.Run(context.Background(), args[1:], g.out, g.errOut)
 	default:
 		return usageError(usage)
 	}

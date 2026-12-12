@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha1"
 	"errors"
 	"fmt"
@@ -11,6 +12,10 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/hostinstall"
+	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
+	"github.com/kurtb/safeclaude/vm/internal/operator"
 )
 
 const help = `Usage: devvm [COMMAND] [--name PROJECT]
@@ -126,7 +131,7 @@ func projectName(dir, override string) string {
 	if len(slug) > 48 {
 		slug = slug[:48]
 	}
-	digest := sha1.Sum([]byte(identity))
+	digest := sha1.Sum([]byte(identity)) // Keep existing VM identifiers.
 	return fmt.Sprintf("devvm-%s-%x", strings.TrimSuffix(slug, "-"), digest[:4])
 }
 
@@ -214,7 +219,57 @@ func listInstances() int {
 	}
 }
 
+func driverStatus(verb string, err error) int {
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, operator.ErrChecksFailed) {
+		return 1
+	}
+	var child *exec.ExitError
+	if !errors.As(err, &child) || err != child {
+		fmt.Fprintf(os.Stderr, "devvm %s: %v\n", verb, err)
+	}
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) && coded.ExitCode() > 0 {
+		return coded.ExitCode()
+	}
+	if child != nil {
+		return commandStatus(child, "incus")
+	}
+	if errors.Is(err, exec.ErrDot) {
+		return 126
+	}
+	return 1
+}
+
+func runNative(dir, verb, name, repo string, args []string) int {
+	switch verb {
+	case "clean", "stats":
+		if _, err := exec.LookPath("incus"); err != nil {
+			if errors.Is(err, exec.ErrNotFound) {
+				fmt.Fprintln(os.Stderr, "incus not installed")
+				return 1
+			}
+			return commandStatus(err, "devvm "+verb)
+		}
+		argv := append([]string{"python3", "-IB", filepath.Join(dir, "lib", verb+".py")}, args...)
+		return commandStatus(syscall.Exec("/usr/bin/python3", argv, os.Environ()), "devvm "+verb)
+	}
+	driverArgs := append([]string{verb, name, repo, dir}, args...)
+	ctx := context.Background()
+	switch verb {
+	case "doctor", "ssh-config", "cp":
+		return driverStatus(verb, operator.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
+	default:
+		return driverStatus(verb, lifecycle.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
+	}
+}
+
 func run(dir string, args []string) int {
+	if len(args) > 0 && args[0] == "__install-host" {
+		return hostinstall.Run(args[1:], os.Stdout, os.Stderr)
+	}
 	inv, err := parse(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -231,12 +286,17 @@ func run(dir string, args []string) int {
 		return 1
 	}
 	if inv.verb == "allow" {
-		return allow(dir, driver, inv.args)
+		return allow(inv.args, func() int {
+			if linux {
+				return runNative(dir, "refresh", "_", "", nil)
+			}
+			return commandStatus(command(driver, "refresh", "_", "", dir).Run(), driver)
+		})
 	}
 	if inv.verb == "list" && linux {
 		return listInstances()
 	}
-	if _, err := exec.LookPath(driver); err != nil {
+	if _, err := exec.LookPath(driver); err != nil && !linux {
 		fmt.Fprintf(os.Stderr, "driver not available/executable: %s\n", driver)
 		return 1
 	}
@@ -261,10 +321,19 @@ func run(dir string, args []string) int {
 				fmt.Fprintln(os.Stderr, "devvm: removed credentials from the origin URL before using it. Keep Git tokens in a credential helper, not in the remote URL.")
 			}
 		}
-		if status := commandStatus(command(driver, "ensure", name, origin, dir).Run(), driver); status != 0 {
+		status := 0
+		if linux {
+			status = runNative(dir, "ensure", name, origin, nil)
+		} else {
+			status = commandStatus(command(driver, "ensure", name, origin, dir).Run(), driver)
+		}
+		if status != 0 {
 			return status
 		}
 		inv.verb = "shell"
+	}
+	if linux {
+		return runNative(dir, inv.verb, name, "", inv.args)
 	}
 	driverArgs := append([]string{driver, inv.verb, name, "", dir}, inv.args...)
 	return commandStatus(syscall.Exec(driver, driverArgs, os.Environ()), driver)
