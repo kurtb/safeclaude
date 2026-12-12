@@ -118,6 +118,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(stats.allocation(vm("test", expanded_config={"limits.cpu": "1-0", "limits.memory": "3GB"})),
                          (None, 3 * 1000**3))
 
+    def test_counts_explicit_cpu_topology(self):
+        self.assertEqual(stats.vcpus("sockets=2, cores=4, threads=2"), 16)
+        self.assertEqual(stats.vcpus("cores=4"), 4)
+        self.assertIsNone(stats.vcpus("cores=4,cores=3"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,6 +60,16 @@ def inventory():
 def vcpus(value):
     if re.fullmatch(r"[0-9]+", value):
         return int(value) or None
+    if "=" in value:
+        dimensions = {"sockets", "cores", "threads"}
+        count = 1
+        for entry in value.split(","):
+            key, _, size = (part.strip() for part in entry.partition("="))
+            if key not in dimensions or not re.fullmatch(r"\+?[0-9]+", size) or int(size) == 0:
+                return None
+            dimensions.remove(key)
+            count *= int(size)
+        return count
     if not re.fullmatch(r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*", value):
         return None
     ranges = []
