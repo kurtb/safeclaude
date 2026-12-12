@@ -68,7 +68,9 @@ devvm upgrade
 devvm
 ```
 
-`devvm upgrade` runs in the foreground and is safe to re-run. Fresh guests
+`devvm upgrade` runs in the foreground and is safe to re-run. It disables
+caching in the guest's `systemd-resolved` so cached aliases cannot outlive their
+addresses. The guest still uses the host's allowlist-only DNS. Fresh guests
 install Docker from Docker's signed APT repository at `download.docker.com`
 without changing the allowlist. After setup,
 `devvm` clones a public HTTPS origin into `/home/dev/workspace/<repo>` if needed
