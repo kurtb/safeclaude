@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - name: Scan the release commit with Devin Security
         env:
-          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID }}
+          DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID || secrets.DEVIN_ORG_ID }}
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
         run: bash ci/release-scan.sh
 
