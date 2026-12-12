@@ -11,6 +11,10 @@ cat >"$work/bin/incus" <<'INCUS'
 #!/bin/sh
 printf '<%s>\n' "$@" >>"$DEVVM_TEST_TRACE"
 if [ "$1" = stop ]; then exit 42; fi
+case "$*" in
+  *'-- sh -c test -f '*) exit 0 ;;
+  *'-- cat -- /source') printf 'partial'; exec sleep 60 ;;
+esac
 exit 88
 INCUS
 chmod +x "$work/bin/incus"
@@ -49,6 +53,35 @@ chmod +x git
 PATH=".:$PATH" GODEBUG=execerrdot=1 expect 126 "$host" up
 grep -Fq 'use an absolute Git directory in PATH' "$work/err"
 test ! -s "$work/trace"
+
+python3 -B - "$host" <<'PY'
+import pathlib
+import signal
+import subprocess
+import sys
+import time
+
+with subprocess.Popen(
+    [sys.argv[1], "cp", "pull", "/source", "destination"],
+    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+) as child:
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if any(p.stat().st_size > 0 for p in pathlib.Path(".").glob(".devvm-pull.*/file")):
+                break
+            assert child.poll() is None, child.stderr.read()
+            time.sleep(0.01)
+        else:
+            raise AssertionError("copy did not reach the private staging file")
+        child.send_signal(signal.SIGINT)
+        assert child.wait(timeout=5) == 130, child.stderr.read()
+        assert not list(pathlib.Path(".").glob(".devvm-pull.*"))
+        assert not pathlib.Path("destination").exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+PY
 
 if [[ -n $guest ]]; then
   expect 0 "$guest" --help

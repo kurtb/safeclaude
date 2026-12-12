@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -259,7 +260,15 @@ func runNative(dir, verb, name, repo string, args []string) int {
 	driverArgs := append([]string{verb, name, repo, dir}, args...)
 	ctx := context.Background()
 	switch verb {
-	case "doctor", "ssh-config", "cp":
+	case "cp":
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+		defer stop()
+		err := operator.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr)
+		if ctx.Err() != nil {
+			return 128 + int(syscall.SIGINT)
+		}
+		return driverStatus(verb, err)
+	case "doctor", "ssh-config":
 		return driverStatus(verb, operator.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
 	default:
 		return driverStatus(verb, lifecycle.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
