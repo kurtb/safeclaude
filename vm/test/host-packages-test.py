@@ -49,6 +49,8 @@ class PackageTests(unittest.TestCase):
     def test_zabbly_key_matches_installer_pin(self):
         installer = (Path(preflight.__file__).parent / "install-packages.sh").read_text()
         self.assertRegex(installer, rf"==\s*{preflight.ZABBLY_KEY}\b")
+        native = Path(preflight.__file__).parents[1] / "internal" / "hostinstall" / "packages.go"
+        self.assertRegex(native.read_text(), rf'zabblyKey\s*=\s*"{preflight.ZABBLY_KEY}"')
 
     def test_unconfigured_package(self):
         with self.assertRaisesRegex(ValueError, "incomplete dpkg installation"):
