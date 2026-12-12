@@ -115,7 +115,8 @@ in older workers do not count against that worker's quota. A warning means
 the quota is full at that moment, not that a refusal was logged. The check
 is advisory and skips the reading if sudo needs another password prompt.
 If the stats socket is missing after a host upgrade, run
-`devvm allow --refresh` to apply the upgraded proxy config.
+`devvm allow --refresh` to apply the upgraded proxy config. The first apply
+of the new config restarts the proxy and closes open guest proxy connections.
 
 Doctor labels a VM on `devvmbr0` as legacy. You can also check directly from
 the host: find the VM name with `incus list`, then run
