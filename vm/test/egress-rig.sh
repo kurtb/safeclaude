@@ -7,12 +7,12 @@
 #   - a network namespace on that bridge          (Incus: the guest VM)
 #   - a second namespace on a dvmp-* bridge       (Incus: another project's VM)
 #   - an allowlist-only dnsmasq on the bridge IP  (Incus: its own dnsmasq + raw.dnsmasq)
-#   - the REAL host/install-egress.sh + lib/host-egress.sh + proxy/haproxy.cfg
+#   - the real host installer, Go network helper and HAProxy configuration
 #
 # So everything egress-related is the production code path; only the Incus
 # plumbing (network create, raw.dnsmasq) is replaced.
 #
-#   sudo vm/test/egress-rig.sh up        # build it (re-run to re-apply after edits)
+#   sudo vm/test/egress-rig.sh up /path/to/devvm-host-network
 #   sudo vm/test/egress-rig.sh run CMD   # run CMD as the "guest"
 #   sudo vm/test/egress-rig.sh run2 CMD  # run CMD as a guest of another project
 #   sudo vm/test/egress-rig.sh down      # remove everything it made
@@ -109,6 +109,10 @@ down() {
 }
 
 up() {
+  local binary=${1:-}
+  if [[ -z "$binary" || ! -x "$binary" ]]; then
+    echo "pass the built devvm-host-network binary after 'up'" >&2; exit 1
+  fi
   if real_install; then
     echo "refusing: this machine already has a devvm install (/usr/local/lib/devvm, /etc/devvm," >&2
     echo "devvm-proxy.service or the 'inet devvm' nft table). The rig would replace it." >&2
@@ -156,7 +160,7 @@ up() {
   fi
 
   # Install the egress files root-owned, exactly as on a real host.
-  "$VM/host/install-egress.sh" >/dev/null
+  "$VM/host/install-egress.sh" --binary "$binary" >/dev/null
 
   install -d -o root -g root -m 0755 /etc/devvm
   if [ ! -e /etc/devvm/allowlist.local ]; then touch "$RUN/made-local"; fi
@@ -206,9 +210,9 @@ up() {
 }
 
 case "${1:-}" in
-  up)   up ;;
+  up)   up "${2:-}" ;;
   down) down ;;
   run)  shift; exec ip netns exec "$NS" "$@" ;;
   run2) shift; exec ip netns exec "$NS2" "$@" ;;
-  *) echo "usage: $0 up | down | run CMD... | run2 CMD..." >&2; exit 1 ;;
+  *) echo "usage: $0 up BINARY | down | run CMD... | run2 CMD..." >&2; exit 1 ;;
 esac

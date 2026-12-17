@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Called inside run.sh's isolated root mount and network namespaces.
+# Run in isolated mount and network namespaces with root or passwordless sudo.
 set -euo pipefail
 installer=$(cd "$(dirname "$0")/.." && pwd)/install.sh
+verifier_bin=${1:?usage: release-install-test.sh PATH_TO_NATIVE_VERIFIER}
+case $(uname -m) in
+  x86_64) verifier=devvm-release-linux-amd64 ;;
+  aarch64) verifier=devvm-release-linux-arm64 ;;
+  *) exit 1 ;;
+esac
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 export fixture
@@ -29,7 +35,8 @@ for version in v1.2.0 v9.0.0 v9.0.1; do
     printf '%s\t%s\n' "$commit" "$ref" >"$version/refs"
   fi
   if [[ $version != v1.2.0 ]]; then
-    { printf '%s\n' "$commit"; cat "$version/devvm.tar.gz.sha256"; } >"$version/release-provenance.json"
+    cp "$verifier_bin" "$version/$verifier"
+    (cd "$version" && { printf '%s\n' "$commit"; sha256sum devvm.tar.gz "$verifier"; } >release-provenance.json)
   fi
 done
 
@@ -57,6 +64,8 @@ cmp expected installed
 # download cannot replace a newer successful install.
 sed '$d' "$installer" | bash
 cmp expected installed
+if head -c -2 "$installer" | bash 2>output; then exit 1; fi
+cmp expected installed
 
 echo "$base/tag/v9.0.0" >latest
 expect_failure 'A newer release (v9.0.1) was installed'
@@ -64,10 +73,15 @@ echo "$base/tag/v9.0.1" >latest
 mv v9.0.1/release-provenance.json original-bundle
 expect_failure 'Could not download SafeClaude v9.0.1 release provenance'
 mv original-bundle v9.0.1/release-provenance.json
+mv "v9.0.1/$verifier" saved-verifier
+expect_failure "$verifier"
+cp /bin/false "v9.0.1/$verifier"
+expect_failure 'verifier provenance verification failed'
+mv saved-verifier "v9.0.1/$verifier"
 TEST_GH_VERSION=2.71.9 expect_failure 'Install Git and GitHub CLI 2.72.0 or later'
 cp v9.0.1/refs original-refs
 printf '%040d\trefs/tags/v9.0.1\n' 3 >v9.0.1/refs
-expect_failure 'archive provenance verification failed'
+expect_failure 'verifier provenance verification failed'
 printf 'invalid\trefs/tags/v9.0.1\n' >v9.0.1/refs
 expect_failure 'Could not resolve the commit'
 mv original-refs v9.0.1/refs

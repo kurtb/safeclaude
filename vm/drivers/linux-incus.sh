@@ -433,7 +433,6 @@ case "$verb" in
   refresh) need; ensure_network; refresh_project_dns; apply_egress ;;
   shell)  cmd_shell ;;
   list)
-    if [[ -x "$VMDIR/devvm-list" ]]; then exec "$VMDIR/devvm-list"; fi
     need
     incus list 'devvm-' type=virtual-machine -c ns --format compact ;;
   stats)  need; exec /usr/bin/python3 -IB "$VMDIR/lib/stats.py" ;;
