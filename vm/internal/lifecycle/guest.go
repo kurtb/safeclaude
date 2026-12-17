@@ -9,6 +9,8 @@ import (
 	"runtime"
 )
 
+const installedGuest = "/usr/local/bin/devvm-guest"
+
 func openGuestBinary(vmDir string) (*os.File, error) {
 	for _, path := range []string{
 		filepath.Join(vmDir, "devvm-guest"),
@@ -46,6 +48,10 @@ chmod 0700 "$stage/devvm-guest"
 `)
 }
 
+func (d driver) runGuestLifecycle(verb string) error {
+	return d.incus("exec", d.name, "-T", "--", installedGuest, verb)
+}
+
 func (d driver) upgrade() error {
 	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "info", d.name); err != nil {
 		return err
@@ -63,17 +69,5 @@ func (d driver) upgrade() error {
 	}
 	// Setup skips tools already installed. Upgrade them in place, preserving the
 	// guest's installed Docker package family and the unprivileged Claude user.
-	return d.command(nil, d.stdout, d.stderr, d.incusPath, "exec", d.name, "-T", "--",
-		"bash", "-ceu", `
-packages=()
-for pkg in docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker.io; do
-  if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" = installed ]; then
-    packages+=("$pkg")
-  fi
-done
-if [ "${#packages[@]}" -gt 0 ]; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "${packages[@]}"
-fi
-su - dev -s /bin/bash -c 'exec "$HOME/.local/bin/claude" update'
-`)
+	return d.runGuestLifecycle("upgrade")
 }

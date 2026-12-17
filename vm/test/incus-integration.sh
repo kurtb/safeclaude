@@ -14,8 +14,9 @@ project=$(mktemp -d)
 cd "$project"
 git init -q
 git remote add origin https://github.com/kurtb/safeclaude.git
-# Use the same project identity as the installed command.
-name=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "")
+hash=$(printf '%s' "$(pwd -P)" | sha1sum)
+slug=$(basename "$project" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+name="devvm-$slug-${hash:0:8}"
 net=dvmp-${name##*-}
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Test project already exists" >&2; exit 1
@@ -80,6 +81,10 @@ GUEST
 if [[ $mode == vm ]]; then
   incus exec "$name" -- bash -c '! command -v docker >/dev/null'
   devvm upgrade
+  incus exec "$name" -- test -x /usr/local/bin/devvm-guest
+  incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
+  incus exec "$name" -- test -L /usr/local/bin/gh-auth-setup
+  devvm upgrade
   incus exec "$name" -T -- bash -se <<'GUEST'
 # The bridge can cache answers, but a guest must not reuse a cached alias.
 resolvectl query -t A download.docker.com
@@ -91,6 +96,25 @@ GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
+  "$root/vm/test/editor-test.sh" "$name"
+  marker=/root/devvm-restore-test
+  assert_restore_marker() {
+    printf '%s\n' "$1" | incus exec "$name" -T -- cmp - "$marker"
+  }
+  write_restore_marker() {
+    printf '%s\n' "$1" | incus exec "$name" -T -- tee "$marker" >/dev/null
+    # A running disk-only snapshot cannot capture unflushed guest writes.
+    incus exec "$name" -T -- sync -f "$marker"
+    assert_restore_marker "$1"
+  }
+  write_restore_marker 'before snapshot'
+  devvm snapshot restore-check
+  write_restore_marker 'after snapshot'
+  devvm restore restore-check
+  assert_restore_marker 'before snapshot'
+  [[ $(incus config device get "$name" eth0 network) == "$net" ]]
+  incus exec "$name" -T -- rm "$marker"
+  incus snapshot delete "$name" restore-check
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
     "$root/vm/test/guest-tools-live.sh" "$name"
   fi
@@ -133,7 +157,8 @@ if [[ $mode == vm ]]; then
   for clone in {1..5}; do
     (
       label="$name-$clone"
-      guest=$(source /usr/local/lib/devvm/devvm.sh && _devvm_name "$label")
+      hash=$(printf '%s' "name:$label" | sha1sum)
+      guest="devvm-$label-${hash:0:8}"
       trap 'devvm rm --name "$label"' EXIT
       SECONDS=0
       devvm up --name "$label" </dev/null

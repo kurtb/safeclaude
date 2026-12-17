@@ -241,12 +241,24 @@ func (d driver) restore(label string) error {
 	if err := d.waitAgent(); err != nil {
 		return err
 	}
-	return d.incus("exec", d.name, "-T", "--", "sh", "-c", `
-state=$(timeout 120 systemctl is-system-running --wait)
-case "$state" in running|degraded) exit 0 ;; esac
-echo "guest boot did not finish after restore (state: ${state:-unknown})" >&2
-exit 1
-`)
+	return d.waitRestoredBoot()
+}
+
+func (d driver) waitRestoredBoot() error {
+	state, err := d.output("exec", d.name, "-T", "--", "timeout", "120", "systemctl", "is-system-running", "--wait")
+	if cause := context.Cause(d.ctx); cause != nil {
+		return cause
+	}
+	// systemctl returns a nonzero status for "degraded", which is still booted.
+	var exit *exec.ExitError
+	if (state == "running" && err == nil) ||
+		(state == "degraded" && errors.As(err, &exit) && exit.ExitCode() == 1) {
+		return nil
+	}
+	if state == "" {
+		state = "unknown"
+	}
+	return fmt.Errorf("guest boot did not finish after restore (state: %s)", state)
 }
 
 func (d driver) clone() error {
@@ -285,8 +297,12 @@ func (d driver) clone() error {
 		return nil
 	}
 	fmt.Fprintf(d.stdout, "Cloning into the guest (%s) ...\n", dir)
-	if err := d.incus("exec", d.name, "--user", uid, "--group", gid, "--env", "HOME=/home/dev", "--cwd", "/home/dev", "--",
-		"sh", "-c", `mkdir -p "$1" && GIT_TERMINAL_PROMPT=0 git clone -- "$2" "$3"`, "_", "/home/dev/workspace", repo, dir); err != nil {
+	args := []string{"exec", d.name, "--user", uid, "--group", gid, "--env", "HOME=/home/dev", "--cwd", "/home/dev"}
+	err = d.incus(append(args, "--", "mkdir", "-p", "/home/dev/workspace")...)
+	if err == nil {
+		err = d.incus(append(args, "--env", "GIT_TERMINAL_PROMPT=0", "--", "git", "clone", "--", repo, dir)...)
+	}
+	if err != nil {
 		fmt.Fprintf(d.stderr, "clone skipped (private repo?). In the VM: gh auth login --with-token && gh auth setup-git && git clone %s\n", repo)
 	}
 	return context.Cause(d.ctx)

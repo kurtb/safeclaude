@@ -147,9 +147,70 @@ esac`)
 	if err := d.clone(); err != nil {
 		t.Fatal(err)
 	}
-	want := "_ /home/dev/workspace https://host.test/org/project.git /home/dev/workspace/project"
+	prefix := "exec " + testVM + " --user 501 --group 502 --env HOME=/home/dev --cwd /home/dev"
+	want := prefix + " -- mkdir -p /home/dev/workspace\n" +
+		prefix + " --env GIT_TERMINAL_PROMPT=0 -- git clone -- https://host.test/org/project.git /home/dev/workspace/project\n"
 	if calls := log(); !strings.Contains(calls, want) || strings.Contains(calls, "example-password") {
 		t.Errorf("Incus calls = %q, want %q without userinfo", calls, want)
+	}
+}
+
+func TestCloneSkipsGitWhenWorkspaceCreationFails(t *testing.T) {
+	path, log := stubIncus(t, `
+case "$*" in
+  *'-- id -u dev') echo 501 ;;
+  *'-- id -g dev') echo 502 ;;
+  *) exit 1 ;;
+esac`)
+	var stderr bytes.Buffer
+	d := driver{ctx: t.Context(), incusPath: path, name: testVM,
+		repo: "https://host.test/org/project", stdout: io.Discard, stderr: &stderr}
+	if err := d.clone(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log(), "git clone") || !strings.Contains(stderr.String(), "clone skipped") {
+		t.Fatalf("calls: %q; stderr: %q", log(), stderr.String())
+	}
+}
+
+func TestWaitRestoredBoot(t *testing.T) {
+	for _, tt := range []struct {
+		name, script, failure string
+	}{
+		{"running", "echo running", ""},
+		{"degraded", "echo degraded; exit 1", ""},
+		{"not booted", "echo starting; exit 124", "state: starting"},
+		{"no state", "exit 124", "state: unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path, log := stubIncus(t, tt.script)
+			d := driver{ctx: t.Context(), incusPath: path, name: testVM, stdout: io.Discard, stderr: io.Discard}
+			err := d.waitRestoredBoot()
+			if (tt.failure == "" && err != nil) ||
+				(tt.failure != "" && (err == nil || !strings.Contains(err.Error(), tt.failure))) {
+				t.Fatalf("waitRestoredBoot() = %v; want %q", err, tt.failure)
+			}
+			want := "exec " + testVM + " -T -- timeout 120 systemctl is-system-running --wait\n"
+			if got := log(); got != want {
+				t.Fatalf("Incus calls = %q; want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestGuestLifecycleUsesInstalledBinary(t *testing.T) {
+	path, log := stubIncus(t, "exit 17")
+	d := driver{ctx: t.Context(), incusPath: path, name: testVM, stdout: io.Discard, stderr: io.Discard}
+	for _, verb := range []string{"upgrade", "sanitize-image"} {
+		var exit *exec.ExitError
+		if err := d.runGuestLifecycle(verb); !errors.As(err, &exit) || exit.ExitCode() != 17 {
+			t.Fatalf("%s error = %v; want exit 17", verb, err)
+		}
+	}
+	want := "exec " + testVM + " -T -- /usr/local/bin/devvm-guest upgrade\n" +
+		"exec " + testVM + " -T -- /usr/local/bin/devvm-guest sanitize-image\n"
+	if got := log(); got != want {
+		t.Fatalf("Incus calls = %q; want %q", got, want)
 	}
 }
 

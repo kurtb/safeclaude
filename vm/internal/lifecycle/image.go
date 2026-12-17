@@ -255,7 +255,7 @@ func (d driver) provisionAndPublish(net, old string, payload *os.File) error {
 	if err := d.installGuestBase(payload); err != nil {
 		return err
 	}
-	if err := d.incus("exec", d.name, "-T", "--", "bash", "-ceu", sanitizeImage); err != nil {
+	if err := d.runGuestLifecycle("sanitize-image"); err != nil {
 		return err
 	}
 	if err := d.incus("stop", d.name, "--timeout", "120"); err != nil {
@@ -302,17 +302,3 @@ func (d driver) publishBaseImage(old string) error {
 	fmt.Fprintf(d.stdout, "New project VMs will use %s (%s).\n", baseAlias, fingerprint)
 	return nil
 }
-
-// These operations run inside the builder, which has no project disk or host
-// filesystem mounted. Incus's agent certificates live on its config drive.
-const sanitizeImage = `
-systemctl stop docker.socket docker.service containerd.service systemd-random-seed.service
-rm -rf /var/lib/docker /var/lib/containerd
-rm -f /etc/docker/key.json /var/lib/dbus/machine-id /var/lib/systemd/random-seed /etc/ssh/ssh_host_*
-rm -f /root/.bash_history /home/dev/.bash_history
-apt-get clean
-rm -rf /var/lib/apt/lists/*
-cloud-init clean --logs --seed --machine-id
-sync
-fstrim --quiet-unsupported /
-`

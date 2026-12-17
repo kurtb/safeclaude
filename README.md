@@ -4,21 +4,23 @@ SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. The `dev
 
 ## Install
 
-For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. Run as your normal user:
+For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. For your first install, [verify the downloaded installer](#verify-a-release) with your installed GitHub CLI before running it as your normal user.
+
+The existing shortcut still works if you trust GitHub and HTTPS to deliver `install.sh`. It does **not** independently authenticate the script before Bash starts:
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-Rerun the same command to upgrade the host. The script resolves the latest stable tag and its commit, then checks the downloaded archive's SHA-256 checksum and signed build provenance. Only then does it use sudo to install host packages, the system-wide CLI, and firewall and proxy services. A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources.
+The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo. A fixed shell bridge copies the already verified executable into root-owned staging and rechecks its digest before running it there; Go checks the staged archive again before unpacking and installing it. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
 
-The pipe still trusts GitHub and HTTPS for the installer script itself. To verify the script before executing it, see [Verify a release](#verify-a-release). For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
+A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
 Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundle includes a native `devvm list` helper for each architecture. No Go toolchain is needed on the host. A checkout install uses the shell implementation. The native helper requires Incus to be found through an absolute directory in `PATH`.
+The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
@@ -33,12 +35,17 @@ tag=vX.Y.Z   # the release you downloaded
 asset=install.sh  # or devvm.tar.gz for a specific version
 (
   set -eo pipefail
+  gh_config=$(mktemp -d)
+  trap 'rm -rf -- "$gh_config"' EXIT
   ref=refs/tags/$tag
-  commit=$(git ls-remote --exit-code https://github.com/kurtb/safeclaude.git "$ref" "$ref^{}" |
+  commit=$(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+    git ls-remote --exit-code https://github.com/kurtb/safeclaude.git "$ref" "$ref^{}" |
     awk -v ref="$ref" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 }
                       END { print (peeled ? peeled : tag) }')
   [[ $commit =~ ^[a-f0-9]{40}$ ]]
-  gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
+  env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+    GH_CONFIG_DIR="$gh_config" GH_PROMPT_DISABLED=1 \
+    gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
     --repo kurtb/safeclaude --source-ref refs/heads/main \
     --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
     --deny-self-hosted-runners

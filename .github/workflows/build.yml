@@ -32,7 +32,7 @@ jobs:
       - name: Check Go CLI
         working-directory: vm
         run: |
-          test -z "$(gofmt -l cmd)"
+          test -z "$(gofmt -l cmd internal)"
           go test ./...
           go vet ./...
       - name: Build and install release bundle
