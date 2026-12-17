@@ -133,8 +133,27 @@ echo "One project cannot take every proxy connection"
 cap="$(sed -n 's/.*sc0_conn_cur gt \([0-9][0-9]*\).*/\1/p' /etc/devvm/haproxy.cfg | head -n1)"
 [ -n "$cap" ] || { echo "no per-project cap (sc0_conn_cur gt N) in /etc/devvm/haproxy.cfg" >&2; exit 1; }
 held="$(mktemp -d)"
-g python3 -c 'import os,socket,sys,time
+g python3 -c 'import csv,ipaddress,os,re,socket,sys,time
 cap,d=int(sys.argv[1]),sys.argv[2]
+key=ipaddress.IPv4Network(sys.argv[3],strict=False).network_address
+def snapshot(phase):
+  try:
+    with socket.socket(socket.AF_UNIX) as stats:
+      stats.settimeout(0.25)
+      stats.connect("/run/devvm-proxy-applied/usage.sock")
+      stats.sendall(f"show stat;show table devvm_per_project key {key}\n".encode())
+      stats.shutdown(socket.SHUT_WR)
+      with stats.makefile() as stream: reply=stream.read()
+    row=next(row for row in csv.DictReader(reply.removeprefix("# ").splitlines())
+             if row["pxname"]=="devvm_https" and row["svname"]=="FRONTEND")
+    count=re.search(r"\bconn_cur=(\d+)",reply)
+    print(phase,"elapsed",round(time.monotonic()-start,3),
+          "conn_cur",count[1] if count else 0,
+          "dcon",row["dcon"],"dreq",row["dreq"],file=sys.stderr)
+  except (OSError,KeyError,StopIteration) as exc:
+    print(phase,"quota counter unavailable:",repr(exc),file=sys.stderr)
+start=time.monotonic()
+snapshot("before")
 conns=[socket.create_connection(("1.2.3.4",443),timeout=3) for _ in range(cap+1)]
 for s in conns: s.setblocking(False)
 def is_open(s):
@@ -142,10 +161,12 @@ def is_open(s):
   except BlockingIOError: return True
   except OSError: return False
 time.sleep(1)
+snapshot("first")
 open(d+"/first","w").write(str(sum(map(is_open,conns))))
 end=time.monotonic()+15
 while not os.path.exists(d+"/done") and time.monotonic()<end: time.sleep(0.05)
-open(d+"/held","w").write(str(sum(map(is_open,conns))))' "$cap" "$held" 2>/dev/null & holder=$!
+snapshot("held")
+open(d+"/held","w").write(str(sum(map(is_open,conns))))' "$cap" "$held" "${RIG_SUBNET:-10.99.0.0/24}" 2>"$held/counters" & holder=$!
 for _ in $(seq 100); do [ -e "$held/first" ] && break; sleep 0.1; done
 other="$("$RIG" run2 curl --cacert /run/devvm-rig/cert -sS -o /dev/null --max-time 3 -w '%{http_code}' \
   --resolve allowed.test:443:1.2.3.4 https://allowed.test/ 2>/dev/null)"
@@ -156,6 +177,7 @@ if [ "${other:-000}" = 200 ]; then ok "another project still connects while the 
 else bad "another project while the first is at its cap" "expected HTTP 200, got ${other:-000}"; fi
 if [ "$(cat "$held/held" 2>/dev/null)" = "$cap" ]; then ok "the capped project's connections stayed open throughout"
 else bad "the capped project's connections stayed open" "$(cat "$held/held" 2>/dev/null || echo '?')/$cap open; the check above may prove nothing"; fi
+cat "$held/counters"
 rm -rf "$held"; sleep 1
 expect "the first project connects again once it drops them"   200 https://allowed.test/
 
