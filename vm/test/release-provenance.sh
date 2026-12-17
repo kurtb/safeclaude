@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline Git and attestation verification fixture. The fake bundle contains
-# the signed commit and archive checksum on separate lines.
+# the signed commit followed by one sha256sum line per subject.
 set -euo pipefail
 if [[ ${0##*/} == gh && $* == --version ]]; then
   echo "gh version ${TEST_GH_VERSION:-2.72.0}"
@@ -17,12 +17,11 @@ case "${0##*/}" in
     ;;
   gh)
     [[ ! -v GH_TOKEN && ! -v GITHUB_TOKEN && ! -v GH_ENTERPRISE_TOKEN && ! -v GITHUB_ENTERPRISE_TOKEN ]]
-    {
-      read -r commit
-      read -r checksum
-    } < release-provenance.json
-    [[ $* == "attestation verify devvm.tar.gz --hostname github.com --bundle release-provenance.json --repo $repo --source-ref refs/heads/main --source-digest $commit --signer-workflow $repo/.github/workflows/release.yml --deny-self-hosted-runners" ]]
-    [[ $(sha256sum devvm.tar.gz) == "$checksum" ]]
+    read -r commit < release-provenance.json
+    subject=$3
+    case "$subject" in devvm.tar.gz|devvm-release-linux-amd64|devvm-release-linux-arm64) ;; *) exit 1 ;; esac
+    [[ $* == "attestation verify $subject --hostname github.com --bundle release-provenance.json --repo $repo --source-ref refs/heads/main --source-digest $commit --signer-workflow $repo/.github/workflows/release.yml --deny-self-hosted-runners" ]]
+    grep -Fxq -- "$(sha256sum "$subject")" release-provenance.json
     ;;
   *) exit 1 ;;
 esac
