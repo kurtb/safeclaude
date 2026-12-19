@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,6 +63,14 @@ esac
 				t.Fatalf("nextTag = %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestPackagerEntrypoint(t *testing.T) {
+	cmd := exec.Command("go", "build", "-o", os.DevNull, packager)
+	cmd.Dir = "../.."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build packager: %v\n%s", err, out)
 	}
 }
 

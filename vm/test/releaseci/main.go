@@ -15,6 +15,7 @@ import (
 	"strings"
 )
 
+const packager = "./test/package-vm"
 const bundle = "release-provenance.json"
 
 var subjects = []string{"install.sh", "devvm.tar.gz", "devvm-release-linux-amd64", "devvm-release-linux-arm64"}
@@ -117,11 +118,15 @@ func nextTag(override, bump string) (string, error) {
 }
 
 func build(dir string) error {
+	outputPath := os.Getenv("GITHUB_OUTPUT")
+	if outputPath == "" {
+		return errors.New("missing GITHUB_OUTPUT")
+	}
 	tag, err := nextTag(os.Getenv("OVERRIDE"), os.Getenv("BUMP"))
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("go", "run", "./test/package-vm", dir)
+	cmd := exec.Command("go", "run", packager, dir)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("package VM: %w", err)
@@ -129,7 +134,7 @@ func build(dir string) error {
 	if err := checkArchive(dir); err != nil {
 		return err
 	}
-	output, err := os.OpenFile(os.Getenv("GITHUB_OUTPUT"), os.O_WRONLY|os.O_APPEND, 0)
+	output, err := os.OpenFile(outputPath, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		return err
 	}
@@ -151,6 +156,7 @@ func checkArchive(dir string) error {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
+	// Require exactly the archive entry, not a valid digest for a different file.
 	if string(manifest) != fmt.Sprintf("%x  devvm.tar.gz\n", h.Sum(nil)) {
 		return errors.New("invalid checksum for devvm.tar.gz")
 	}
@@ -169,7 +175,11 @@ func gh(dir string, args ...string) error {
 }
 
 func verify(dir, repo, sha string) error {
-	data, err := os.ReadFile(os.Getenv("BUNDLE_PATH"))
+	path := os.Getenv("BUNDLE_PATH")
+	if path == "" {
+		return errors.New("missing BUNDLE_PATH")
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
