@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -10,15 +11,22 @@ import (
 )
 
 func TestGuestAliases(t *testing.T) {
+	if got := guestArgs(nil); len(got) != 0 {
+		t.Fatalf("empty invocation: %q", got)
+	}
 	args := []string{"two words", "", "*", "--flag", "a\nb"}
 	if got := guestArgs(append([]string{guestBin}, args...)); !slices.Equal(got, args) {
 		t.Fatalf("canonical invocation changed arguments: %q", got)
 	}
-	for name, command := range map[string]string{
+	commands := map[string]string{
 		"guest-setup.sh": "setup", "guest-tools.sh": "tools",
 		"guest-cloud-tools.sh": "cloud-tools", "guest-personal.sh": "personal",
 		"gh-auth-setup": "gh-auth-setup",
-	} {
+	}
+	if len(commands) != len(guestAliases) {
+		t.Fatal("update guest alias test cases")
+	}
+	for name, command := range commands {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "with spaces", name)
@@ -27,13 +35,12 @@ func TestGuestAliases(t *testing.T) {
 				t.Fatalf("native args = %q, want %q", got, want)
 			}
 
-			// Redirect the fixed guest path only in the test copy.
-			stub := filepath.Join(dir, "devvm-guest")
-			script := read(t, filepath.Join("../..", name))
-			if strings.Count(script, guestBin) != 2 {
-				t.Fatal("expected a check and an exec of the installed guest binary")
+			if read(t, filepath.Join("../..", name)) != fmt.Sprintf(adapter, guestBin, command) {
+				t.Fatal("stale adapter; run go generate ./cmd/devvm-guest from vm/")
 			}
-			put(t, path, strings.ReplaceAll(script, guestBin, "'"+stub+"'"), 0755)
+			// Point both the executable check and exec at the stub.
+			stub := filepath.Join(dir, "devvm-guest")
+			put(t, path, fmt.Sprintf(adapter, "'"+stub+"'", command), 0755)
 			out, err := exec.Command(path).CombinedOutput()
 			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 ||
 				string(out) != "Guest tooling is not installed. Run devvm upgrade from the project on the host.\n" {
