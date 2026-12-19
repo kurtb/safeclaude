@@ -187,7 +187,7 @@ func (d driver) hasDevUser() bool {
 }
 
 // bareWorkspace preserves the old root clone layout on guests without dev.
-// A missing workspace or failed probe must not prevent opening a shell.
+// A missing workspace or unavailable GNU find must not prevent opening a shell.
 func (d driver) bareWorkspace() string {
 	const root = "/root/workspace"
 	ctx, cancel := context.WithCancel(d.ctx)
@@ -199,12 +199,12 @@ func (d driver) bareWorkspace() string {
 		return ""
 	}
 	// One Linux filename plus NUL; don't buffer an untrusted guest listing.
-	const max = 256
-	data, err := io.ReadAll(io.LimitReader(pipe, max+1))
-	if err != nil || len(data) > max {
+	const maxRecord = 256
+	data, err := io.ReadAll(io.LimitReader(pipe, maxRecord+1))
+	if err != nil || len(data) > maxRecord {
 		cancel()
 	}
-	if waitErr := cmd.Wait(); waitErr != nil || err != nil || len(data) > max {
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil || len(data) > maxRecord {
 		return ""
 	}
 	name, ok := strings.CutSuffix(string(data), "\x00")

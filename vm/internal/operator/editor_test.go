@@ -207,8 +207,8 @@ fi
 test "$1 $2 $3 $4" = 'exec -T devvm-demo-12345678 --'
 shift 4
 case "$1 $2 $3" in
-    'test ! -e'|'test ! -L') test "$#" = 4; exec test ! "$3" "$TEST_ROOT$4" ;;
-    'test -f '*) test "$#" = 3; exec test -f "$TEST_ROOT$3" ;;
+    'test ! -e'|'test ! -L') test "$#" = 8; exec test ! "$3" "$TEST_ROOT$4" "$5" "$6" "$7" "$TEST_ROOT$8" ;;
+    'test -f '*) test "$#" = 7; exec test -f "$TEST_ROOT$3" "$4" "$5" "$6" "$TEST_ROOT$7" ;;
     'id -u dev') echo 1000 ;;
     'id -g dev') echo 1001 ;;
     *) if [ "$1" = cat ] && [ "$2" = -- ] && [ "$3" = "$TEST_ODD" ]; then exec cat -- "$TEST_ROOT$3"; fi

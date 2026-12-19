@@ -17,7 +17,7 @@ case "$*" in
   *'-T -- find '*) printf 'only repo\0'; exit 0 ;;
   *'--cwd /root/workspace/only repo -- bash -l')
     printf '%s\n' "$$"; cat; exit 17 ;;
-  *'-- test -f /source'|*'-- test ! -L /source') exit 0 ;;
+  *'-- test -f /source -a ! -L /source') exit 0 ;;
   *'-- cat -- /source') printf 'partial'; exec sleep 60 ;;
 esac
 exit 88
