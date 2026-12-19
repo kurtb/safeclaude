@@ -86,11 +86,6 @@ case "$1" in
     test)
         [ "$2 $3" = '-x /usr/local/bin/devvm-guest' ] || exit 23
         [ "${TEST_GUEST_CLI:-}" = yes ] ;;
-    bash)
-        [ "${TEST_BASH_BASELINE:-}" = yes ]
-        [ "$2 $3" = '-s --' ] && [ "$4" = "$TEST_PUB" ] || exit 23
-        grep -Fq 'ssh_host_ed25519_key'
-        printf '%s\n' "$TEST_HOST_KEY" ;;
     mkdir)
         [ "$2 $3 $4" = '-m 0700 --' ] && [ -z "$(cat)" ]
         case "$5" in /usr/local/lib/devvm-helper-*) ;; *) exit 23 ;; esac
@@ -116,22 +111,27 @@ case "$1" in
 esac
 `, 0o700)
 
-	old := exec.CommandContext(t.Context(), "../../drivers/incus-editor.sh", "ssh-config", "devvm-demo-12345678", "../..")
-	old.Env = append(os.Environ(), "TEST_BASH_BASELINE=yes")
-	first, err := old.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Bash ssh-config: %v: %s", err, first)
-	}
-	// Start Go with no pin or identity and compare both legacy and upgraded guests.
-	if err := os.RemoveAll(state); err != nil {
-		t.Fatal(err)
-	}
+	const wantConfig = `Host devvm-demo-12345678
+    User dev
+    ProxyCommand incus exec -T devvm-demo-12345678 -- /usr/sbin/sshd -i -f /etc/ssh/devvm_sshd_config
+    IdentityFile ~/.ssh/devvm/devvm-demo-12345678/identity
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    ForwardX11 no
+    PreferredAuthentications publickey
+    HostKeyAlias devvm-demo-12345678
+    UserKnownHostsFile ~/.ssh/devvm/devvm-demo-12345678/known_hosts
+    GlobalKnownHostsFile none
+    StrictHostKeyChecking yes
+    UpdateHostKeys no
+`
 	for _, version := range []string{"legacy", "upgraded"} {
 		t.Run(version, func(t *testing.T) {
 			t.Setenv("TEST_GUEST_CLI", map[string]string{"upgraded": "yes"}[version])
 			got, stderr, err := run(t, "ssh-config")
-			if err != nil || stderr != "" || got != string(first) {
-				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, first)
+			if err != nil || stderr != "" || got != wantConfig {
+				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, wantConfig)
 			}
 			if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staged helper not cleaned: %v", err)
@@ -215,7 +215,7 @@ case "$1 $2 $3" in
     'id -g dev') echo 1001 ;;
     *) case "$1 $2 $3" in
         'cat -- /eight bytes') printf '12345678' ;;
-        'cat -- /nine bytes') printf '123456789' ;;
+        'cat -- /nine bytes') printf '123\00056789' ;;
         'cat -- /read-error') printf '123'; exit 19 ;;
         'cat -- /stream') exec cat /dev/zero ;;
         *) exit 23 ;;
@@ -229,12 +229,17 @@ func TestCopyPull(t *testing.T) {
 		name, max, guest, size, wantErr string
 	}{
 		{name: "at cap", max: "8", guest: "/eight bytes", size: "12345678"},
-		{name: "default cap", guest: "/nine bytes", size: "123456789"},
+		{name: "default cap", guest: "/nine bytes", size: "123\x0056789"},
 		{name: "over cap", max: "8", guest: "/nine bytes", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
 		{name: "continuous input", max: "8", guest: "/stream", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
 		{name: "read error", max: "8", guest: "/read-error", wantErr: "pull failed; no host file was written"},
 		{name: "missing file", max: "8", guest: "/missing", wantErr: "pull requires a regular guest file"},
-		{name: "invalid cap", max: "0", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "zero cap", max: "0", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "negative cap", max: "-1", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "unit suffix cap", max: "1GiB", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "space prefixed cap", max: " 16", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "hex cap", max: "0x10", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "19 digit cap", max: "1234567890123456789", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DEVVM_CP_MAX", tc.max)

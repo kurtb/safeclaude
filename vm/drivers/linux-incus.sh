@@ -458,11 +458,6 @@ case "$verb" in
         exit 1
       '
     fi ;;
-  doctor) need
-    # shellcheck source=/dev/null
-    source "$VMDIR/lib/doctor.sh"
-    cmd_doctor "$name" ;;
-  ssh-config|cp) exec "$VMDIR/drivers/incus-editor.sh" "$verb" "$name" "$VMDIR" "${@:5}" ;;
   stop)   need; incus stop "$name" ;;
   rm)     need; remove_project ;;
   clean)  need; exec /usr/bin/python3 -IB "$VMDIR/lib/clean.py" "${@:5}" ;;

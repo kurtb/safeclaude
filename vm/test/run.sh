@@ -13,10 +13,12 @@ bash "$vm/../ci/test-release-scan.sh"
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
-python3 -B "$vm/test/host-vscode-settings-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
-"$vm/test/guest-doctor-test.sh"
-"$vm/test/editor-cp-test.sh"
+command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
+(
+  cd "$vm"
+  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -timeout=60s -count=1 ./internal/guestdoctor ./internal/operator
+)
 "$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '
@@ -35,12 +37,12 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
   echo "Static checks passed. SKIP namespace tests (run sudo vm/test/run.sh)."
   exit 0
 fi
-command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the namespace tests" >&2; exit 1; }
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
 cp -R "$vm"/{lib,host} "$runtime/"
 (
   cd "$vm"
+  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -c -mod=readonly -o "$runtime/operator.test" ./internal/operator
   GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
 )
 bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
@@ -241,7 +243,13 @@ mv /run/extras "$extra"
 mv /run/good-base "$base"
 echo invalid-directive >> /usr/local/lib/devvm/haproxy.cfg
 apply_must_fail 'generated proxy config is invalid'
-"$vm/test/driver-test.sh" "$vm" "$scratch/bin" "$cli"
+install -m 0755 "$vm/test/testdata/incus" "$scratch/bin/incus"
+cat > /usr/local/lib/devvm/host-egress.sh <<'EGRESS'
+#!/bin/sh
+echo 'apply installed egress' >> /run/incus-calls
+test ! -f /run/fail-apply
+EGRESS
+DEVVM_TEST_CLI="$cli" "${cli%/*}/operator.test" -test.run '^TestDriverNamespace$' -test.timeout 2m
 ISOLATED
 if [[ ${1-} == --rig ]]; then
   sudo "$vm/test/egress-test.sh" --down "$runtime/devvm-host-network"
