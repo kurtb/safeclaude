@@ -108,6 +108,13 @@ func TestInstalledLoginTools(t *testing.T) {
 	if !checkLoginTools(t.Context(), &stderr, "/usr/local/bin/devvm-guest") {
 		t.Fatalf("login: %s", &stderr)
 	}
+	if err := os.WriteFile(filepath.Join(bin, "su"), []byte("#!/bin/sh\nexit 126\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if checkLoginTools(t.Context(), &stderr, "/usr/local/bin/devvm-guest") || !strings.Contains(stderr.String(), "exit status 126") {
+		t.Fatalf("missing login diagnostics: %s", &stderr)
+	}
+	stderr.Reset()
 	for _, tool := range []string{"git", "gh", "curl", "jq", "docker", "claude"} {
 		if err := os.WriteFile(filepath.Join(bin, tool), nil, 0755); err != nil {
 			t.Fatal(err)

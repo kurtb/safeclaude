@@ -100,7 +100,14 @@ func checkLoginTools(ctx context.Context, stderr io.Writer, self string) bool {
 	if self == devlogin.GuestBin {
 		cmd := exec.CommandContext(ctx, "su", devlogin.Args(self, "check-login-tools")...)
 		cmd.Stderr = stderr
-		return cmd.Run() == nil
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				fmt.Fprintf(stderr, "check dev login tools: %v\n", err)
+			}
+			return false
+		}
+		return true
 	}
 	// On older guests the host stages doctor in a root-only directory.
 	// Keep lookup inside dev's shell rather than exposing the staged binary.

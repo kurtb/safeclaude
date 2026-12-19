@@ -93,9 +93,11 @@ if [[ -n $guest ]]; then
   grep -Fq 'doctor [DOMAIN ...]' "$work/out"
   expect 1 "$guest" doctor
   grep -Fq 'guest doctor requires at least one allowlisted domain' "$work/err"
+  # The user helpers reject root before starting a download or update.
   if (( EUID != 0 )); then
     printf '#!/bin/sh\necho ready\nexec sleep 60\n' > "$work/bin/curl"
     chmod +x "$work/bin/curl"
+    mkdir -p "$work/.local/bin"
     HOME="$work" TMPDIR="$work" python3 -B - "$guest" <<'END'
 import os
 import pathlib
@@ -103,17 +105,21 @@ import signal
 import subprocess
 import sys
 
-for sig in (signal.SIGINT, signal.SIGTERM):
-    with subprocess.Popen([sys.argv[1], "install-claude"], stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE) as child:
-        try:
-            assert child.stdout.readline() == b"ready\n"
-            child.send_signal(sig)
-            assert child.wait(timeout=5) == 130, child.stderr.read()
-            assert not list(pathlib.Path(os.environ["TMPDIR"]).glob("devvm-claude-*"))
-        finally:
-            if child.poll() is None:
-                child.kill()
+for action in ("install-claude", "update-claude"):
+    if action == "update-claude":
+        home = pathlib.Path(os.environ["HOME"])
+        (home / "bin/curl").replace(home / ".local/bin/claude")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with subprocess.Popen([sys.argv[1], action], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                assert child.stdout.readline() == b"ready\n"
+                child.send_signal(sig)
+                assert child.wait(timeout=5) == 130, child.stderr.read()
+                assert not list(pathlib.Path(os.environ["TMPDIR"]).glob("devvm-claude-*"))
+            finally:
+                if child.poll() is None:
+                    child.kill()
 END
   fi
 fi

@@ -42,8 +42,9 @@ func main() {
 	stop := func() {}
 	if len(args) > 0 {
 		switch args[0] {
-		case "install-claude":
-			// su forwards an interrupted setup to its child as SIGTERM.
+		case "install-claude", "update-claude":
+			// su forwards an interrupt as SIGTERM. Treat both as the
+			// same cancellation (exit 130) in these internal helpers.
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		case "setup", "tools", "cloud-tools", "personal":
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
