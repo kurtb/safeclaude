@@ -99,6 +99,11 @@ func TestScrubOrigin(t *testing.T) {
 		input, want string
 		scrubbed    bool
 	}{
+		{"https://alice:dummy-secret@example.invalid", "https://example.invalid", true},
+		{"https://alice:dummy-secret@example.invalid?x=1", "https://example.invalid?x=1", true},
+		{"https://alice:dummy-secret@example.invalid?q=@other.invalid/app.git", "https://example.invalid?q=@other.invalid/app.git", true},
+		{"https://dummy-secret@example.invalid/acme/app.git", "https://example.invalid/acme/app.git", true},
+		{"https://example.invalid/acme/app.git", "https://example.invalid/acme/app.git", false},
 		{"https://user:dummy@example.invalid/owner/repo", "https://example.invalid/owner/repo", true},
 		{"HTTP://dummy@example.invalid?x=@other.invalid", "HTTP://example.invalid?x=@other.invalid", true},
 		{"https://a:b@c@example.invalid:8443/path", "https://example.invalid:8443/path", true},
