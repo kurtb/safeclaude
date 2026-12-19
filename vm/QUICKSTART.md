@@ -49,7 +49,7 @@ Release installs ship the Go host and guest binaries without requiring Go on the
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
-If an upgrade is interrupted, reinstall the verified bundle instead of copying the launcher or individual binaries by hand.
+The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
 
 ## Phase 2 — boot a project VM
 

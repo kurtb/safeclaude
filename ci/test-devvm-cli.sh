@@ -3,6 +3,7 @@
 set -euo pipefail
 host=${1:?expected host CLI}
 guest=${2-}
+adapter=${3-}
 vm=$(cd "$(dirname "$0")/../vm" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -51,7 +52,22 @@ grep -Fq 'usage: devvm cp push' "$work/err"
 test ! -e "$work/trace"
 expect 42 "$host" stop --name 'Mixed Case! 42'
 hash=$(printf '%s' 'name:Mixed Case! 42' | sha1sum)
-printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" | cmp - "$work/trace"
+printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" >"$work/expected"
+cmp "$work/expected" "$work/trace"
+if [[ -n $adapter ]]; then
+  : > "$work/trace"
+  expect 42 "$adapter" stop --name 'Mixed Case! 42'
+  cmp "$work/expected" "$work/trace"
+  : > "$work/trace"
+  # shellcheck disable=SC2016 # The sourced function must return to this shell.
+  expect 42 bash -c 'source "$1" || exit; shift; devvm "$@"; rc=$?; echo returned; exit "$rc"' _ "$adapter" stop --name 'Mixed Case! 42'
+  grep -Fxq returned "$work/out"
+  cmp "$work/expected" "$work/trace"
+fi
+: > "$work/trace"
+ln -s "$host" "$work/alias"
+expect 1 "$work/alias" stats
+grep -Fxq '<project>' "$work/trace"
 : > "$work/trace"
 printf '#!/bin/sh\nexit 88\n' > git
 chmod +x git
