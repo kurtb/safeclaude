@@ -78,7 +78,7 @@ jobs:
             echo "Tag already exists: $next"; exit 1
           fi
 
-          ci/package-vm.sh "$RUNNER_TEMP"
+          go run -C vm ./test/package-vm "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           sha256sum -c devvm.tar.gz.sha256
           echo "tag=$next" >> "$GITHUB_OUTPUT"
