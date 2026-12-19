@@ -8,8 +8,8 @@ while IFS= read -r -d '' script; do
     '#!'*bash*|'#!'*'/sh') shellcheck --severity=warning "$script" ;;
   esac
 done < <(find "$vm" -type f -print0)
-shellcheck "$vm"/../ci/{release-scan,test-release-scan}.sh
-bash "$vm/../ci/test-release-scan.sh"
+command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
+GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
@@ -35,7 +35,6 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
   echo "Static checks passed. SKIP namespace tests (run sudo vm/test/run.sh)."
   exit 0
 fi
-command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the namespace tests" >&2; exit 1; }
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
 cp -R "$vm"/{lib,host} "$runtime/"
