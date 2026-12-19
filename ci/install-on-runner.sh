@@ -56,6 +56,10 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       cmp "$bundle/$name" "$installed/$name"
     done
+    for name in guest-{setup,tools,cloud-tools,personal}.sh gh-auth-setup; do
+      test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+      cmp "devvm/$name" "$installed/$name"
+    done
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       cmp "devvm/host/$name" "$installed/$name"

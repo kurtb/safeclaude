@@ -254,6 +254,11 @@ needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
 
 The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+It recognizes the five legacy names by executable basename. Guest setup installs
+only the helper and its `gh-auth-setup` symlink, not a host login. The release
+and host runtime retain standalone shell adapters for explicit interpreter
+calls. After changing the Go alias table, run `go generate ./cmd/devvm-guest`
+from `vm/` and commit the updated adapters.
 To run the offline personal and login parity tests against it, run from `vm/`:
 
 ```sh
