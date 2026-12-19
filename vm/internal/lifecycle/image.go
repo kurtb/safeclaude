@@ -106,7 +106,7 @@ func (d driver) createIfAbsent(net string) error {
 }
 
 func (d driver) rebuildImage() error {
-	ctx, stop := imageBuildContext(d.ctx)
+	ctx, stop := operationContext(d.ctx, "image build")
 	defer stop()
 	d.ctx = ctx
 
@@ -150,20 +150,25 @@ func (d driver) rebuildImage() error {
 	return d.buildOnBridge(net, pool, old, payload)
 }
 
-type interruptedBuild struct{ signal syscall.Signal }
+type interruptedOperation struct {
+	operation string
+	signal    syscall.Signal
+}
 
-func (e interruptedBuild) Error() string { return "image build interrupted: " + e.signal.String() }
+func (e interruptedOperation) Error() string {
+	return e.operation + " interrupted: " + e.signal.String()
+}
 
-func (e interruptedBuild) ExitCode() int { return 128 + int(e.signal) }
+func (e interruptedOperation) ExitCode() int { return 128 + int(e.signal) }
 
-func imageBuildContext(parent context.Context) (context.Context, func()) {
+func operationContext(parent context.Context, operation string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(parent)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		select {
 		case sig := <-signals:
-			cancel(interruptedBuild{sig.(syscall.Signal)})
+			cancel(interruptedOperation{operation, sig.(syscall.Signal)})
 		case <-ctx.Done():
 		}
 	}()
@@ -187,7 +192,7 @@ func (d driver) buildOnBridge(net, pool, old string, payload *os.File) error {
 }
 
 func (d driver) withBuilder(net, raw, pool string, build func() error) (result error) {
-	if err := d.createBuilderResource(d.projectNetworkArgs(net, raw)...); err != nil {
+	if err := d.createResource(20*time.Minute, d.projectNetworkArgs(net, raw)...); err != nil {
 		return err
 	}
 	var vmCreated bool
@@ -203,7 +208,7 @@ func (d driver) withBuilder(net, raw, pool string, build func() error) (result e
 	}()
 
 	// Use the pool, not the default profile: no host devices or cloud-init data.
-	if err := d.createBuilderResource("init", ubuntuImage, d.name, "--vm", "--no-profiles",
+	if err := d.createResource(20*time.Minute, "init", ubuntuImage, d.name, "--vm", "--no-profiles",
 		"--storage", pool, "--network", net, "-d", "root,size="+baseDisk,
 		"-c", "limits.cpu=2", "-c", "limits.memory=3GiB", "-c", "boot.autostart=false"); err != nil {
 		return err
@@ -215,14 +220,14 @@ func (d driver) withBuilder(net, raw, pool string, build func() error) (result e
 	return build()
 }
 
-func (d driver) createBuilderResource(args ...string) error {
+func (d driver) createResource(timeout time.Duration, args ...string) error {
 	if cause := context.Cause(d.ctx); cause != nil {
 		return cause
 	}
 	// Once Incus receives a create request, wait for the result so cleanup knows
 	// what succeeded. Neither a CLI cancellation nor a terminal signal to the
 	// CLI's process group should orphan that operation.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d.incusPath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

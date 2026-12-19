@@ -1,12 +1,15 @@
 package lifecycle
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 const installedGuest = "/usr/local/bin/devvm-guest"
@@ -35,17 +38,28 @@ func openGuestBinary(vmDir string) (*os.File, error) {
 	return nil, errors.New("missing devvm-guest; install the matching SafeClaude release or build the guest binary from this checkout")
 }
 
-func (d driver) installGuestBase(payload *os.File) error {
-	// Stage only the distribution executable, never the host environment or auth.
-	return d.command(payload, d.stdout, d.stderr, d.incusPath, "exec", d.name, "-T", "--",
-		"bash", "-ceu", `
-stage=$(mktemp -d)
-cleanup() { rm -rf -- "$stage"; }
-trap cleanup EXIT
-cat > "$stage/devvm-guest"
-chmod 0700 "$stage/devvm-guest"
-"$stage/devvm-guest" setup
-`)
+func (d driver) installGuestBase(payload *os.File) (err error) {
+	// Choose the path on the host; never use guest output to construct a path.
+	dir := "/usr/local/lib/devvm-setup-" + rand.Text()
+	if err := d.createResource(30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
+		return fmt.Errorf("create guest setup directory: %w", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 10*time.Second)
+		defer cancel()
+		d.ctx = ctx
+		if cleanupErr := d.incus("exec", d.name, "-T", "--", "rm", "-rf", "--", dir); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove guest setup directory: %w", cleanupErr))
+		}
+	}()
+
+	// Push the already-open distribution executable, not a re-opened path or caller stdin.
+	binary := dir + "/devvm-guest"
+	if err := d.command(payload, io.Discard, d.stderr, d.incusPath, "file", "push",
+		"--mode", "0700", "--uid", "0", "--gid", "0", "--", "-", d.name+binary); err != nil {
+		return fmt.Errorf("stage guest setup binary: %w", err)
+	}
+	return d.incus("exec", d.name, "-T", "--", binary, "setup")
 }
 
 func (d driver) runGuestLifecycle(verb string) error {
@@ -64,6 +78,9 @@ func (d driver) upgrade() error {
 	if _, err := d.start(false); err != nil {
 		return err
 	}
+	ctx, stop := operationContext(d.ctx, "guest upgrade")
+	defer stop()
+	d.ctx = ctx
 	if err := d.installGuestBase(payload); err != nil {
 		return err
 	}
