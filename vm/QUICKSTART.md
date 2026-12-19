@@ -123,7 +123,7 @@ If a release install is interrupted or the network helper is missing, rerun the
 verified installer before starting guests. Release installs require root-owned
 policy files, not symlinks or group/world-writable files. If the firewall unit
 rejects the saved policy, keep guests stopped, fix the permissions on
-`/etc/devvm`, and run `sudo /usr/local/lib/devvm/host-firewall.sh` to regenerate
+`/etc/devvm`, and run `sudo /usr/local/lib/devvm/devvm-host-network firewall` to regenerate
 the policy before retrying the firewall service and Incus.
 
 ### Proxy connection limits

@@ -22,8 +22,6 @@ const (
 
 var binaries = []string{"devvm-host-network", "devvm-guest", "devvm"}
 
-var networkShims = []string{"host-egress.sh", "host-firewall.sh"}
-
 type asset struct {
 	source, dest, mode string
 }
@@ -77,11 +75,6 @@ func (i *installer) installRuntime() error {
 			return fmt.Errorf("installer binary is not an executable file: %s", path)
 		}
 	}
-	for _, name := range networkShims {
-		if _, err := os.Stat(filepath.Join(i.src, "host", name)); err != nil {
-			return fmt.Errorf("check host network shim %s: %w", name, err)
-		}
-	}
 	if err := i.checkHAProxy(); err != nil {
 		return err
 	}
@@ -95,8 +88,9 @@ func (i *installer) installRuntime() error {
 			return err
 		}
 	}
-	for _, name := range networkShims {
-		if err := i.installFile(filepath.Join(i.src, "host", name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
+	// Keep old systemd units and drivers usable across daemon-reload.
+	for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
+		if err := i.installFile(filepath.Join(i.binDir, "devvm-host-network"), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
 			return err
 		}
 	}
