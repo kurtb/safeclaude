@@ -28,11 +28,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm/go.mod
+          cache: false
       - name: Scan the release commit with Devin Security
         env:
           DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID || secrets.DEVIN_ORG_ID }}
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
-        run: bash ci/release-scan.sh
+        run: go run -C vm ./test/release-scan
 
   release:
     needs: security-scan

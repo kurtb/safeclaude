@@ -8,8 +8,7 @@ while IFS= read -r -d '' script; do
     '#!'*bash*|'#!'*'/sh') shellcheck --severity=warning "$script" ;;
   esac
 done < <(find "$vm" -type f -print0)
-shellcheck "$vm"/../ci/{release-scan,test-release-scan}.sh
-bash "$vm/../ci/test-release-scan.sh"
+go test -C "$vm" ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
