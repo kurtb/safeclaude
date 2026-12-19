@@ -99,7 +99,7 @@ doctor to compare its base allowlist against the installed one.
 HELP
 }
 
-# The origin URL test supplies a recording driver.
+# test/origin-url-test.sh supplies a recording driver.
 _devvm_driver() { echo "expected a test driver" >&2; return 1; }
 
 # `devvm allow` — this host's own additions to the egress allowlist.

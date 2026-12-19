@@ -160,6 +160,8 @@ func scrubOrigin(origin string) (string, bool) {
 	return scheme + rest[at+1:], true
 }
 
+// driverPath returns an empty path and true for native Linux dispatch.
+// Other supported platforms use the returned external driver path.
 func driverPath(dir string) (string, bool, error) {
 	var driver string
 	switch runtime.GOOS {
