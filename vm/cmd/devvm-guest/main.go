@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kurtb/safeclaude/vm/internal/devlogin"
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 )
 
@@ -21,7 +22,7 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
-const guestBin = "/usr/local/bin/devvm-guest"
+const guestBin = devlogin.GuestBin
 
 type guest struct {
 	ctx         context.Context
@@ -41,7 +42,7 @@ func main() {
 	stop := func() {}
 	if len(args) > 0 {
 		switch args[0] {
-		case "setup", "tools", "cloud-tools", "personal":
+		case "setup", "install-claude", "tools", "cloud-tools", "personal":
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		}
 	}
@@ -87,6 +88,10 @@ func (g *guest) dispatch(args []string) error {
 		return nil
 	case "setup":
 		return g.setup()
+	case "install-claude":
+		return g.installClaude()
+	case "update-claude":
+		return g.updateClaude()
 	case "upgrade":
 		return g.upgrade()
 	case "sanitize-image":
@@ -104,6 +109,8 @@ func (g *guest) dispatch(args []string) error {
 			return usageError("usage: devvm-guest editor-setup PUBLIC_KEY")
 		}
 		return g.editorSetup(args[1])
+	case "check-login-tools":
+		return guestdoctor.CheckTools(g.errOut)
 	case "doctor":
 		return guestdoctor.Run(g.ctx, args[1:], g.out, g.errOut)
 	default:

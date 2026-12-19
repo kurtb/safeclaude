@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/kurtb/safeclaude/vm/internal/devlogin"
 )
 
 //go:embed workspace-profile.sh
@@ -84,23 +86,13 @@ func (g *guest) setup() error {
 	}
 
 	g.step("Claude Code (for dev)")
-	const claude = "/home/dev/.local/bin/claude"
-	if !executable(claude) {
-		// The constant login-shell command is the privilege transition for the upstream installer.
-		const installClaude = "set -o pipefail; curl -fsSL --retry 3 https://claude.ai/install.sh | bash"
-		if err := g.run("su", "-", "dev", "-s", "/bin/bash", "-c", installClaude); err != nil {
-			return err
-		}
-	} else {
-		fmt.Fprintln(g.out, "already installed")
-	}
-	if !executable(claude) {
-		return errors.New("Claude Code did not install (/home/dev/.local/bin/claude is missing); fix the cause above and re-run setup")
+	if err := g.run("su", devlogin.Args(guestBin, "install-claude")...); err != nil {
+		return err
 	}
 
 	g.step("Done")
 	dockerVersion, _ := g.output("docker", "--version")
-	claudeVersion, _ := g.output("su", "-", "dev", "-s", "/bin/bash", "-c", "claude --version")
+	claudeVersion, _ := g.output("su", devlogin.Args("claude", "--version")...)
 	fmt.Fprintf(g.out, "docker: %s\nclaude: %s\n", dockerVersion, claudeVersion)
 	fmt.Fprintln(g.out, "Next: exit, re-enter with 'devvm shell' (now logs in as dev), then: gh-auth-setup; claude login")
 	return nil
@@ -185,4 +177,46 @@ func cleanupDir(path string, retErr *error) {
 	if err := os.RemoveAll(path); err != nil {
 		*retErr = errors.Join(*retErr, err)
 	}
+}
+
+func (g *guest) claudePath() (string, error) {
+	if g.euid == 0 || !filepath.IsAbs(g.home) {
+		return "", errors.New("Claude Code requires an unprivileged login with an absolute HOME")
+	}
+	return filepath.Join(g.home, ".local/bin/claude"), nil
+}
+
+func (g *guest) updateClaude() error {
+	path, err := g.claudePath()
+	if err != nil {
+		return err
+	}
+	return g.run(path, "update")
+}
+
+func (g *guest) installClaude() (retErr error) {
+	path, err := g.claudePath()
+	if err != nil {
+		return err
+	}
+	if executable(path) {
+		fmt.Fprintln(g.out, "already installed")
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "devvm-claude-")
+	if err != nil {
+		return err
+	}
+	defer cleanupDir(dir, &retErr)
+	installer := filepath.Join(dir, "install.sh")
+	if err := g.run("curl", "-fsSL", "--retry", "3", "-o", installer, "--", "https://claude.ai/install.sh"); err != nil {
+		return err
+	}
+	if err := g.run("bash", installer); err != nil {
+		return err
+	}
+	if !executable(path) {
+		return fmt.Errorf("Claude Code did not install (%s is missing); fix the cause above and re-run setup", path)
+	}
+	return nil
 }
