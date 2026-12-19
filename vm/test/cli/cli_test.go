@@ -33,7 +33,8 @@ func TestMain(m *testing.M) {
 	case "incus":
 		os.Exit(incus(os.Args[1:]))
 	case "sudo":
-		if slices.Equal(os.Args[1:], []string{"/usr/local/lib/devvm/host-egress.sh"}) {
+		if slices.Equal(os.Args[1:], []string{"/usr/local/lib/devvm/host-egress.sh"}) ||
+			slices.Equal(os.Args[1:], []string{"/usr/local/lib/devvm/devvm-host-network", "apply"}) {
 			os.Exit(0)
 		}
 		os.Exit(99)
