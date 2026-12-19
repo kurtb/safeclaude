@@ -49,7 +49,9 @@ Release installs ship the Go host and guest binaries without requiring Go on the
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. In a checkout this runs the system Python preflight directly, without Go or sudo. A release uses its bundled CLI; if binaries are missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
-If an upgrade is interrupted, reinstall the verified bundle instead of copying the launcher or individual binaries by hand.
+The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
+
+**Rolling back to v1.4.0:** Its installer refuses all launcher symlinks. Have the verified older bundle ready first. Check that `readlink /usr/local/bin/devvm` prints exactly `../lib/devvm/devvm`. Only then run `sudo unlink /usr/local/bin/devvm` and reinstall the older bundle. The command will be unavailable until installation completes.
 
 ## Phase 2 — boot a project VM
 
@@ -69,12 +71,16 @@ If the host crashes during a build, look for a leftover `dvmbase-build-*` VM in 
 
 The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
 
-Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. Exit it and run the installed guest setup from the host:
+Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. If `/root/workspace` contains exactly one non-hidden directory, the shell starts there. Exit it and run guest setup from the host:
 
 ```bash
 devvm upgrade
 devvm
 ```
+
+Both `devvm upgrade` and `devvm rebuild-image` copy only the matching
+`devvm-guest` executable into a temporary, root-only guest directory for
+setup. Neither requires a previously installed guest helper or host mount.
 
 `devvm upgrade` runs in the foreground and is safe to re-run. It disables
 caching in the guest's `systemd-resolved` so cached aliases cannot outlive their
@@ -166,10 +172,15 @@ claude --dangerously-skip-permissions  # fine here: egress is capped on the host
 You are `dev`, not root (Claude's skip-permissions mode and minikube's docker
 driver both refuse root), with `docker` access and passwordless `sudo`.
 
-`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code.
+`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code. Claude Code installs and updates as `dev` under `~/.local/bin`. If the installer download fails, fix the connection and rerun `devvm upgrade`; the guest will not run a partial download.
 It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
-exit and run `devvm upgrade` from the project's host checkout. Run the optional
-toolbox as `dev` inside the guest (idempotent; re-run any time):
+exit and run `devvm upgrade` from the project's host checkout. The
+`guest-setup.sh`, `guest-tools.sh`, `guest-cloud-tools.sh`, `guest-personal.sh`
+and `gh-auth-setup` files in the distribution still work inside the guest,
+including with an explicit `sh` or `bash`. They require the installed guest
+binary; copying a script alone does not bootstrap a VM.
+
+Run the optional toolbox as `dev` inside the guest (idempotent; re-run any time):
 
 ```bash
 /usr/local/bin/devvm-guest tools          # everything
@@ -270,7 +281,7 @@ These values are defaults, not enforcement. While you're connected, VS Code appl
 
 Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line that reports only whether a host profile sets these defaults. It never fails on them, doesn't read guest settings, and can't tell which instance or profile a connection uses or which accounts are signed in. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
 
-For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
+For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a regular source file (not a symlink) and a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 
 On an older guest without `devvm-guest`, `devvm ssh-config` and `devvm doctor` use a temporary copy of the host-installed guest helper. They do not require `devvm upgrade` first if the guest already has its base setup.
 

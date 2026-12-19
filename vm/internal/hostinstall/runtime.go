@@ -14,10 +14,12 @@ import (
 )
 
 const (
-	runtimeDir = "/usr/local/lib/devvm"
-	launcher   = "/usr/local/bin/devvm"
-	proxyUnit  = "/etc/systemd/system/devvm-proxy.service"
-	squidConf  = "/etc/squid/conf.d/devvm.conf"
+	runtimeDir     = "/usr/local/lib/devvm"
+	launcher       = "/usr/local/bin/devvm"
+	launcherTarget = "../lib/devvm/devvm"
+	legacyLauncher = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
+	proxyUnit      = "/etc/systemd/system/devvm-proxy.service"
+	squidConf      = "/etc/squid/conf.d/devvm.conf"
 )
 
 var binaries = []string{"devvm-host-network", "devvm-guest", "devvm"}
@@ -63,8 +65,7 @@ func (i *installer) installRuntime() error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("check egress rig marker: %w", err)
 	}
-	launcherSource := filepath.Join(i.src, "host/devvm")
-	if err := checkLauncher(launcherSource, i.path(launcher)); err != nil {
+	if err := checkLauncher(i.path(launcher)); err != nil {
 		return err
 	}
 	for _, name := range networkShims {
@@ -100,7 +101,9 @@ func (i *installer) installRuntime() error {
 	if err := i.installServices(); err != nil {
 		return err
 	}
-	if err := i.installFile(launcherSource, i.path(launcher), "0755"); err != nil {
+	if err := publish(i.path(launcher), func(staged string) error {
+		return os.Symlink(launcherTarget, staged)
+	}); err != nil {
 		return err
 	}
 	for _, name := range []string{
@@ -129,7 +132,7 @@ func checkDir(path string, uid uint32) error {
 	return nil
 }
 
-func checkLauncher(src, dest string) error {
+func checkLauncher(dest string) error {
 	info, err := os.Lstat(dest)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -137,12 +140,21 @@ func checkLauncher(src, dest string) error {
 	if err != nil {
 		return fmt.Errorf("check existing devvm launcher: %w", err)
 	}
-	if info.Mode().IsRegular() {
-		same, err := sameFileContent(src, dest)
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(dest)
 		if err != nil {
-			return err
+			return fmt.Errorf("read devvm link: %w", err)
 		}
-		if same {
+		if target == launcherTarget {
+			return nil
+		}
+	case info.Mode().IsRegular() && info.Size() == int64(len(legacyLauncher)):
+		data, err := os.ReadFile(dest)
+		if err != nil {
+			return fmt.Errorf("read previous launcher: %w", err)
+		}
+		if string(data) == legacyLauncher {
 			return nil
 		}
 	}
