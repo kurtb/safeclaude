@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -63,11 +64,12 @@ class PackageTests(unittest.TestCase):
                              if target and index in [UBUNTU, ZABBLY] else "not a supported repository"):
             return preflight.check_package({"incus": pkg}, "incus", minimum="7.5.1")
 
-    def test_zabbly_key_matches_installer_pin(self):
-        installer = (Path(preflight.__file__).parent / "install-packages.sh").read_text()
-        self.assertRegex(installer, rf"==\s*{preflight.ZABBLY_KEY}\b")
+    def test_zabbly_source_matches_go_installer(self):
         native = Path(preflight.__file__).parents[1] / "internal" / "hostinstall" / "packages.go"
-        self.assertRegex(native.read_text(), rf'zabblyKey\s*=\s*"{preflight.ZABBLY_KEY}"')
+        installer = native.read_text()
+        self.assertRegex(installer, rf'zabblyKey\s*=\s*"{preflight.ZABBLY_KEY}"')
+        repository = re.escape(preflight.ZABBLY_REPOSITORY.removesuffix("/"))
+        self.assertRegex(installer, rf'zabblyURL\s*=\s*"{repository}"')
 
     def test_unconfigured_package(self):
         with self.assertRaisesRegex(ValueError, "incomplete dpkg installation"):

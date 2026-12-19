@@ -164,6 +164,7 @@ func TestRuntimeInstall(t *testing.T) {
 			const launcherData = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
+				f.create(f.path(runtimeDir+"/drivers/linux-incus.sh"), "old driver", 0o755)
 				f.create(f.path(runtimeDir+"/devvm-list"), "old list binary", 0o755)
 				for _, name := range []string{"guest-doctor.sh", "guest-editor-setup.sh"} {
 					f.create(f.path(runtimeDir+"/lib/"+name), "old guest script", 0o755)
@@ -224,7 +225,7 @@ func TestRuntimeInstall(t *testing.T) {
 				t.Fatalf("stable launcher = %q, err = %v", gotLauncher, err)
 			}
 			for _, name := range []string{
-				squidConf, runtimeDir + "/devvm-list",
+				squidConf, runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh",
 				runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
 			} {
 				if _, err := os.Lstat(f.path(name)); !errors.Is(err, fs.ErrNotExist) {

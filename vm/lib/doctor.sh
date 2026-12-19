@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by linux-incus.sh. All host checks are read-only. In particular,
+# Sourced by test/driver-test.sh. All host checks are read-only. In particular,
 # don't run apply_egress here: a repair would conceal the original failure.
 
 doctor_check() {
