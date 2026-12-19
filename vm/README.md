@@ -173,7 +173,17 @@ For a release or isolation milestone:
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 
-Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
+### Live guest checks
+
+Build the repository-only test command from the checkout with
+`go -C vm build -o "$HOME/devvm-live" ./test/live`.
+It is not part of the installer. Run as the project operator, with the installed
+`devvm` and Incus on PATH. Use full instance names from `devvm list` and **only
+disposable, running projects**:
+
+- From the project directory, run `$HOME/devvm-live editor VM_A` to test SSH setup, forwarding restrictions and file copies. This temporarily moves the guest helper.
+- Explicitly run `$HOME/devvm-live tools VM_A` to reset Claude settings, download tools twice and switch Node versions. The Incus integration suite only does this with `DEVVM_TEST_GUEST_TOOLS=1`.
+- Run `$HOME/devvm-live isolation VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
 
 ### Host setup (prerequisites)
 
