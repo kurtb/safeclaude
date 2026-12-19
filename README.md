@@ -18,7 +18,7 @@ A fresh host has no trusted native installer for sudo to run. Go sends the verif
 
 A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
-Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
+Running it again on the same release reapplies the host installation. The installer updates the firewall service and nftables hooks together, keeping the old command paths available during upgrades. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 

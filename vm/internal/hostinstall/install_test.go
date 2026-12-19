@@ -154,7 +154,6 @@ func TestRuntimeInstall(t *testing.T) {
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
-			f.copyBundleWithShims()
 			if err := os.MkdirAll(f.path("/etc/systemd/system"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -201,16 +200,16 @@ func TestRuntimeInstall(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
-				want, err := os.ReadFile(filepath.Join(f.src, "host", name))
+				want, err := os.ReadFile(filepath.Join(f.binDir, "devvm-host-network"))
 				if err != nil {
 					t.Fatal(err)
 				}
 				got, err := os.ReadFile(f.path(runtimeDir + "/" + name))
 				if err != nil || !bytes.Equal(got, want) {
-					t.Errorf("installed %s does not match the native shim: %q, %v", name, got, err)
+					t.Errorf("installed %s does not match the network binary: %q, %v", name, got, err)
 				}
 			}
-			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-firewall.sh"} {
+			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-egress.sh", runtimeDir + "/host-firewall.sh"} {
 				info, err := os.Stat(f.path(name))
 				if err != nil {
 					t.Fatal(err)
@@ -244,24 +243,6 @@ func TestRuntimeInstall(t *testing.T) {
 				t.Error("firewall unit not enabled")
 			}
 		})
-	}
-}
-
-func (f *fixture) copyBundleWithShims() {
-	f.t.Helper()
-	src := f.t.TempDir()
-	if err := os.CopyFS(src, os.DirFS(f.src)); err != nil {
-		f.t.Fatal(err)
-	}
-	f.src = src
-	// The host-network port supplies these assets at cutover.
-	for name, subcommand := range map[string]string{"host-egress.sh": "apply", "host-firewall.sh": "firewall"} {
-		path := filepath.Join(src, "host", name)
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			f.create(path, "#!/bin/sh\nexec /usr/local/lib/devvm/devvm-host-network "+subcommand+" \"$@\"\n", 0o644)
-		} else if err != nil {
-			f.t.Fatal(err)
-		}
 	}
 }
 
@@ -310,7 +291,6 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 
 func TestReinstallFromRuntimeDirectory(t *testing.T) {
 	f := newFixture(t)
-	f.copyBundleWithShims()
 	f.binDir = f.path(runtimeDir)
 	for _, name := range binaries {
 		f.create(filepath.Join(f.binDir, name), name, 0o755)

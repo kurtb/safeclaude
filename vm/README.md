@@ -190,8 +190,9 @@ Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs aft
    unsafe saved policy (for example, one owned by a non-root user) fails the
    required firewall unit and blocks Incus and the proxy from starting. With
    guests stopped and `/etc/devvm` root-owned and not writable by other users,
-   regenerate the policy with `sudo /usr/local/lib/devvm/host-firewall.sh` before
-   restarting the firewall unit, Incus and the proxy. The installer links
+   regenerate the policy with
+   `sudo /usr/local/lib/devvm/devvm-host-network firewall` before restarting
+   the firewall unit, Incus and the proxy. The installer links
    `/usr/local/bin/devvm` directly to the Go binary. Existing scripts can still
    execute or source `/usr/local/lib/devvm/devvm.sh` in Bash.
 2. Ensure your shell is in the `incus-admin` group (`newgrp incus-admin` or

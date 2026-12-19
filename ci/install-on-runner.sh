@@ -87,8 +87,14 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     done
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
-      cmp "devvm/host/$name" "$installed/$name"
-      grep -Fxq "exec $installed/devvm-host-network $(case $name in host-egress.sh) echo apply ;; *) echo firewall ;; esac) \"\$@\"" "$installed/$name"
+      test ! -L "$installed/$name"
+      cmp "$bundle/devvm-host-network" "$installed/$name"
+    done
+    systemctl show -p ExecStart --value devvm-firewall.service |
+      grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
+    for name in ExecStartPost ExecReload ExecStopPost; do
+      systemctl show -p "$name" --value nftables.service |
+        grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
     done
     test ! -e "$installed/devvm-list"
     test ! -e "$installed/drivers/linux-incus.sh"
