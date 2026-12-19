@@ -51,6 +51,8 @@ Use `./vm/install-host.sh --check` for a read-only check against local APT metad
 
 The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
 
+**Rolling back to v1.4.0:** Its installer refuses all launcher symlinks. Have the verified older bundle ready first. Check that `readlink /usr/local/bin/devvm` prints exactly `../lib/devvm/devvm`. Only then run `sudo unlink /usr/local/bin/devvm` and reinstall the older bundle. The command will be unavailable until installation completes.
+
 ## Phase 2 — boot a project VM
 
 ```bash
