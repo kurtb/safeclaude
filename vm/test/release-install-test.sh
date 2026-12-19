@@ -54,7 +54,9 @@ echo "$base/tag/v1.2.0" >latest
 expect_failure 'Unsigned releases cannot be installed'
 for version in v9.0.0 v9.0.1; do
   echo "$base/tag/$version" >latest
-  GH_TOKEN=unused-test-token "$installer"
+  # Both gh checks must ignore caller credentials, configuration and prompts.
+  GH_TOKEN=test GITHUB_TOKEN=test GH_ENTERPRISE_TOKEN=test GITHUB_ENTERPRISE_TOKEN=test \
+    GH_CONFIG_DIR=/unused GH_PROMPT_DISABLED=0 "$installer"
 done
 # The same saved installer applies the newest bundle and supports reinstallation.
 bash < "$installer"
@@ -85,6 +87,7 @@ expect_failure 'verifier provenance verification failed'
 printf 'invalid\trefs/tags/v9.0.1\n' >v9.0.1/refs
 expect_failure 'Could not resolve the commit'
 mv original-refs v9.0.1/refs
+TEST_CHANGE_AFTER_VERIFY=devvm.tar.gz expect_failure 'staged release archive checksum verification failed'
 echo bad >>v9.0.1/devvm.tar.gz
 expect_failure 'archive checksum verification failed'
 (cd v9.0.1 && sha256sum devvm.tar.gz >devvm.tar.gz.sha256)

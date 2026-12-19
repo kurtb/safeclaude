@@ -11,6 +11,7 @@ done < <(find "$vm" -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
+"/usr/bin/python3" -B "$vm/test/install-host-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
 python3 -B "$vm/test/host-vscode-settings-test.py"

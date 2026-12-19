@@ -66,16 +66,6 @@ func (i *installer) installRuntime() error {
 	if err := checkLauncher(i.path(launcher)); err != nil {
 		return err
 	}
-	for _, name := range binaries {
-		path := filepath.Join(i.binDir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			return fmt.Errorf("check installer binary %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-			return fmt.Errorf("installer binary is not an executable file: %s", path)
-		}
-	}
 	if err := i.checkHAProxy(); err != nil {
 		return err
 	}

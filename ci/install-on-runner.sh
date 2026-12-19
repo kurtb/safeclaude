@@ -38,6 +38,15 @@ tar -xzf devvm.tar.gz
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
+  sudo /usr/bin/python3 -IB "$ci/../vm/test/install-host-test.py"
+  status=0
+  ./devvm/install-host.sh --invalid 2>"$work/error" || status=$?
+  [[ $status == 2 ]]
+  grep -Fq 'usage: ./devvm/install-host.sh' "$work/error"
+  status=0
+  ./devvm/install-host.sh --skip-packages 2>"$work/error" || status=$?
+  [[ $status == 1 ]]
+  grep -Fq 'run as root: sudo ./devvm/install-host.sh' "$work/error"
   DEVVM_GUEST_BINARY="$bundle/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
 fi
 
@@ -49,8 +58,18 @@ sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.
 # root-owned parent paths for its privileged runtime.
 sudo chown root:root /usr/local /usr/local/lib /usr/local/bin
 sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
-# Exercise the piped entry point as the runner user, including real sudo.
-PATH="$work/bin:$PATH" bash < install.sh
+# Exercise the piped entry point with real sudo and without setup-go on PATH.
+ln -s /usr/bin/{awk,bash,cat,chmod,cp,dpkg,env,grep,mktemp,rm,sha256sum,sudo,timeout,uname} "$work/bin/"
+install_release() (
+  export PATH="$work/bin"
+  if command -v go; then echo "Unexpected Go toolchain on installer PATH" >&2; exit 1; fi
+  cat install.sh | bash
+  if compgen -G '/var/lib/devvm-verifier.*' || compgen -G '/var/lib/devvm-install.*'; then
+    echo "Release staging was not cleaned up" >&2
+    exit 1
+  fi
+)
+install_release
 sudo ./devvm/install-host.sh --check
 if [[ ${1-} == --check-cli-upgrade ]]; then
   check_cli_binary() {
@@ -106,7 +125,7 @@ LAUNCHER
   sudo install -m 0755 "$legacy/drivers/linux-incus.sh" "$installed/drivers/"
   sudo install -m 0755 "$legacy/lib/"host-{egress,firewall}.sh "$installed/"
   sudo install -m 0755 /usr/bin/false "$installed/devvm-list"
-  PATH="$work/bin:$PATH" bash < install.sh
+  install_release
   check_cli_binary "upgrade from the legacy layout"
   sudo ./devvm/install-host.sh --skip-packages
   check_cli_binary "release reinstall"
