@@ -39,7 +39,7 @@ sudo usermod -aG incus-admin "$USER"
 
 For the first install, follow [Verify a release](../README.md#verify-a-release) to download and authenticate `install.sh` before running it. Releases after v1.3.0 need Git and GitHub CLI 2.72.0 or later, but no GitHub account or sign-in.
 
-Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
+Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. Bash authenticates the native verifier before starting it. Go verifies the archive before requesting sudo; the sudo bridge runs only a digest-checked copy of the verifier in root-owned staging. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
 
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
@@ -47,7 +47,7 @@ Installation executes scripts from the distribution directory as root. Use a che
 
 Release installs ship the Go host and guest binaries without requiring Go on the host. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
-Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
+Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. In a checkout this runs the system Python preflight directly, without Go or sudo. A release uses its bundled CLI; if binaries are missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
 The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
 
@@ -129,8 +129,8 @@ If a release install is interrupted or the network helper is missing, rerun the
 verified installer before starting guests. Release installs require root-owned
 policy files, not symlinks or group/world-writable files. If the firewall unit
 rejects the saved policy, keep guests stopped, fix the permissions on
-`/etc/devvm`, and run `sudo /usr/local/lib/devvm/host-firewall.sh` to regenerate
-the policy before retrying the firewall service and Incus.
+`/etc/devvm`, and run `sudo /usr/local/lib/devvm/devvm-host-network firewall`
+to regenerate the policy before retrying the firewall service and Incus.
 
 ### Proxy connection limits
 

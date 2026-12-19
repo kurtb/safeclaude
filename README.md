@@ -12,15 +12,17 @@ The existing shortcut still works if you trust GitHub and HTTPS to deliver `inst
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo. A fixed shell bridge copies the already verified executable into root-owned staging and rechecks its digest before running it there; Go checks the staged archive again before unpacking and installing it. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
+The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo.
+
+A fresh host has no trusted native installer for sudo to run. Go sends the verifier bytes followed by the archive through a pipe. A fixed Bash bridge under sudo copies only the verifier into a private root-owned directory, rechecks its digest before execution, and removes the directory on exit. The staged Go verifier rechecks the remaining archive bytes before unpacking and installing them. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
 
 A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
-Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
+Running it again on the same release reapplies the host installation. The installer updates the firewall service and nftables hooks together, keeping the old command paths available during upgrades. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
+The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the binaries locally with the Go version in [vm/go.mod](vm/go.mod). An incomplete release never falls back to a checkout build. Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 

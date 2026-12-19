@@ -11,8 +11,7 @@ git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
 (
   cd "$stage/devvm"
   rm -rf -- test
-  rm -f -- drivers/incus-editor.sh lib/{doctor,guest-doctor,guest-editor-setup}.sh \
-    host/install-egress.sh
+  rm -f -- host/install-egress.sh
   touch .release-bundle
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"

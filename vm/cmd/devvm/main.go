@@ -279,7 +279,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 
 func run(dir string, args []string) int {
 	if len(args) > 0 && args[0] == "__install-host" {
-		return hostinstall.Run(args[1:], os.Stdout, os.Stderr)
+		return hostinstall.Run(dir, args[1:], os.Stdout, os.Stderr)
 	}
 	inv, err := parse(args)
 	if err != nil {
