@@ -100,14 +100,11 @@ HELP
 }
 
 _devvm_driver() {
-  case "$(uname -s)" in
-    Linux)
-      if grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null
-      then echo "$_DEVVM_HERE/drivers/windows-wsl2.sh"
-      else echo "$_DEVVM_HERE/drivers/linux-incus.sh"; fi ;;
-    Darwin) echo "$_DEVVM_HERE/drivers/darwin-lima.sh" ;;
-    *) echo "unsupported OS: $(uname -s)" >&2; return 1 ;;
-  esac
+  if [[ $(uname -s) != Linux ]] || grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null; then
+    echo "legacy CLI parity tests require native Linux" >&2
+    return 1
+  fi
+  echo "$_DEVVM_HERE/drivers/linux-incus.sh"
 }
 
 # `devvm allow` — this host's own additions to the egress allowlist.

@@ -14,8 +14,8 @@ that can be shared.
 | Shared (all OS) | Per-OS driver |
 |---|---|
 | `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
-| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
-| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | `drivers/windows-wsl2.sh` (stub) |
+| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | |
+| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | |
 | `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
 | `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
 | `cmd/devvm/` — CLI, OS detection and dispatch | |
@@ -23,6 +23,21 @@ that can be shared.
 ```
 devvm help
 ```
+
+### Unsupported hosts
+
+Only Linux with Incus is supported. The Go CLI handles help directly and
+refuses driver operations (including `allow --refresh`) on macOS and WSL2
+with status 2, without starting Incus. The former driver comments outlined
+two **unimplemented** designs:
+
+- **macOS (`darwin-lima`):** Lima with Virtualization.framework and vmnet
+  could expose a host interface for default-deny pf rules. This would need
+  a new allowlist resolver and verification that no user-mode NIC bypasses
+  filtering. The clone-only boundary rules out host project mounts.
+- **WSL2 (`windows-wsl2`):** Nested Incus would require systemd, nested
+  virtualization and `/dev/kvm`. Bridge filtering would run inside WSL2,
+  not at the outer Windows-managed network boundary.
 
 ## Boundary model (Linux driver)
 
