@@ -3,6 +3,10 @@
 - SafeClaude ships the Linux/Incus VM runtime in `vm/` and the host command is `devvm`. The Docker runner is retired. Docker inside the guest and the Incus system-container integration tests are intentional.
 - Keep `README.md` and the VM quickstart current when changing installation, runtime behavior or the release bundle.
 
+## CI scripts
+
+Keep short recipes that run existing commands in Bash. Use Go for substantial logic such as parsing structured results or recovering from partial failures. Let CI exercise the recipe directly. Test outcomes that matter (for example, reproducible release assets or a blocked release on scan failure), not the sequence of commands.
+
 ## Go host CLI
 
 Use the Go team's [Code Review Comments](https://go.dev/wiki/CodeReviewComments) and [Google Go Style Guide](https://google.github.io/styleguide/go/guide). [Effective Go](https://go.dev/doc/effective_go) is useful for language idioms, not current tooling.
