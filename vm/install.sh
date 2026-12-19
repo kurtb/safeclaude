@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Release asset. Keep the only entry point at EOF so an incomplete pipe cannot start an install.
+# A fresh host has no trusted devvm binary. Resolve the release and authenticate
+# the native verifier here; only then can Go take over the archive and install.
 
 main() (
   set -euo pipefail

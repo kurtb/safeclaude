@@ -12,7 +12,9 @@ The existing shortcut still works if you trust GitHub and HTTPS to deliver `inst
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo. A fixed shell bridge copies the already verified executable into root-owned staging and rechecks its digest before running it there; Go checks the staged archive again before unpacking and installing it. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
+The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo.
+
+A fresh host has no trusted native installer for sudo to run. Go sends the verifier bytes followed by the archive through a pipe. A fixed Bash bridge under sudo copies only the verifier into a private root-owned directory, rechecks its digest before execution, and removes the directory on exit. The staged Go verifier rechecks the remaining archive bytes before unpacking and installing them. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
 
 A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
