@@ -85,8 +85,7 @@ func incus(args []string) int {
 		switch {
 		case args[1] == "-T":
 			switch {
-			case slices.Equal(args[3:], []string{"--", "sh", "-c", `test -f "$1" && test ! -L "$1"`, "_", "/source"}),
-				slices.Equal(args[3:], []string{"--", "test", "-f", "/source", "-a", "!", "-L", "/source"}):
+			case slices.Equal(args[3:], []string{"--", "test", "-f", "/source", "-a", "!", "-L", "/source"}):
 				return 0
 			case slices.Equal(args[3:], []string{"--", "cat", "--", "/source"}):
 				fmt.Print("partial")
@@ -118,8 +117,7 @@ func bareShell(args []string) int {
 	case slices.Equal(args, []string{"-T", "--", "find", "-H", "/root/workspace", "-mindepth", "1", "-maxdepth", "1", "!", "-name", ".*", "-xtype", "d", "-printf", `%f\0`}):
 		fmt.Print("only repo\x00")
 		return 0
-	case slices.Equal(args, []string{"--cwd", "/root/workspace/only repo", "--", "bash", "-l"}),
-		slices.Equal(args, []string{"--", "bash", "-lc", `d=(/root/workspace/*/); [ ${#d[@]} -eq 1 ] && [ -d "${d[0]}" ] && cd "${d[0]}"; exec bash -l`}):
+	case slices.Equal(args, []string{"--cwd", "/root/workspace/only repo", "--", "bash", "-l"}):
 		fmt.Println(os.Getpid())
 		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
 			return 99

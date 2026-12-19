@@ -377,19 +377,7 @@ func (c cli) guestInterrupt(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("guest install and update require an unprivileged caller")
 	}
-	// Before the login helper port the guest rejects both internal commands.
-	_, err := os.Stat("../../internal/devlogin")
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
 	for _, action := range []string{"install-claude", "update-claude"} {
-		if os.IsNotExist(err) {
-			r := c.run(t, 2, c.guest, action)
-			if !strings.HasPrefix(r.stderr, "usage: devvm-guest") {
-				t.Fatal(r.stderr)
-			}
-			continue
-		}
 		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 			t.Run(action+"/"+sig.String(), func(t *testing.T) {
 				c.interruptHelper(t, action, sig)
