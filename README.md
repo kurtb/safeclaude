@@ -1,6 +1,6 @@
 # SafeClaude
 
-SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. The `devvm` command creates one Incus VM per project. Each guest has its own kernel and Git clone. The host enforces the DNS and web egress allowlist. Docker and minikube run inside the guest.
+SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. [macOS and WSL2 are unsupported](vm/README.md#unsupported-hosts). The `devvm` command creates one Incus VM per project. Each guest has its own kernel and Git clone. The host enforces the DNS and web egress allowlist. Docker and minikube run inside the guest.
 
 ## Install
 
@@ -12,15 +12,17 @@ The existing shortcut still works if you trust GitHub and HTTPS to deliver `inst
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo. A fixed shell bridge copies the already verified executable into root-owned staging and rechecks its digest before running it there; Go checks the staged archive again before unpacking and installing it. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
+The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo.
+
+A fresh host has no trusted native installer for sudo to run. Go sends the verifier bytes followed by the archive through a pipe. A fixed Bash bridge under sudo copies only the verifier into a private root-owned directory, rechecks its digest before execution, and removes the directory on exit. The staged Go verifier rechecks the remaining archive bytes before unpacking and installing them. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
 
 A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
-Running it again on the same release reapplies the host installation. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
+Running it again on the same release reapplies the host installation. The installer updates the firewall service and nftables hooks together, keeping the old command paths available during upgrades. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
+The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. Checkout installs build the binaries locally with the Go version in [vm/go.mod](vm/go.mod). An incomplete release never falls back to a checkout build. Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
@@ -73,7 +75,7 @@ The private image contains only the base tools and never comes from a project VM
 Fresh guests install Docker from Docker's signed APT repository at `download.docker.com`, already on the stock allowlist. No local allowlist changes are needed.
 Upgrade disables the guest's DNS cache so stale aliases don't trigger off-list lookups; DNS and egress are still enforced on the host.
 
-Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
+Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Guest setup installs Claude Code as `dev`, the same user you log in as. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 
 New VMs get 4 vCPUs and 8 GiB of RAM by default. Run `devvm stats` on the host to see [CPU and RAM allocations and usage](vm/README.md#vm-resource-usage) across SafeClaude VMs in the current local Incus project.
 

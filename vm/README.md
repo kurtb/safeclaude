@@ -14,8 +14,8 @@ that can be shared.
 | Shared (all OS) | Per-OS driver |
 |---|---|
 | `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
-| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `drivers/darwin-lima.sh` (stub) |
-| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | `drivers/windows-wsl2.sh` (stub) |
+| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | |
+| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | |
 | `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
 | `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
 | `cmd/devvm/` — CLI, OS detection and dispatch | |
@@ -23,6 +23,21 @@ that can be shared.
 ```
 devvm help
 ```
+
+### Unsupported hosts
+
+Only Linux with Incus is supported. The Go CLI handles help directly and
+refuses driver operations (including `allow --refresh`) on macOS and WSL2
+with status 2, without starting Incus. The former driver comments outlined
+two **unimplemented** designs:
+
+- **macOS (`darwin-lima`):** Lima with Virtualization.framework and vmnet
+  could expose a host interface for default-deny pf rules. This would need
+  a new allowlist resolver and verification that no user-mode NIC bypasses
+  filtering. The clone-only boundary rules out host project mounts.
+- **WSL2 (`windows-wsl2`):** Nested Incus would require systemd, nested
+  virtualization and `/dev/kvm`. Bridge filtering would run inside WSL2,
+  not at the outer Windows-managed network boundary.
 
 ## Boundary model (Linux driver)
 
@@ -147,7 +162,7 @@ differed from its own — which for round-robin names such as `github.com` was
 most of them. Neither can be configured away in Squid's intercept mode.
 
 **Validated in the local rig** ([`test/egress-rig.sh`](test/egress-rig.sh)): the
-shared `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
+rig-only `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
 namespace standing in for the guest. [`test/egress-test.sh`](test/egress-test.sh)
 uses local DNS, HTTP and TLS fixtures to check the policy, including:
 
@@ -160,9 +175,17 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 - SSH, other ports, host services and outside DNS are unreachable;
 - with the proxy stopped, nothing gets out.
 
-Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated checks build the CLI with the Go toolchain specified in `go.mod` and use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
+From `vm/`, run `go test -count=1 ./test/cli` for offline CLI contracts with stubbed Incus. On a disposable release runner with Go, add `-args -installed` to exercise the installed launcher, Bash adapter and guest binary, including the clone arguments after origin redaction.
+
+Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Offline release gate tests require the Go toolchain specified in `go.mod`. The full run also needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated checks build the CLI with the Go toolchain specified in `go.mod` and use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 
 To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
+
+To build the installer assets locally from the committed VM tree, run
+`go run -C vm ./test/package-vm "$PWD/dist"` from the repository root after
+creating `dist`. The builder itself runs from the working tree, so use a
+clean checkout of the release commit for release builds. It needs Git, GNU tar and the Go version in
+`vm/go.mod`; installing the resulting release needs no Go toolchain.
 
 For a release or isolation milestone:
 
@@ -173,7 +196,19 @@ For a release or isolation milestone:
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 
-Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
+### Live guest checks
+
+Build the repository-only test command from the checkout with
+`go -C vm build -o "$HOME/devvm-live" ./test/live`.
+It is not part of the installer. Run as the project operator, with the installed
+`devvm` and Incus on PATH. Use full instance names from `devvm list` and **only
+disposable, running projects**. For the integration runner under sudo, keep both
+commands on sudo’s PATH and pass the prebuilt command via
+`DEVVM_TEST_LIVE` as CI does, or provide Go on sudo’s PATH too:
+
+- From the project directory, run `$HOME/devvm-live editor VM_A` to test SSH setup, forwarding restrictions and file copies. This temporarily moves the guest helper.
+- Explicitly run `$HOME/devvm-live tools VM_A` to reset Claude settings, download tools twice and switch Node versions. The Incus integration suite only does this with `DEVVM_TEST_GUEST_TOOLS=1`.
+- Run `$HOME/devvm-live isolation VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
 
 ### Host setup (prerequisites)
 
@@ -190,8 +225,9 @@ Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs aft
    unsafe saved policy (for example, one owned by a non-root user) fails the
    required firewall unit and blocks Incus and the proxy from starting. With
    guests stopped and `/etc/devvm` root-owned and not writable by other users,
-   regenerate the policy with `sudo /usr/local/lib/devvm/host-firewall.sh` before
-   restarting the firewall unit, Incus and the proxy. The installer puts `devvm`
+   regenerate the policy with
+   `sudo /usr/local/lib/devvm/devvm-host-network firewall` before restarting
+   the firewall unit, Incus and the proxy. The installer puts `devvm`
    on PATH. Sourcing `devvm.sh` still defines the command in Bash, but is no longer
    necessary.
 2. Ensure your shell is in the `incus-admin` group (`newgrp incus-admin` or
@@ -243,7 +279,11 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 ## Guest toolbox
 
 `devvm-guest setup` (root) installs the minimum: git, `gh`, Docker, Claude
-Code and the `dev` user. `/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
+Code and the `dev` user. The Go helper downloads the upstream Claude installer
+and runs it only after a successful download, in a fresh `dev` login. Setup skips
+an existing executable; upgrade runs its updater as `dev`.
+
+`/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
 `yolo-*` aliases — in five groups (`base`, `node`, `mise`, `agents`, `git`).
@@ -254,6 +294,11 @@ needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
 
 The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+It recognizes the five legacy names by executable basename. Guest setup installs
+only the helper and its `gh-auth-setup` symlink, not a host login. The release
+and host runtime retain standalone shell adapters for explicit interpreter
+calls. After changing the Go alias table, run `go generate ./cmd/devvm-guest`
+from `vm/` and commit the updated adapters.
 To run the offline personal and login parity tests against it, run from `vm/`:
 
 ```sh

@@ -86,11 +86,6 @@ case "$1" in
     test)
         [ "$2 $3" = '-x /usr/local/bin/devvm-guest' ] || exit 23
         [ "${TEST_GUEST_CLI:-}" = yes ] ;;
-    bash)
-        [ "${TEST_BASH_BASELINE:-}" = yes ]
-        [ "$2 $3" = '-s --' ] && [ "$4" = "$TEST_PUB" ] || exit 23
-        grep -Fq 'ssh_host_ed25519_key'
-        printf '%s\n' "$TEST_HOST_KEY" ;;
     mkdir)
         [ "$2 $3 $4" = '-m 0700 --' ] && [ -z "$(cat)" ]
         case "$5" in /usr/local/lib/devvm-helper-*) ;; *) exit 23 ;; esac
@@ -116,22 +111,27 @@ case "$1" in
 esac
 `, 0o700)
 
-	old := exec.CommandContext(t.Context(), "../../drivers/incus-editor.sh", "ssh-config", "devvm-demo-12345678", "../..")
-	old.Env = append(os.Environ(), "TEST_BASH_BASELINE=yes")
-	first, err := old.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Bash ssh-config: %v: %s", err, first)
-	}
-	// Start Go with no pin or identity and compare both legacy and upgraded guests.
-	if err := os.RemoveAll(state); err != nil {
-		t.Fatal(err)
-	}
+	const wantConfig = `Host devvm-demo-12345678
+    User dev
+    ProxyCommand incus exec -T devvm-demo-12345678 -- /usr/sbin/sshd -i -f /etc/ssh/devvm_sshd_config
+    IdentityFile ~/.ssh/devvm/devvm-demo-12345678/identity
+    IdentitiesOnly yes
+    IdentityAgent none
+    ForwardAgent no
+    ForwardX11 no
+    PreferredAuthentications publickey
+    HostKeyAlias devvm-demo-12345678
+    UserKnownHostsFile ~/.ssh/devvm/devvm-demo-12345678/known_hosts
+    GlobalKnownHostsFile none
+    StrictHostKeyChecking yes
+    UpdateHostKeys no
+`
 	for _, version := range []string{"legacy", "upgraded"} {
 		t.Run(version, func(t *testing.T) {
 			t.Setenv("TEST_GUEST_CLI", map[string]string{"upgraded": "yes"}[version])
 			got, stderr, err := run(t, "ssh-config")
-			if err != nil || stderr != "" || got != string(first) {
-				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, first)
+			if err != nil || stderr != "" || got != wantConfig {
+				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, wantConfig)
 			}
 			if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staged helper not cleaned: %v", err)
@@ -207,15 +207,14 @@ fi
 test "$1 $2 $3 $4" = 'exec -T devvm-demo-12345678 --'
 shift 4
 case "$1 $2 $3" in
-    'sh -c test ! -e "$1" && test ! -L "$1"')
-        test "$4" = _ && test "$5" = '/has space' ;;
-    'sh -c test -f "$1" && test ! -L "$1"')
-        test "$4" = _ && test "${5#/}" != "$5" && test "$5" != /missing ;;
+    'test ! -e'|'test ! -L') test "$#" = 8; exec test ! "$3" "$TEST_ROOT$4" "$5" "$6" "$7" "$TEST_ROOT$8" ;;
+    'test -f '*) test "$#" = 7; exec test -f "$TEST_ROOT$3" "$4" "$5" "$6" "$TEST_ROOT$7" ;;
     'id -u dev') echo 1000 ;;
     'id -g dev') echo 1001 ;;
-    *) case "$1 $2 $3" in
+    *) if [ "$1" = cat ] && [ "$2" = -- ] && [ "$3" = "$TEST_ODD" ]; then exec cat -- "$TEST_ROOT$3"; fi
+       case "$1 $2 $3" in
         'cat -- /eight bytes') printf '12345678' ;;
-        'cat -- /nine bytes') printf '123456789' ;;
+        'cat -- /nine bytes') printf '123\00056789' ;;
         'cat -- /read-error') printf '123'; exit 19 ;;
         'cat -- /stream') exec cat /dev/zero ;;
         *) exit 23 ;;
@@ -223,18 +222,48 @@ case "$1 $2 $3" in
 esac
 `
 
-func TestCopyPull(t *testing.T) {
+const oddGuest = "/- $(false) ' *\nend"
+
+func setupCopy(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("TEST_ROOT", root)
+	t.Setenv("TEST_ODD", oddGuest)
+	for _, path := range []string{"/eight bytes", "/nine bytes", "/read-error", "/stream", oddGuest} {
+		put(t, root+path, "literal", 0600)
+	}
+	for link, target := range map[string]string{"/link": "eight bytes", "/dangling": "missing"} {
+		if err := os.Symlink(target, root+link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(root+"/dir", 0700); err != nil {
+		t.Fatal(err)
+	}
 	put(t, filepath.Join(mockPath(t), "incus"), copyIncus, 0o700)
+}
+
+func TestCopyPull(t *testing.T) {
+	setupCopy(t)
 	for _, tc := range []struct {
 		name, max, guest, size, wantErr string
 	}{
+		{name: "literal path", guest: oddGuest, size: "literal"},
+		{name: "symlink", guest: "/link", wantErr: "regular guest file"},
+		{name: "dangling", guest: "/dangling", wantErr: "regular guest file"},
+		{name: "directory", guest: "/dir", wantErr: "regular guest file"},
 		{name: "at cap", max: "8", guest: "/eight bytes", size: "12345678"},
-		{name: "default cap", guest: "/nine bytes", size: "123456789"},
+		{name: "default cap", guest: "/nine bytes", size: "123\x0056789"},
 		{name: "over cap", max: "8", guest: "/nine bytes", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
 		{name: "continuous input", max: "8", guest: "/stream", wantErr: "larger than DEVVM_CP_MAX (8 bytes)"},
 		{name: "read error", max: "8", guest: "/read-error", wantErr: "pull failed; no host file was written"},
 		{name: "missing file", max: "8", guest: "/missing", wantErr: "pull requires a regular guest file"},
-		{name: "invalid cap", max: "0", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "zero cap", max: "0", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "negative cap", max: "-1", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "unit suffix cap", max: "1GiB", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "space prefixed cap", max: " 16", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "hex cap", max: "0x10", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
+		{name: "19 digit cap", max: "1234567890123456789", guest: "/eight bytes", wantErr: "DEVVM_CP_MAX must be"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("DEVVM_CP_MAX", tc.max)
@@ -276,10 +305,17 @@ func TestCopyPull(t *testing.T) {
 }
 
 func TestCopyPush(t *testing.T) {
-	put(t, filepath.Join(mockPath(t), "incus"), copyIncus, 0o700)
+	setupCopy(t)
 	host := filepath.Join(t.TempDir(), "source file")
 	put(t, host, "data", 0o600)
 	t.Setenv("TEST_INPUT", host)
+	for _, path := range []string{"/link", "/dangling", "/dir", oddGuest} {
+		t.Run(path[1:], func(t *testing.T) {
+			if _, _, err := run(t, "cp", "push", host, path); err == nil || !strings.Contains(err.Error(), "new file") {
+				t.Fatalf("push to %q: %v", path, err)
+			}
+		})
+	}
 	if _, stderr, err := run(t, "cp", "push", host, "/has space"); err != nil {
 		t.Fatalf("push failed: %v; stderr = %q", err, stderr)
 	}

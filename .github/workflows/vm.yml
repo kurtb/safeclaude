@@ -72,5 +72,9 @@ jobs:
           GUEST: ${{ matrix.guest }}
           DEVVM_TEST_GUEST_TOOLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: |
-          if [[ $GUEST == vm ]]; then set -- --test-clean; fi
-          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" "$@"
+          if [[ $GUEST == vm ]]; then
+            set -- --test-clean
+            export DEVVM_TEST_LIVE="$RUNNER_TEMP/devvm-live"
+            go -C vm build -o "$DEVVM_TEST_LIVE" ./test/live
+          fi
+          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS,DEVVM_TEST_LIVE vm/test/incus-integration.sh "$GUEST" "$@"

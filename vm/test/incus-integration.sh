@@ -21,8 +21,10 @@ net=dvmp-${name##*-}
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Test project already exists" >&2; exit 1
 fi
+peer_label=
 cleanup() {
   if [[ $? != 0 ]]; then incus info "$name" --show-log >&2 || true; fi
+  if [[ -n $peer_label ]]; then devvm rm --name "$peer_label" || true; fi
   devvm rm
   rm -rf "$project"
 }
@@ -80,11 +82,17 @@ if timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/22'; then echo "SSH egress all
 GUEST
 if [[ $mode == vm ]]; then
   incus exec "$name" -- bash -c '! command -v docker >/dev/null'
+  assert_setup_clean() {
+    incus exec "$1" -T -- bash -ec '! compgen -G "/usr/local/lib/devvm-setup-*"'
+  }
+  incus exec "$name" -- test ! -e /usr/local/bin/devvm-guest
   devvm upgrade
+  assert_setup_clean "$name"
   incus exec "$name" -- test -x /usr/local/bin/devvm-guest
   incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
-  incus exec "$name" -- test -L /usr/local/bin/gh-auth-setup
+  [[ $(incus exec "$name" -T -- readlink /usr/local/bin/gh-auth-setup) == /usr/local/bin/devvm-guest ]]
   devvm upgrade
+  assert_setup_clean "$name"
   incus exec "$name" -T -- bash -se <<'GUEST'
 # The bridge can cache answers, but a guest must not reuse a cached alias.
 resolvectl query -t A download.docker.com
@@ -96,7 +104,12 @@ GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
-  "$root/vm/test/editor-test.sh" "$name"
+  live=${DEVVM_TEST_LIVE:-}
+  if [[ -z $live ]]; then
+    live="$project/devvm-live"
+    go -C "$root/vm" build -o "$live" ./test/live
+  fi
+  "$live" editor "$name"
   marker=/root/devvm-restore-test
   assert_restore_marker() {
     printf '%s\n' "$1" | incus exec "$name" -T -- cmp - "$marker"
@@ -116,7 +129,7 @@ GUEST
   incus exec "$name" -T -- rm "$marker"
   incus snapshot delete "$name" restore-check
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
-    "$root/vm/test/guest-tools-live.sh" "$name"
+    "$live" tools "$name"
   fi
 fi
 if [[ $mode == vm && ${2:-} == --test-clean ]]; then
@@ -154,6 +167,7 @@ if [[ $mode == vm ]]; then
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
   git remote remove origin
   # Measure consecutive fresh instances on the same runner, pool and image.
+  peer_label="$name-1"
   for clone in {1..5}; do
     (
       label="$name-$clone"
@@ -165,6 +179,7 @@ if [[ $mode == vm ]]; then
       [[ $(incus config get "$guest" volatile.base_image) == "$base" ]]
       [[ $(incus config device get "$guest" eth0 network) == "dvmp-${guest##*-}" ]]
       incus exec "$guest" -T -- timeout 60 bash -se >"$project/$clone.ids" <<'GUEST'
+if compgen -G "/usr/local/lib/devvm-setup-*"; then exit 1; fi
 su - dev -c 'git --version && gh --version && claude --version' >&2
 test -z "$(ls -A /home/dev/workspace)"
 test ! -e /home/dev/.config/gh/hosts.yml
@@ -178,7 +193,18 @@ sha256sum /run/incus_agent/agent.crt | cut -d' ' -f1
 while ! docker info --format '{{.ID}}' 2>/dev/null; do sleep 1; done
 GUEST
       echo "Prepared $clone project VM usable in $SECONDS seconds (no repository clone)."
+      # Keep the first disposable clone for a two-project isolation check.
+      if [[ $clone == 1 ]]; then
+        echo "$guest" >"$project/peer"
+        trap - EXIT
+      elif [[ $clone == 2 ]]; then
+        "$live" isolation "$(<"$project/peer")" "$guest"
+      fi
     )
+    if [[ $clone == 2 ]]; then
+      devvm rm --name "$peer_label"
+      peer_label=
+    fi
   done
   paste "$project"/{1..5}.ids |
     awk 'NF != 5 { bad=1 } { for (i=1; i<=NF; i++) if (seen[NR, $i]++) bad=1 } END { exit (bad || NR != 4) }'

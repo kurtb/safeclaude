@@ -312,9 +312,10 @@ func (c commands) reportProxyUsage(net string) {
 }
 
 func (c commands) checkFirewall(net string) bool {
+	_, networkErr := os.Stat(installedDir + "/devvm-host-network")
 	_, firewallErr := os.Stat(installedDir + "/host-firewall.sh")
 	readbacks, readbackErr := os.Stat(nftRunDir)
-	if net == legacyBridge && os.IsNotExist(firewallErr) && (os.IsNotExist(readbackErr) || (readbacks != nil && !readbacks.IsDir())) {
+	if net == legacyBridge && os.IsNotExist(networkErr) && os.IsNotExist(firewallErr) && (os.IsNotExist(readbackErr) || (readbacks != nil && !readbacks.IsDir())) {
 		live, err := output(c.command("sudo", "nft", "-s", "list", "table", "inet", "devvm"))
 		return err == nil && normalizeLegacyFirewall(live) == legacyFirewall
 	}
@@ -333,12 +334,17 @@ func (c commands) checkFirewall(net string) bool {
 	}
 	for _, prop := range []string{"ExecStartPost", "ExecReload", "ExecStopPost"} {
 		hooks, err := output(c.command("systemctl", "show", "-p", prop, "--value", "nftables.service"))
-		if err != nil || !strings.Contains(hooks, "argv[]=/usr/local/lib/devvm/host-firewall.sh --restore ;") {
+		if err != nil || !hasRestoreHook(hooks, networkErr == nil, firewallErr == nil) {
 			fmt.Fprintf(c.stderr, "  nftables.service %s does not restore the devvm firewall; rerun sudo ./install-host.sh\n", prop)
 			return false
 		}
 	}
 	return true
+}
+
+func hasRestoreHook(hooks string, native, legacy bool) bool {
+	return native && strings.Contains(hooks, "argv[]="+installedDir+"/devvm-host-network firewall --restore ;") ||
+		legacy && strings.Contains(hooks, "argv[]="+installedDir+"/host-firewall.sh --restore ;")
 }
 
 func normalizeLegacyFirewall(table string) string {

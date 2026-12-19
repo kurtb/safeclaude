@@ -1,12 +1,14 @@
 package operator
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDoctorReportsChecksBeforeNetworkFailure(t *testing.T) {
@@ -51,6 +53,71 @@ echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 		"FAIL  devvm-demo-12345678 is attached to an unexpected network: custom-bridge")
 	if strings.Contains(out, "guest smoke test") || strings.Contains(stderr, "guest smoke test") {
 		t.Fatal("ran guest smoke test for an unexpected network")
+	}
+}
+
+func TestVSCodeSettings(t *testing.T) {
+	const recommended = `{
+  // devvm: no Git credential handoff or port forwarding
+  "remote.autoForwardPorts": false,
+  "git.terminalAuthentication": false, /* block */
+  "github.gitAuthentication": false,
+  "git.useIntegratedAskPass": false,
+  "url": "https://example.invalid/a//b,}",
+}`
+	const separate = "separate VS Code instance with no signed-in accounts"
+	for _, tc := range []struct {
+		name, status string
+		files        map[string]string
+		want         []string
+		absent       string
+	}{
+		{name: "no user data", status: "SKIP"},
+		{name: "default profile with JSONC", status: "INFO",
+			files:  map[string]string{"Code/User/settings.json": recommended},
+			want:   []string{"profile 'Default' sets all recommended defaults", "cannot tell which profile a connection uses", "guest settings can override them", separate},
+			absent: "required values"},
+		{name: "incomplete settings", status: "WARN",
+			files:  map[string]string{"Code/User/settings.json": `{"remote.autoForwardPorts": false, "git.terminalAuthentication": true}`},
+			want:   []string{`"git.terminalAuthentication": false`, `"github.gitAuthentication": false`, `"git.useIntegratedAskPass": false`, "Code in the guest can override these defaults", separate},
+			absent: `"remote.autoForwardPorts": false`},
+		{name: "dedicated profile", status: "INFO", files: map[string]string{
+			"Code/User/settings.json":                "{}",
+			"Code/User/profiles/-1a2b/settings.json": recommended,
+			"Code/User/globalStorage/storage.json":   `{"userDataProfiles":[{"location":"-1a2b","name":"devvm"}]}`,
+		}, want: []string{"profile 'devvm' sets all recommended defaults", "profile 'Default' needs:"}},
+		{name: "separate data directory", status: "INFO", files: map[string]string{"devvm-vscode/User/settings.json": recommended},
+			want: []string{"devvm-vscode profile 'Default' sets all recommended defaults"}},
+		{name: "unparseable settings", status: "WARN", files: map[string]string{"Code/User/settings.json": `{"remote.autoForwardPorts": false`}, want: []string{"cannot parse"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", config)
+			t.Setenv("HOME", "/nonexistent")
+			for file, data := range tc.files {
+				path := filepath.Join(config, file)
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				put(t, path, data, 0600)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var out, stderr strings.Builder
+			c := commands{ctx: ctx, vmDir: "../..", stdout: &out, stderr: &stderr}
+			c.checkVSCode()
+			if ctx.Err() != nil || strings.Contains(out.String()+stderr.String(), "FAIL") {
+				t.Fatalf("expected advisory only: %v, stdout=%q stderr=%q", ctx.Err(), out.String(), stderr.String())
+			}
+			for _, want := range append(tc.want, tc.status+"  host VS Code Remote-SSH defaults (advisory") {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("missing %q in %q", want, out.String())
+				}
+			}
+			if tc.absent != "" && strings.Contains(out.String(), tc.absent) {
+				t.Errorf("unexpected %q in %q", tc.absent, out.String())
+			}
+		})
 	}
 }
 
@@ -106,5 +173,28 @@ func TestLegacyFirewallReadback(t *testing.T) {
 	changed := strings.Replace(readback, "policy accept;", "policy drop;", 1)
 	if normalizeLegacyFirewall(changed) == legacyFirewall {
 		t.Error("changed policy still matched legacy readback")
+	}
+}
+
+func TestRestoreHook(t *testing.T) {
+	const current = "devvm-host-network firewall --restore"
+	const old = "host-firewall.sh --restore"
+	for _, tt := range []struct {
+		name, command        string
+		native, legacy, want bool
+	}{
+		{"current unit", current, true, false, true},
+		{"before daemon reload", old, true, true, true},
+		{"missing old path", old, true, false, false},
+		{"missing binary", current, false, true, false},
+		{"regenerate instead of restore", "devvm-host-network firewall", true, true, false},
+		{"extra argument", current + " extra", true, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			hooks := "{ argv[]=/usr/local/lib/devvm/" + tt.command + " ; ignore_errors=no }"
+			if got := hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
+				t.Errorf("hasRestoreHook = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
