@@ -387,7 +387,10 @@ fi
 test -z "$(cat)"
 case "$5" in
   mkdir) echo /untrusted/path; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
-  rm) case "$FAIL" in cleanup|both) exit 15 ;; esac ;;
+  rm)
+    # Cleanup must lead its own process group, outside the terminal's signals.
+    test "$(ps -o pgid= -p "$$" | tr -d ' ')" = "$$"
+    case "$FAIL" in cleanup|both) exit 15 ;; esac ;;
   */devvm-guest) echo setup-output; case "$FAIL" in setup|both) exit 14 ;; esac ;;
   *) exit 99 ;;
 esac
@@ -417,7 +420,7 @@ esac
 				if tt.setup {
 					want += prefix + binary + " setup\n"
 					got, err := os.ReadFile(os.Getenv("COPY"))
-					if err != nil || string(got) != "guest distribution asset" || !strings.Contains(stdout.String(), "setup-output") {
+					if err != nil || string(got) != "guest distribution asset" || stdout.String() != "setup-output\n" {
 						t.Errorf("payload = %q (%v), stdout = %q", got, err, &stdout)
 					}
 				}

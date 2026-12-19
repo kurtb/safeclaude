@@ -41,14 +41,17 @@ func openGuestBinary(vmDir string) (*os.File, error) {
 func (d driver) installGuestBase(payload *os.File) (err error) {
 	// Choose the path on the host; never use guest output to construct a path.
 	dir := "/usr/local/lib/devvm-setup-" + rand.Text()
-	if err := d.createResource(30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
+	if cause := context.Cause(d.ctx); cause != nil {
+		return cause
+	}
+	// Wait for mkdir even on interrupt so we only remove a directory we created.
+	stage := d
+	stage.stdout = io.Discard
+	if err := stage.protectedIncus(30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
 		return fmt.Errorf("create guest setup directory: %w", err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 10*time.Second)
-		defer cancel()
-		d.ctx = ctx
-		if cleanupErr := d.incus("exec", d.name, "-T", "--", "rm", "-rf", "--", dir); cleanupErr != nil {
+		if cleanupErr := stage.protectedIncus(10*time.Second, "exec", d.name, "-T", "--", "rm", "-rf", "--", dir); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove guest setup directory: %w", cleanupErr))
 		}
 	}()
