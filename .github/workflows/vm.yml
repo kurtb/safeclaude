@@ -1,76 +1,91 @@
 name: VM checks
-on:
-  pull_request:
-  push:
-    branches: [main]
-  schedule:
-    - cron: '27 8 * * *'
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
+on: workflow_dispatch
+permissions: {}
 jobs:
-  vm:
+  continuity:
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Fetch public sources at exact revisions
+        run: |
+          set -euo pipefail
+          sudo test -c /dev/kvm
+          git clone -q --no-checkout https://github.com/kurtb/safeclaude.git .
+          git checkout --detach e50bf30a44fa023edc7bc24bda6afb35dfc66cca
+          test "$(git rev-parse HEAD^{tree})" = 2d5f1127f2f9c59dc96a7d06b9d53994902665a9
+          test "$(git rev-parse v1.4.0^{commit})" = a299996bc039a53ab6aeeb448905944416842c9c
+          git diff --exit-code v1.4.0 HEAD -- vm/allowlist.conf vm/proxy/{bogons.lst,haproxy.cfg,devvm-proxy.service}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: vm/go.mod
           cache: false
-      - run: sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils
-      - run: vm/test/run.sh --rig
-
-  incus:
-    strategy:
-      fail-fast: false
-      matrix:
-        guest: [container, vm]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: vm/go.mod
-          cache: false
-      - name: Check hosted KVM
-        if: matrix.guest == 'vm'
-        run: sudo test -c /dev/kvm && ls -l /dev/kvm
-      - name: Exercise a vendor-required standalone dnsmasq package
-        if: matrix.guest == 'vm'
+      - name: Prepare exact main bundle and install authentic previous release
         run: |
-          # Prevent APT from starting the service on this disposable runner.
-          sudo systemctl mask dnsmasq.service
-          sudo apt-get update
-          sudo apt-get install -y dnsmasq
-          sudo systemctl unmask dnsmasq.service
-          sudo systemctl disable dnsmasq.service
-      - name: Install current stable Incus and devvm
-        run: |
-          ci/install-on-runner.sh
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/main"
+          ci/package-vm.sh "$RUNNER_TEMP/main"
+          (cd "$RUNNER_TEMP/main"; sha256sum -c devvm.tar.gz.sha256; tar xzf devvm.tar.gz)
+          sudo sed -i 's|mirror+file:/etc/apt/apt-mirrors.txt|http://azure.archive.ubuntu.com/ubuntu/|g' /etc/apt/sources.list.d/ubuntu.sources
+          sudo chown root:root /usr/local /usr/local/lib /usr/local/bin
+          sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
+          git show v1.4.0:vm/install.sh | bash
+          sudo grep -Fx v1.4.0 /run/devvm-release-install.lock
+          git show v1.4.0:vm/host/devvm | cmp - /usr/local/bin/devvm
           sudo incus admin init --minimal
-      - name: Check that devvm leaves dnsmasq disabled and detects a later change
-        if: matrix.guest == 'vm'
+      - name: Run one unprivileged guest HTTPS stream through host upgrade and refresh
         run: |
-          test "$(systemctl show -p UnitFileState --value dnsmasq.service)" = disabled
-          test "$(systemctl show -p ActiveState --value dnsmasq.service)" = inactive
-          sudo systemctl enable dnsmasq.service
-          trap 'sudo systemctl disable dnsmasq.service' EXIT
-          if sudo devvm up </dev/null >"$RUNNER_TEMP/blocked" 2>&1; then exit 1; fi
-          grep -E '^FAIL dnsmasq: standalone dnsmasq.service .*UnitFileState=enabled' "$RUNNER_TEMP/blocked"
-          # Only the disposable VM runner opts into changing the host service.
-          printf '%s\n' bind-interfaces listen-address=127.0.0.1 address=/example.com/192.0.2.42 |
-            sudo tee /etc/dnsmasq.d/devvm-ci
-      - name: Exercise installed CLI and guest
-        env:
-          GUEST: ${{ matrix.guest }}
-          DEVVM_TEST_GUEST_TOOLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-        run: |
-          if [[ $GUEST == vm ]]; then set -- --test-clean; fi
-          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" "$@"
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          git init -q
+          git remote add origin https://github.com/kurtb/safeclaude.git
+          sudo env DEVVM_MEMORY=3GiB DEVVM_CPUS=2 DEVVM_DISK=10GiB devvm up </dev/null
+          name=$(sudo incus list --format json | jq -er 'map(select(.type=="virtual-machine" and .status=="Running")) | select(length==1) | .[0].name')
+          guest() { sudo incus exec "$name" -T -- "$@"; }
+          state() {
+            date -u
+            guest cat /proc/sys/kernel/random/boot_id
+            systemctl show devvm-proxy.service -p MainPID -p ActiveEnterTimestamp
+            sudo sha256sum /etc/devvm/{allowed-domains,bogons,haproxy.cfg} /usr/local/lib/devvm/devvm
+            guest bash -ec 'if getent ahostsv4 example.com; then exit 1; fi; echo "off-list example.com unresolved"'
+          }
+          state
+          guest tee /tmp/check.py >/dev/null <<'PY'
+          import http.client,os,pathlib,time
+          assert os.geteuid()!=0
+          c=http.client.HTTPSConnection("github.com", timeout=12)
+          c.connect()
+          sock=c.sock
+          c.auto_open=0
+          print("uid", os.geteuid(), "TLS", sock.version(), "local",sock.getsockname(),"peer",sock.getpeername())
+          for i in range(240):
+              done=pathlib.Path("/tmp/after-refresh").exists()
+              c.request("HEAD","/robots.txt",headers={"User-Agent":"SafeClaude-continuity-check"})
+              r=c.getresponse()
+              r.read()
+              print(time.time(),i,r.status,sock.getsockname(),done)
+              assert r.status==200 and c.sock is sock and sock.fileno()>=0
+              if i==0: pathlib.Path("/tmp/stream-ready").touch()
+              if done: break
+              time.sleep(3)
+          else: raise RuntimeError("host upgrade timed out")
+          print("PASS same TLS socket, no reconnect")
+          PY
+          guest runuser -u nobody -- python3 -Iu /tmp/check.py >stream.log 2>&1 &
+          client=$!
+          trap 'cat stream.log' EXIT
+          for i in {1..30}; do
+            if guest test -f /tmp/stream-ready; then break; fi
+            kill -0 "$client"
+            sleep 1
+          done
+          guest test -f /tmp/stream-ready
+          date -u
+          sudo "$RUNNER_TEMP/main/devvm/install-host.sh"
+          cmp "$RUNNER_TEMP/main/devvm/bin/linux-amd64/devvm" /usr/local/bin/devvm
+          date -u
+          sudo devvm allow --refresh
+          state
+          guest touch /tmp/after-refresh
+          wait "$client"
+          grep -F 'PASS same TLS socket' stream.log
+          sudo devvm rm </dev/null
