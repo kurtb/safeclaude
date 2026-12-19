@@ -59,21 +59,11 @@ jobs:
           OVERRIDE: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ -n $OVERRIDE ]]; then
-            next="v${OVERRIDE#v}"
-          else
+          latest=
+          if [[ -z $OVERRIDE ]]; then
             latest=$(git for-each-ref --sort=-version:refname --count=1 --format='%(refname:short)' 'refs/tags/v*.*.*')
-            latest=${latest:-v0.0.0}
-            IFS=. read -r major minor patch <<< "${latest#v}"
-            case "$BUMP" in
-              patch) patch=$((patch + 1)) ;;
-              minor) minor=$((minor + 1)); patch=0 ;;
-              major) major=$((major + 1)); minor=0; patch=0 ;;
-              *) exit 1 ;;
-            esac
-            next="v$major.$minor.$patch"
           fi
-          [[ $next =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid version: $next"; exit 1; }
+          next=$(go run -C vm ./test/release-version "$latest" "$BUMP" "$OVERRIDE")
           if git show-ref --verify --quiet "refs/tags/$next"; then
             echo "Tag already exists: $next"; exit 1
           fi
