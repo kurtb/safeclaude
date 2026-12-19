@@ -19,12 +19,16 @@ echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
 cd "$work/$tag"
 "$ci/package-vm.sh" "$PWD"
 if [[ ${1-} == --check-cli-upgrade ]]; then
+  echo "Checking release downloads against a dirty checkout of $commit"
+  git clone -q --no-checkout "$ci/.." "$work/dirty"
+  git -C "$work/dirty" checkout -q --detach "$commit"
+  echo '# dirty' >> "$work/dirty/vm/install.sh"
+  echo 'invalid Go' >> "$work/dirty/vm/cmd/devvm/main.go"
+  touch "$work/dirty/vm/untracked"
   mkdir "$work/rebuild"
-  "$ci/package-vm.sh" "$work/rebuild"
-  echo "Checking release archive reproducibility"
-  cmp devvm.tar.gz "$work/rebuild/devvm.tar.gz"
-  for verifier in devvm-release-linux-{amd64,arm64}; do
-    cmp "$verifier" "$work/rebuild/$verifier"
+  "$work/dirty/ci/package-vm.sh" "$work/rebuild"
+  for asset in install.sh devvm.tar.gz devvm.tar.gz.sha256 devvm-release-linux-{amd64,arm64}; do
+    cmp "$asset" "$work/rebuild/$asset"
   done
 fi
 printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
@@ -52,9 +56,15 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   check_cli_binary() {
     local installed=/usr/local/lib/devvm name
     echo "Checking the Go runtime after $1"
+    test "$EUID" -ne 0
+    test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
     for name in devvm devvm-host-network devvm-guest; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       cmp "$bundle/$name" "$installed/$name"
+    done
+    for name in guest-{setup,tools,cloud-tools,personal}.sh gh-auth-setup; do
+      test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+      cmp "devvm/$name" "$installed/$name"
     done
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
@@ -64,11 +74,26 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     test ! -e "$installed/devvm-list"
     test ! -e "$installed/drivers/linux-incus.sh"
     bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
-    bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest"
+    bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
   check_cli_binary "fresh release install"
 
+  echo "Checking refusal to replace an unrelated launcher"
+  sudo rm /usr/local/bin/devvm
+  sudo install -m 0755 /usr/bin/false /usr/local/bin/devvm
+  if refusal=$(sudo ./devvm/install-host.sh --skip-packages 2>&1); then
+    echo "Unexpectedly accepted an unrelated launcher" >&2
+    exit 1
+  fi
+  grep -F 'refusing to overwrite unrelated /usr/local/bin/devvm' <<<"$refusal"
+  cmp /usr/bin/false /usr/local/bin/devvm
+
   echo "Preparing the legacy runtime layout with the original launcher"
+  cat >"$work/launcher" <<'LAUNCHER'
+#!/bin/sh
+exec /usr/local/lib/devvm/devvm.sh "$@"
+LAUNCHER
+  sudo install -m 0755 "$work/launcher" /usr/local/bin/devvm
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
   # Inert stand-ins: upgrade must remove the driver/list and replace both hooks.

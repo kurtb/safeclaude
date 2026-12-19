@@ -20,7 +20,7 @@ Running it again on the same release reapplies the host installation. Your Incus
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
+The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the binaries with the Go version in [vm/go.mod](vm/go.mod). Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
@@ -73,7 +73,7 @@ The private image contains only the base tools and never comes from a project VM
 Fresh guests install Docker from Docker's signed APT repository at `download.docker.com`, already on the stock allowlist. No local allowlist changes are needed.
 Upgrade disables the guest's DNS cache so stale aliases don't trigger off-list lookups; DNS and egress are still enforced on the host.
 
-Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
+Edit the guest clone under `~/workspace`. For a private repo, log in with `gh-auth-setup` inside the guest, then clone there. Run `claude login` inside the guest as well. Guest setup installs Claude Code as `dev`, the same user you log in as. Use `devvm stop` on the host to shut down the VM and `devvm` to resume. The [quickstart](vm/QUICKSTART.md) covers optional tools, file transfers, editor setup and snapshots. See the [VM security model](vm/README.md) for the allowlist and its limitations.
 
 New VMs get 4 vCPUs and 8 GiB of RAM by default. Run `devvm stats` on the host to see [CPU and RAM allocations and usage](vm/README.md#vm-resource-usage) across SafeClaude VMs in the current local Incus project.
 
