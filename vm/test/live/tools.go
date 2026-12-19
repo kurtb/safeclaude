@@ -2,15 +2,62 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
 	"strings"
 )
 
+// Before the login helpers existed, both names returned the guest CLI's
+// usage error. Never treat a partial upgrade or failed helper as legacy.
+func loginTools(dev func(string) *exec.Cmd) error {
+	if err := stream(dev(`set -e
+test "$(id -un)" = dev
+test "$HOME" = /home/dev
+test "$(command -v claude)" = "$HOME/.local/bin/claude"
+test -O "$HOME/.local/bin/claude"
+type -P git gh curl jq docker claude`)); err != nil {
+		return err
+	}
+	legacy := false
+	for _, helper := range []string{"check-login-tools", "install-claude"} {
+		cmd := dev("/usr/local/bin/devvm-guest " + helper)
+		cmd.Stderr = nil
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		unsupported := errors.As(err, &exit) && exit.ExitCode() == 2 && strings.HasPrefix(string(exit.Stderr), "usage: devvm-guest {")
+		if err != nil && !unsupported {
+			if exit != nil {
+				return fmt.Errorf("%s: %w: %s", helper, err, exit.Stderr)
+			}
+			return check(cmd, err)
+		}
+		if helper == "check-login-tools" {
+			legacy = unsupported
+			continue
+		}
+		if unsupported != legacy {
+			return fmt.Errorf("inconsistent guest login helper support")
+		}
+		if legacy {
+			fmt.Println("Legacy guest: login helpers unavailable; checking installed Claude")
+			return stream(dev("claude --version"))
+		}
+		if strings.TrimSuffix(string(out), "\n") != "already installed" {
+			return fmt.Errorf("unexpected repeat Claude install output: %q", out)
+		}
+	}
+	fmt.Println("PASS: dev login, Claude ownership and repeat installation")
+	return nil
+}
+
 func (vm guest) tools(ctx context.Context) error {
 	// Login Bash loads the managed aliases and fnm environment.
 	dev := func(script string) *exec.Cmd { return vm.exec(ctx, "su", "-", "dev", "-s", "/bin/bash", "-c", script) }
+	if err := loginTools(dev); err != nil {
+		return err
+	}
 	if err := stream(dev(`mkdir -p ~/.claude && printf "%s\n" "{}" > ~/.claude/settings.json`)); err != nil {
 		return err
 	}

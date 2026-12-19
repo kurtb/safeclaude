@@ -58,6 +58,9 @@ func TestTools(t *testing.T) {
 			stub(t, "incus", `
 test "$1 $2 $3 $4 $5 $6 $7 $8 $9" = 'exec devvm-test-12345678 -T -- su - dev -s /bin/bash'
 case "${11}" in
+  *'test "$(id -un)" = dev'*'test "$HOME" = /home/dev'*'test "$(command -v claude)" = "$HOME/.local/bin/claude"'*'test -O "$HOME/.local/bin/claude"'*) echo login >> "$DIR/log";;
+  *" check-login-tools") echo tools >> "$DIR/log";;
+  *" install-claude") echo repeat >> "$DIR/log"; echo 'already installed';;
   mkdir*) echo "$ORIGINAL" > "$DIR/version";;
   DEVVM_KEEP_BYPASS_PROMPT=1*) echo install >> "$DIR/log";;
   *yolo-cursor*) echo check >> "$DIR/log";;
@@ -70,8 +73,41 @@ esac`)
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(filepath.Join(dir, "log"))
-			if err != nil || string(got) != "install\ncheck\ninstall\ncheck\n" {
+			if err != nil || string(got) != "login\ntools\nrepeat\ninstall\ncheck\ninstall\ncheck\n" {
 				t.Fatalf("passes: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestLoginTools(t *testing.T) {
+	const unsupported = `echo 'usage: devvm-guest {setup | tools}' >&2; exit 2`
+	for _, tc := range []struct {
+		name, check, install string
+		ok                   bool
+	}{
+		{"legacy", unsupported, unsupported, true},
+		{"missing check", unsupported, "echo 'already installed'", false},
+		{"missing install", "true", unsupported, false},
+		{"check failed", "exit 1", "echo 'already installed'", false},
+		{"unexpected command failure", "exit 2", unsupported, false},
+		{"install failed", "true", "echo 'already installed'; exit 1", false},
+		{"reinstalled", "true", "echo installed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dev := func(script string) *exec.Cmd {
+				switch script {
+				case "/usr/local/bin/devvm-guest check-login-tools":
+					script = tc.check
+				case "/usr/local/bin/devvm-guest install-claude":
+					script = tc.install
+				default:
+					script = "true"
+				}
+				return command(t.Context(), "sh", "-c", script)
+			}
+			if err := loginTools(dev); (err == nil) != tc.ok {
+				t.Fatalf("loginTools: %v", err)
 			}
 		})
 	}
