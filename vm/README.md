@@ -166,7 +166,8 @@ To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Lin
 
 To build the installer assets locally from the committed VM tree, run
 `go run -C vm ./test/package-vm "$PWD/dist"` from the repository root after
-creating `dist`. The builder needs Git, GNU tar and the Go version in
+creating `dist`. The builder itself runs from the working tree, so use a
+clean checkout of the release commit for release builds. It needs Git, GNU tar and the Go version in
 `vm/go.mod`; installing the resulting release needs no Go toolchain.
 
 For a release or isolation milestone:

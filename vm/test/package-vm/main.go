@@ -2,12 +2,14 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -19,7 +21,24 @@ func main() {
 		os.Exit(2)
 	}
 	syscall.Umask(0022)
-	if err := run(os.Args[1]); err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, os.Args[1]) }()
+	select {
+	case sig := <-signals:
+		cancel()
+		if err := <-done; err != nil {
+			fmt.Fprintln(os.Stderr, "package-vm:", err)
+		}
+		os.Exit(128 + int(sig.(syscall.Signal)))
+	case err := <-done:
+		if err == nil {
+			return
+		}
 		fmt.Fprintln(os.Stderr, "package-vm:", err)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
@@ -29,7 +48,7 @@ func main() {
 	}
 }
 
-func run(output string) (err error) {
+func run(ctx context.Context, output string) (err error) {
 	dest, err := filepath.Abs(output)
 	if err != nil {
 		return err
@@ -42,7 +61,7 @@ func run(output string) (err error) {
 		return fmt.Errorf("%s is not a directory", dest)
 	}
 
-	show := exec.Command("git", "show", "-s", "--format=%H %ct", "HEAD")
+	show := exec.CommandContext(ctx, "git", "show", "-s", "--format=%H %ct", "HEAD")
 	show.Stderr = os.Stderr
 	metadata, err := show.Output()
 	if err != nil {
@@ -62,16 +81,16 @@ func run(output string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, os.RemoveAll(stage)) }()
-	if err := stageSource(stage, commit); err != nil {
+	if err := stageSource(ctx, stage, commit); err != nil {
 		return err
 	}
 	vm := filepath.Join(stage, "devvm")
-	if err := buildAssets(vm, dest); err != nil {
+	if err := buildAssets(ctx, vm, dest); err != nil {
 		return err
 	}
 
 	archive := filepath.Join(dest, "devvm.tar.gz")
-	if err := command(exec.Command("tar", "--sort=name", "--mtime=@"+mtime, "--owner=0", "--group=0", "--numeric-owner", "-C", stage, "-czf", archive, "devvm")); err != nil {
+	if err := command(exec.CommandContext(ctx, "tar", "--sort=name", "--mtime=@"+mtime, "--owner=0", "--group=0", "--numeric-owner", "-C", stage, "-czf", archive, "devvm")); err != nil {
 		return err
 	}
 	installer, err := os.ReadFile(filepath.Join(vm, "install.sh"))
@@ -88,12 +107,18 @@ func run(output string) (err error) {
 	return checksum(archive)
 }
 
-func stageSource(stage, commit string) error {
+func stageSource(ctx context.Context, stage, commit string) error {
+	root := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
+	root.Stderr = os.Stderr
+	repo, err := root.Output()
+	if err != nil {
+		return fmt.Errorf("locate repository: %w", err)
+	}
 	source := filepath.Join(stage, "source.tar")
-	if err := command(exec.Command("git", "-C", "..", "archive", "--prefix=devvm/", "--output="+source, commit+":vm")); err != nil {
+	if err := command(exec.CommandContext(ctx, "git", "-C", strings.TrimSuffix(string(repo), "\n"), "archive", "--prefix=devvm/", "--output="+source, commit+":vm")); err != nil {
 		return err
 	}
-	if err := command(exec.Command("tar", "-xf", source, "-C", stage)); err != nil {
+	if err := command(exec.CommandContext(ctx, "tar", "-xf", source, "-C", stage)); err != nil {
 		return err
 	}
 	vm := filepath.Join(stage, "devvm")
@@ -109,25 +134,25 @@ func stageSource(stage, commit string) error {
 	return os.WriteFile(filepath.Join(vm, ".release-bundle"), nil, 0644)
 }
 
-func buildAssets(vm, dest string) error {
+func buildAssets(ctx context.Context, vm, dest string) error {
 	for _, arch := range []string{"amd64", "arm64"} {
 		bin := "bin/linux-" + arch + "/"
 		if err := os.MkdirAll(filepath.Join(vm, bin), 0755); err != nil {
 			return err
 		}
-		if err := build(vm, arch, "-o", bin, "./cmd/devvm", "./cmd/devvm-host-network", "./cmd/devvm-guest"); err != nil {
+		if err := build(ctx, vm, arch, "-o", bin, "./cmd/devvm", "./cmd/devvm-host-network", "./cmd/devvm-guest"); err != nil {
 			return err
 		}
-		if err := build(vm, arch, "-ldflags=-s -w", "-o", filepath.Join(dest, "devvm-release-linux-"+arch), "./cmd/devvm-release"); err != nil {
+		if err := build(ctx, vm, arch, "-ldflags=-s -w", "-o", filepath.Join(dest, "devvm-release-linux-"+arch), "./cmd/devvm-release"); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func build(vm, arch string, args ...string) error {
+func build(ctx context.Context, vm, arch string, args ...string) error {
 	flags := []string{"build", "-trimpath", "-buildvcs=false", "-mod=readonly"}
-	cmd := exec.Command("go", append(flags, args...)...)
+	cmd := exec.CommandContext(ctx, "go", append(flags, args...)...)
 	cmd.Dir = vm
 	cmd.Env = append(cmd.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
 	return command(cmd)
