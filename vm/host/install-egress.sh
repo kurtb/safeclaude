@@ -32,6 +32,7 @@ read -r hmaj hmin <<<"${hv:-0 0}"
 
 install -d -o root -g root -m 0755 "$DEST"
 if [[ -n "$binary" ]]; then
+  candidate=
   trap 'rm -f "$candidate"' EXIT
   for name in devvm-host-network host-firewall.sh host-egress.sh; do
     candidate=$(mktemp "$DEST/.$name.XXXXXX")

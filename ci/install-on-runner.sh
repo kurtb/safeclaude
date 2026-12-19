@@ -58,6 +58,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     done
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+      test ! -L "$installed/$name"
       cmp "$bundle/devvm-host-network" "$installed/$name"
     done
     systemctl show -p ExecStart --value devvm-firewall.service |

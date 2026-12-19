@@ -101,6 +101,12 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
 fi
 ip -n source-test link set client up
 /usr/local/lib/devvm/host-egress.sh
+for alias in host-egress.sh host-firewall.sh; do
+  status=0
+  "/usr/local/lib/devvm/$alias" apply 2>/run/alias-error || status=$?
+  [[ $status == 2 ]]
+  grep -Fq 'usage: devvm-host-network' /run/alias-error
+done
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 [[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null
