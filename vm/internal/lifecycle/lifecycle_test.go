@@ -448,6 +448,7 @@ func TestBareShell(t *testing.T) {
 		{name: "failed probe", probe: `printf 'partial\0'; exit 2`},
 		{name: "invalid guest response", probe: `printf '../other\0'`},
 		{name: "oversized", probe: "exec cat /dev/zero"},
+		{name: "hung probe", probe: "exec sleep 60"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

@@ -154,6 +154,7 @@ func (c commands) copyFile(args []string) error {
 	default:
 		return errors.New(copyUsage)
 	}
+	// Absolute paths cannot be parsed as operators by either GNU test expression.
 	if !strings.HasPrefix(guest, "/") || strings.HasSuffix(guest, "/") ||
 		host == "" || host == "-" || strings.HasSuffix(host, "/") {
 		return errors.New(copyUsage)

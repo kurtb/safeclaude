@@ -190,7 +190,7 @@ func (d driver) hasDevUser() bool {
 // A missing workspace or unavailable GNU find must not prevent opening a shell.
 func (d driver) bareWorkspace() string {
 	const root = "/root/workspace"
-	ctx, cancel := context.WithCancel(d.ctx)
+	ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d.incusPath, "exec", d.name, "-T", "--", "find", "-H", root,
 		"-mindepth", "1", "-maxdepth", "1", "!", "-name", ".*", "-xtype", "d", "-printf", `%f\0`)
@@ -198,7 +198,7 @@ func (d driver) bareWorkspace() string {
 	if err != nil || cmd.Start() != nil {
 		return ""
 	}
-	// One Linux filename plus NUL; don't buffer an untrusted guest listing.
+	// NAME_MAX (255) plus NUL; don't buffer an untrusted guest listing.
 	const maxRecord = 256
 	data, err := io.ReadAll(io.LimitReader(pipe, maxRecord+1))
 	if err != nil || len(data) > maxRecord {
