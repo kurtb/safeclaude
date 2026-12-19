@@ -17,6 +17,12 @@ import (
 	"time"
 )
 
+var orgID = regexp.MustCompile(`^org-[a-zA-Z0-9-]+$`)
+
+var commitSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+var scanID = regexp.MustCompile(`^scan-[a-zA-Z0-9-]+$`)
+
 type gate struct {
 	api, token, repo, sha string
 	client                *http.Client
@@ -28,7 +34,7 @@ func main() {
 	g, err := fromEnv()
 	if err == nil {
 		err = g.run(ctx, os.Stdout)
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			err = errors.New("timed out after 175 minutes waiting for the scan")
 		}
 	}
@@ -46,11 +52,11 @@ func fromEnv() (*gate, error) {
 	switch {
 	case g.token == "":
 		return nil, errors.New("missing DEVIN_API_KEY")
-	case !regexp.MustCompile(`^org-[a-zA-Z0-9-]+$`).MatchString(org):
+	case !orgID.MatchString(org):
 		return nil, errors.New("missing or invalid DEVIN_ORG_ID")
 	case g.repo == "":
 		return nil, errors.New("missing GITHUB_REPOSITORY")
-	case !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(g.sha):
+	case !commitSHA.MatchString(g.sha):
 		return nil, errors.New("missing or invalid GITHUB_SHA")
 	}
 	g.api = "https://api.devin.ai/v3/organizations/" + org + "/code-scans"
@@ -71,7 +77,7 @@ func (g *gate) run(ctx context.Context, out io.Writer) error {
 		return fmt.Errorf("start scan: %w", err)
 	}
 	id, _ := start["scan_id"].(string)
-	if !regexp.MustCompile(`^scan-[a-zA-Z0-9-]+$`).MatchString(id) || strings.Contains(id, g.token) {
+	if !scanID.MatchString(id) || strings.Contains(id, g.token) {
 		return errors.New("invalid scan ID")
 	}
 	fmt.Fprintf(out, "Devin Security scan for %s: https://app.devin.ai/code-scan/%s\n", g.sha, strings.TrimPrefix(id, "scan-"))
@@ -82,7 +88,7 @@ func (g *gate) run(ctx context.Context, out io.Writer) error {
 		}
 		sha, hasSHA := record["commit_sha"]
 		if record["scan_id"] != id || record["repo_name"] != g.repo || record["scan_type"] != "security" || (hasSHA && sha != g.sha) {
-			return errors.New("could not verify scan identity")
+			return errors.New("could not verify scan identity; see the scan link above")
 		}
 		switch record["status"] {
 		case "completed":
@@ -94,7 +100,7 @@ func (g *gate) run(ctx context.Context, out io.Writer) error {
 		case "failed", "cancelled":
 			return fmt.Errorf("scan %s", record["status"])
 		default:
-			return errors.New("unexpected scan status")
+			return errors.New("unexpected scan status; see the scan link above")
 		}
 	}
 }
@@ -107,6 +113,7 @@ func (g *gate) checkFindings(ctx context.Context, id string, out io.Writer) erro
 	}
 	items, ok := page["items"].([]any)
 	more, present := page["has_next_page"]
+	// Counts must be integers; reject even ambiguous zero representations.
 	total := page["total"]
 	if !ok || len(items) != 0 || (present && more != false) || page["end_cursor"] != nil || (total != nil && total != json.Number("0")) {
 		return fmt.Errorf("could not confirm zero open findings for %s", g.sha)
@@ -152,12 +159,12 @@ func (g *gate) request(ctx context.Context, method, path string, payload []byte)
 	resp, err := g.client.Do(req)
 	// Never print transport diagnostics or API bodies: either can echo credentials.
 	if err != nil {
-		return nil, true, errors.New("scan request failed")
+		return nil, method == http.MethodGet, errors.New("scan request failed")
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
 	case 408, 429, 500, 502, 503, 504:
-		return nil, true, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, method == http.MethodGet, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, false, fmt.Errorf("HTTP %d", resp.StatusCode)
