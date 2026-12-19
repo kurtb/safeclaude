@@ -67,7 +67,7 @@ esac
 
 func TestBuild(t *testing.T) {
 	root := t.TempDir()
-	for _, sub := range []string{"vm", "ci", "runner temp"} {
+	for _, sub := range []string{"vm", "runner temp"} {
 		if err := os.Mkdir(filepath.Join(root, sub), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -80,8 +80,10 @@ func TestBuild(t *testing.T) {
 	t.Setenv("GITHUB_OUTPUT", output)
 	t.Setenv("OVERRIDE", "1.2.3")
 	write(t, filepath.Join(root, "git"), "#!/bin/sh\nexit 0\n")
-	write(t, filepath.Join(root, "ci/package-vm.sh"), `#!/bin/sh
+	write(t, filepath.Join(root, "go"), `#!/bin/sh
 set -eu
+[ "$#" = 3 ] && [ "$1" = run ] && [ "$2" = ./test/package-vm ] || exit 42
+shift 2
 printf abc > "$1/devvm.tar.gz"
 printf '%s\n' "$MANIFEST" > "$1/devvm.tar.gz.sha256"
 `)

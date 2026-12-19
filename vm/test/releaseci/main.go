@@ -121,7 +121,7 @@ func build(dir string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("../ci/package-vm.sh", dir)
+	cmd := exec.Command("go", "run", "./test/package-vm", dir)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("package VM: %w", err)
