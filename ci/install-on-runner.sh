@@ -73,8 +73,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     done
     test ! -e "$installed/devvm-list"
     test ! -e "$installed/drivers/linux-incus.sh"
-    bash "$ci/test-devvm-list.sh" "$ci/../vm/test/legacy-devvm.sh" /usr/local/bin/devvm
-    bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
+    (cd "$ci/../vm" && go test -count=1 ./test/cli -args -installed)
   }
   check_cli_binary "fresh release install"
 

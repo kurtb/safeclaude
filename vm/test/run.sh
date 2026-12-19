@@ -17,7 +17,7 @@ python3 -B "$vm/test/host-vscode-settings-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
 "$vm/test/guest-doctor-test.sh"
 "$vm/test/editor-cp-test.sh"
-"$vm/test/origin-url-test.sh"
+(cd "$vm" && GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -count=1 ./cmd/devvm ./test/cli)
 
 LC_ALL=C awk -F. '
   /^[[:space:]]*(#|$)/ { next }
@@ -42,7 +42,6 @@ cp -R "$vm"/{lib,host} "$runtime/"
   cd "$vm"
   GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
 )
-bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
 sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'
 vm=$1 cli=$2
 scratch=$(mktemp -d)
