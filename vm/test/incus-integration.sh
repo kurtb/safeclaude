@@ -24,7 +24,7 @@ fi
 peer_label=
 cleanup() {
   if [[ $? != 0 ]]; then incus info "$name" --show-log >&2 || true; fi
-  if [[ -n ${peer_label:-} ]]; then devvm rm --name "$peer_label"; fi
+  if [[ -n $peer_label ]]; then devvm rm --name "$peer_label" || true; fi
   devvm rm
   rm -rf "$project"
 }
@@ -161,6 +161,7 @@ if [[ $mode == vm ]]; then
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
   git remote remove origin
   # Measure consecutive fresh instances on the same runner, pool and image.
+  peer_label="$name-1"
   for clone in {1..5}; do
     (
       label="$name-$clone"
@@ -193,9 +194,7 @@ GUEST
         "$live" isolation "$(<"$project/peer")" "$guest"
       fi
     )
-    if [[ $clone == 1 ]]; then
-      peer_label="$name-1"
-    elif [[ $clone == 2 ]]; then
+    if [[ $clone == 2 ]]; then
       devvm rm --name "$peer_label"
       peer_label=
     fi

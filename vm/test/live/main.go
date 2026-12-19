@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -100,13 +101,15 @@ func expect(cmd *exec.Cmd, want string) error {
 	return nil
 }
 
-func refused(cmd *exec.Cmd) error {
+func refused(reason string, cmd *exec.Cmd) error {
+	var stderr strings.Builder
+	cmd.Stderr = io.MultiWriter(os.Stderr, &stderr)
 	err := stream(cmd)
 	if err == nil {
 		return fmt.Errorf("unexpected success: %s", cmd)
 	}
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() > 0 {
+	if errors.As(err, &exit) && exit.ExitCode() > 0 && strings.Contains(stderr.String(), reason) {
 		return nil
 	}
 	return err

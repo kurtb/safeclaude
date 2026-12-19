@@ -179,7 +179,9 @@ Build the repository-only test command from the checkout with
 `go -C vm build -o "$HOME/devvm-live" ./test/live`.
 It is not part of the installer. Run as the project operator, with the installed
 `devvm` and Incus on PATH. Use full instance names from `devvm list` and **only
-disposable, running projects**:
+disposable, running projects**. For the integration runner under sudo, keep both
+commands on sudo’s PATH and pass the prebuilt command via
+`DEVVM_TEST_LIVE` as CI does, or provide Go on sudo’s PATH too:
 
 - From the project directory, run `$HOME/devvm-live editor VM_A` to test SSH setup, forwarding restrictions and file copies. This temporarily moves the guest helper.
 - Explicitly run `$HOME/devvm-live tools VM_A` to reset Claude settings, download tools twice and switch Node versions. The Incus integration suite only does this with `DEVVM_TEST_GUEST_TOOLS=1`.

@@ -85,10 +85,10 @@ func (vm guest) ssh(ctx context.Context, path, tmp string) error {
 	if err = os.WriteFile(pin, []byte(string(vm)+" "+string(pub)), 0600); err != nil {
 		return err
 	}
-	if err = refused(command(ctx, "ssh", append(args, "-o", "UserKnownHostsFile="+pin, "-T", "-n", string(vm))...)); err != nil {
+	if err = refused("Host key verification failed", command(ctx, "ssh", append(args, "-o", "UserKnownHostsFile="+pin, "-T", "-n", string(vm))...)); err != nil {
 		return err
 	}
-	if err = refused(command(ctx, "ssh", append(args, "-o", "ExitOnForwardFailure=yes", "-R", "0:127.0.0.1:22", "-T", "-n", string(vm))...)); err != nil {
+	if err = refused("remote port forwarding failed", command(ctx, "ssh", append(args, "-o", "ExitOnForwardFailure=yes", "-R", "0:127.0.0.1:22", "-T", "-n", string(vm))...)); err != nil {
 		return err
 	}
 	cfg, err := output(vm.exec(ctx, "/usr/sbin/sshd", "-T", "-f", "/etc/ssh/devvm_sshd_config", "-C", "user=dev"))
@@ -135,17 +135,17 @@ func (vm guest) copyFiles(ctx context.Context, tmp string) (err error) {
 	if err = expect(vm.exec(ctx, "stat", "-c", "%a %U", remote), "600 dev"); err != nil {
 		return err
 	}
-	if err = refused(command(ctx, "devvm", "cp", "pull", remote, out)); err != nil {
+	if err = refused("pull destination must be a new host file", command(ctx, "devvm", "cp", "pull", remote, out)); err != nil {
 		return err
 	}
-	if err = refused(command(ctx, "devvm", "cp", "push", in, remote)); err != nil {
+	if err = refused("guest destination must be a new file", command(ctx, "devvm", "cp", "push", in, remote)); err != nil {
 		return err
 	}
 	link, dest := dir+"/symlink", filepath.Join(tmp, "not-created")
 	if err = stream(vm.exec(ctx, "ln", "-s", "has space", link)); err != nil {
 		return err
 	}
-	if err = refused(command(ctx, "devvm", "cp", "pull", link, dest)); err != nil {
+	if err = refused("pull requires a regular guest file", command(ctx, "devvm", "cp", "pull", link, dest)); err != nil {
 		return err
 	}
 	if _, statErr := os.Lstat(dest); !errors.Is(statErr, os.ErrNotExist) {

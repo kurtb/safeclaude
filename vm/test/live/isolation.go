@@ -25,6 +25,8 @@ with socket.socket() as sock:
         conn.sendall(b"devvm\n")
 `
 
+// A timeout is consistent with a firewall drop, though a slow guest can
+// also time out. Always require a successful host connection afterwards.
 const probe = `
 import errno, socket, sys
 try:

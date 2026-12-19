@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha1"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -93,7 +96,50 @@ if test -f moved; then
 fi
 echo "Host $VM"
 echo "    User dev"`)
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLiveProcess$")
+	interrupt(t, "editor", vm)
+	if _, err := os.Stat("restored"); err != nil {
+		t.Fatal(err)
+	}
+	if dirs, err := filepath.Glob("devvm-editor-*"); err != nil || len(dirs) > 0 {
+		t.Fatalf("scratch directories: %v, %v", dirs, err)
+	}
+}
+
+func TestGuestInterrupt(t *testing.T) {
+	for _, mode := range []string{"tools", "isolation"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			stub(t, "incus", `
+if [ "$1" = config ]; then echo "dvmp-${4##*-}"; exit; fi
+case "$5" in
+ curl) exit 0;;
+ ip) echo '[{"prefsrc":"10.0.0.1"}]';;
+ python3|su) echo $$ > pid; touch busy; exec sleep 30;;
+ *) exit 1;;
+esac`)
+			if mode == "tools" {
+				interrupt(t, mode, target)
+			} else {
+				interrupt(t, mode, target, "devvm-peer-87654321")
+			}
+			data, err := os.ReadFile("pid")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Fatalf("guest command not reaped: %v", err)
+			}
+		})
+	}
+}
+
+func interrupt(t *testing.T, args ...string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], append([]string{"-test.run=^TestLiveProcess$", "--"}, args...)...)
 	cmd.Env = append(os.Environ(), "LIVE_TEST_PROCESS=1")
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -111,7 +157,7 @@ echo "    User dev"`)
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("never reached fallback")
+			t.Fatal("never reached busy command")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -122,17 +168,11 @@ echo "    User dev"`)
 	if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 130 {
 		t.Fatalf("interrupt: %v", err)
 	}
-	if _, err := os.Stat("restored"); err != nil {
-		t.Fatal(err)
-	}
-	if dirs, err := filepath.Glob("devvm-editor-*"); err != nil || len(dirs) > 0 {
-		t.Fatalf("scratch directories: %v, %v", dirs, err)
-	}
 }
 
 func TestLiveProcess(t *testing.T) {
 	if os.Getenv("LIVE_TEST_PROCESS") == "1" {
-		os.Args = []string{"live", "editor", os.Getenv("VM")}
+		os.Args = append([]string{"live"}, flag.Args()...)
 		main()
 	}
 }
