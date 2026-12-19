@@ -43,8 +43,6 @@ var runtimeAssets = []asset{
 	{"guest-cloud-tools.sh", "guest-cloud-tools.sh", "0755"},
 	{"guest-personal.sh", "guest-personal.sh", "0755"},
 	{"gh-auth-setup", "gh-auth-setup", "0755"},
-	{"drivers/darwin-lima.sh", "drivers/darwin-lima.sh", "0755"},
-	{"drivers/windows-wsl2.sh", "drivers/windows-wsl2.sh", "0755"},
 	{"lib/host-vscode-settings.py", "lib/host-vscode-settings.py", "0644"},
 	{"lib/clean.py", "lib/clean.py", "0644"},
 	{"lib/stats.py", "lib/stats.py", "0644"},
@@ -52,8 +50,9 @@ var runtimeAssets = []asset{
 }
 
 func (i *installer) installRuntime() error {
-	dirs := []string{runtimeDir, runtimeDir + "/drivers", runtimeDir + "/lib", runtimeDir + "/host"}
-	for _, dir := range append([]string{"/usr/local", "/usr/local/bin", "/usr/local/lib"}, dirs...) {
+	dirs := []string{runtimeDir, runtimeDir + "/lib", runtimeDir + "/host"}
+	checkDirs := append([]string{"/usr/local", "/usr/local/bin", "/usr/local/lib"}, dirs...)
+	for _, dir := range append(checkDirs, runtimeDir+"/drivers") {
 		if err := checkDir(i.path(dir), uint32(i.uid)); err != nil {
 			return err
 		}
@@ -115,6 +114,7 @@ func (i *installer) installRuntime() error {
 	}
 	for _, name := range []string{
 		"devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
+		"drivers/darwin-lima.sh", "drivers/windows-wsl2.sh",
 		"lib/doctor.sh", "lib/guest-doctor.sh", "lib/guest-editor-setup.sh",
 	} {
 		if err := removeFile(i.path(filepath.Join(runtimeDir, name))); err != nil {

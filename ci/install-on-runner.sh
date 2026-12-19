@@ -31,6 +31,7 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
+test ! -e devvm/drivers
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
@@ -62,7 +63,9 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       grep -Fxq "exec $installed/devvm-host-network $(case $name in host-egress.sh) echo apply ;; *) echo firewall ;; esac) \"\$@\"" "$installed/$name"
     done
     test ! -e "$installed/devvm-list"
-    test ! -e "$installed/drivers/linux-incus.sh"
+    for name in linux-incus darwin-lima windows-wsl2; do
+      test ! -e "$installed/drivers/$name.sh"
+    done
     bash "$ci/test-devvm-list.sh" "$ci/../vm/test/legacy-devvm.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest"
   }
@@ -72,6 +75,10 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   legacy="$ci/../vm"
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
+  sudo install -d -m 0755 "$installed/drivers"
+  for name in darwin-lima windows-wsl2; do
+    sudo install -m 0755 /usr/bin/false "$installed/drivers/$name.sh"
+  done
   sudo install -m 0755 "$legacy/drivers/linux-incus.sh" "$installed/drivers/"
   sudo install -m 0755 "$legacy/lib/"host-{egress,firewall}.sh "$installed/"
   sudo install -m 0755 /usr/bin/false "$installed/devvm-list"

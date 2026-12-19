@@ -1,11 +1,84 @@
 package main
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
 )
+
+func TestDriverName(t *testing.T) {
+	for _, tt := range []struct{ name, goos, version, want string }{
+		{"Linux", "linux", "Linux version 6.8", "linux-incus"},
+		{"missing procfs", "linux", "", "linux-incus"},
+		{"Microsoft kernel", "linux", "Linux version 5.15-MiCroSoft", "windows-wsl2"},
+		{"WSL kernel", "linux", "Linux version 6.6-WSL2", "windows-wsl2"},
+		{"macOS", "darwin", "", "darwin-lima"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "version")
+			if tt.version != "" {
+				if err := os.WriteFile(path, []byte(tt.version), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := driverName(tt.goos, path); err != nil || got != tt.want {
+				t.Fatalf("driver = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnsupportedHost(t *testing.T) {
+	if os.Getenv("DEVVM_TEST_CHILD") == "1" {
+		os.Exit(run(".", os.Args[4:], os.Args[3], "version"))
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "version"), []byte("Microsoft WSL2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "incus"), []byte("#!/bin/sh\n: > called\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const darwin = "devvm: darwin-lima driver not implemented yet (see comments for the plan).\n"
+	const wsl = "devvm: windows-wsl2 driver not implemented yet (see comments for the plan).\n"
+	for _, tt := range []struct {
+		name, goos     string
+		args           []string
+		status         int
+		stdout, stderr string
+	}{
+		{"macOS help", "darwin", []string{"help"}, 0, help, ""},
+		{"WSL help", "linux", []string{"-h"}, 0, help, ""},
+		{"other help", "freebsd", []string{"--help"}, 0, help, ""},
+		{"allow help", "darwin", []string{"allow", "--help"}, 0, "usage: devvm allow [host ...] | --rm host ... | --refresh\n", ""},
+		{"macOS refresh", "darwin", []string{"allow", "--refresh"}, 2, "", darwin},
+		{"WSL refresh", "linux", []string{"allow", "--refresh"}, 2, "", wsl},
+		{"macOS default", "darwin", nil, 2, "", darwin},
+		{"WSL list", "linux", []string{"list"}, 2, "", wsl},
+		{"macOS shell", "darwin", []string{"shell"}, 2, "", darwin},
+		{"other OS", "freebsd", []string{"up"}, 1, "", "unsupported OS: freebsd\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestUnsupportedHost$", "--", tt.goos}, tt.args...)...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "DEVVM_TEST_CHILD=1", "PATH="+dir)
+			var out, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &stderr
+			if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+				t.Fatal(err)
+			}
+			if code := cmd.ProcessState.ExitCode(); code != tt.status || out.String() != tt.stdout || stderr.String() != tt.stderr {
+				t.Fatalf("got (%d, %q, %q), want (%d, %q, %q)", code, out.String(), stderr.String(), tt.status, tt.stdout, tt.stderr)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(dir, "called")); !os.IsNotExist(err) {
+		t.Fatalf("expected no Incus calls, marker stat: %v", err)
+	}
+}
 
 func TestListRejectsMissingOrRelativeIncus(t *testing.T) {
 	dir := t.TempDir()
