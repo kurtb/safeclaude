@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,7 +23,7 @@ func TestImageSignalExitCode(t *testing.T) {
 		t.Run(sig.String(), func(t *testing.T) {
 			parent, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			ctx, stop := imageBuildContext(parent)
+			ctx, stop := operationContext(parent, "image build")
 			defer stop()
 			if err := syscall.Kill(os.Getpid(), sig); err != nil {
 				t.Fatal(err)
@@ -345,27 +346,89 @@ esac
 	}
 }
 
-func TestGuestInstallStreamsOnlyGuestExecutable(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "devvm-guest"), "guest distribution asset", 0o755)
-	writeFile(t, filepath.Join(dir, "other-file"), "not a guest distribution asset", 0o600)
-	payload, err := openGuestBinary(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { payload.Close() })
-	path, log := stubIncus(t, "cat")
-	var stdout bytes.Buffer
-	d := driver{ctx: t.Context(), incusPath: path, name: testVM, stdout: &stdout, stderr: io.Discard,
-		stdin: strings.NewReader("caller stdin")}
-	if err := d.installGuestBase(payload); err != nil {
-		t.Fatal(err)
-	}
-	if got := stdout.String(); got != "guest distribution asset" {
-		t.Errorf("guest payload = %q", got)
-	}
-	if got := log(); !strings.Contains(got, "exec "+testVM+" -T -- bash -ceu ") ||
-		!strings.Contains(got, `"$stage/devvm-guest" setup`) {
-		t.Errorf("unexpected Incus calls: %s", got)
+func TestGuestInstall(t *testing.T) {
+	for _, tt := range []struct {
+		name, fail     string
+		exit           int
+		setup, cleanup bool
+	}{
+		{"success", "", 0, true, true},
+		{"directory not owned", "mkdir", 12, false, false},
+		{"partial copy", "push", 13, false, true},
+		{"interrupted copy", "interrupt", 143, false, true},
+		{"setup failed", "setup", 14, true, true},
+		{"cleanup failed", "cleanup", 15, true, true},
+		{"preserve primary failure", "both", 14, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			asset := filepath.Join(dir, "devvm-guest")
+			writeFile(t, asset, "guest distribution asset", 0o755)
+			payload, err := openGuestBinary(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer payload.Close()
+			if err := os.Remove(asset); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("FAIL", tt.fail)
+			t.Setenv("COPY", filepath.Join(dir, "copy"))
+			path, log := stubIncus(t, `
+set -eu
+if [ "$1" = file ]; then
+  case "$FAIL" in
+    push) head -c 1 > "$COPY"; exit 13 ;;
+    interrupt) head -c 1 > "$COPY"; kill -TERM "$PPID"; exec sleep 5 ;;
+  esac
+  cat > "$COPY"
+  exit 0
+fi
+test -z "$(cat)"
+case "$5" in
+  mkdir) echo /untrusted/path; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
+  rm)
+    # Cleanup must lead its own process group, outside the terminal's signals.
+    test "$(ps -o pgid= -p "$$" | tr -d ' ')" = "$$"
+    case "$FAIL" in cleanup|both) exit 15 ;; esac ;;
+  */devvm-guest) echo setup-output; case "$FAIL" in setup|both) exit 14 ;; esac ;;
+  *) exit 99 ;;
+esac
+`)
+			ctx, stop := operationContext(t.Context(), "guest upgrade")
+			defer stop()
+			var stdout bytes.Buffer
+			d := driver{ctx: ctx, incusPath: path, name: testVM, stdout: &stdout, stderr: io.Discard, stdin: strings.NewReader("caller stdin")}
+			err = d.installGuestBase(payload)
+			var status interface{ ExitCode() int }
+			if tt.exit == 0 && err != nil || tt.exit != 0 && (!errors.As(err, &status) || status.ExitCode() != tt.exit) {
+				t.Fatalf("install error = %v, want exit %d", err, tt.exit)
+			}
+			if tt.fail == "both" && !strings.Contains(err.Error(), "remove guest setup directory") {
+				t.Errorf("missing cleanup error: %v", err)
+			}
+			calls := log()
+			stage := regexp.MustCompile(`/usr/local/lib/devvm-setup-[A-Za-z0-9]+`).FindString(calls)
+			if stage == "" {
+				t.Fatalf("missing private directory: %s", calls)
+			}
+			const prefix = "exec " + testVM + " -T -- "
+			want := prefix + "mkdir -m 0700 -- " + stage + "\n"
+			binary := stage + "/devvm-guest"
+			if tt.cleanup {
+				want += "file push --mode 0700 --uid 0 --gid 0 -- - " + testVM + binary + "\n"
+				if tt.setup {
+					want += prefix + binary + " setup\n"
+					got, err := os.ReadFile(os.Getenv("COPY"))
+					if err != nil || string(got) != "guest distribution asset" || stdout.String() != "setup-output\n" {
+						t.Errorf("payload = %q (%v), stdout = %q", got, err, &stdout)
+					}
+				}
+				want += prefix + "rm -rf -- " + stage + "\n"
+			}
+			if calls != want {
+				t.Errorf("calls = %q, want %q", calls, want)
+			}
+		})
 	}
 }

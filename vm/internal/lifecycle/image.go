@@ -106,7 +106,7 @@ func (d driver) createIfAbsent(net string) error {
 }
 
 func (d driver) rebuildImage() error {
-	ctx, stop := imageBuildContext(d.ctx)
+	ctx, stop := operationContext(d.ctx, "image build")
 	defer stop()
 	d.ctx = ctx
 
@@ -150,20 +150,25 @@ func (d driver) rebuildImage() error {
 	return d.buildOnBridge(net, pool, old, payload)
 }
 
-type interruptedBuild struct{ signal syscall.Signal }
+type interruptedOperation struct {
+	operation string
+	signal    syscall.Signal
+}
 
-func (e interruptedBuild) Error() string { return "image build interrupted: " + e.signal.String() }
+func (e interruptedOperation) Error() string {
+	return e.operation + " interrupted: " + e.signal.String()
+}
 
-func (e interruptedBuild) ExitCode() int { return 128 + int(e.signal) }
+func (e interruptedOperation) ExitCode() int { return 128 + int(e.signal) }
 
-func imageBuildContext(parent context.Context) (context.Context, func()) {
+func operationContext(parent context.Context, operation string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(parent)
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		select {
 		case sig := <-signals:
-			cancel(interruptedBuild{sig.(syscall.Signal)})
+			cancel(interruptedOperation{operation, sig.(syscall.Signal)})
 		case <-ctx.Done():
 		}
 	}()
@@ -222,7 +227,11 @@ func (d driver) createBuilderResource(args ...string) error {
 	// Once Incus receives a create request, wait for the result so cleanup knows
 	// what succeeded. Neither a CLI cancellation nor a terminal signal to the
 	// CLI's process group should orphan that operation.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 20*time.Minute)
+	return d.protectedIncus(20*time.Minute, args...)
+}
+
+func (d driver) protectedIncus(timeout time.Duration, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, d.incusPath, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
