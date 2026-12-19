@@ -11,6 +11,7 @@ done < <(find "$vm" -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
+"/usr/bin/python3" -B "$vm/test/install-host-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
@@ -53,7 +54,11 @@ nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
-install -m 0755 "$vm"/host/host-{egress,firewall}.sh "$3" /usr/local/lib/devvm/
+network=/usr/local/lib/devvm/devvm-host-network
+install -m 0755 "$3" "$network"
+for alias in host-egress.sh host-firewall.sh; do
+  install -m 0755 "$3" "/usr/local/lib/devvm/$alias"
+done
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
@@ -95,8 +100,13 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
   ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
 fi
 ip -n source-test link set client up
-egress=/usr/local/lib/devvm/host-egress.sh
-"$egress"
+/usr/local/lib/devvm/host-egress.sh
+for alias in host-egress.sh host-firewall.sh; do
+  status=0
+  "/usr/local/lib/devvm/$alias" apply 2>/run/alias-error || status=$?
+  [[ $status == 2 ]]
+  grep -Fq 'usage: devvm-host-network' /run/alias-error
+done
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 [[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null
@@ -106,13 +116,17 @@ grep -F 'table inet devvm' /run/test-rules >/dev/null
 cp /run/test-rules /run/first-policy
 rm /run/test-rules
 chown 65534:65534 /etc/devvm/firewall.nft
-if /usr/local/lib/devvm/host-firewall.sh --restore >/run/restore-error 2>&1; then
+if "$network" firewall --restore >/run/restore-error 2>&1; then
   echo 'firewall restore accepted a non-root-owned policy' >&2
   exit 1
 fi
 grep -Fq 'firewall.nft must be root-owned' /run/restore-error
 test ! -e /run/test-rules
 chown 0:0 /etc/devvm/firewall.nft
+"$network" firewall --restore
+cmp /run/first-policy /run/test-rules
+rm /run/test-rules
+# Units loaded before daemon-reload still use the old path.
 /usr/local/lib/devvm/host-firewall.sh --restore
 cmp /run/first-policy /run/test-rules
 grep -Fx 'test readback of -s list table bridge devvm' /run/devvm-firewall-applied/bridge
@@ -223,7 +237,7 @@ grep -Fxc 'server=/mixed.test/1.1.1.1' /run/test-dns | grep -Fx 1
 sed -n 's|^server=/\([^/]*\)/.*|\1|p' /run/test-dns | cmp - "$live"
 cp "$live" /run/good-domains
 apply_must_fail() {
-  if /usr/local/lib/devvm/host-egress.sh > /run/error 2>&1; then exit 1; fi
+  if "$network" apply > /run/error 2>&1; then exit 1; fi
   grep -Fi "$1" /run/error
   cmp /run/good-domains "$live"
   cmp /run/good-proxy /etc/devvm/haproxy.cfg

@@ -190,10 +190,11 @@ Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs aft
    unsafe saved policy (for example, one owned by a non-root user) fails the
    required firewall unit and blocks Incus and the proxy from starting. With
    guests stopped and `/etc/devvm` root-owned and not writable by other users,
-   regenerate the policy with `sudo /usr/local/lib/devvm/host-firewall.sh` before
-   restarting the firewall unit, Incus and the proxy. The installer puts `devvm`
-   on PATH. Sourcing `devvm.sh` still defines the command in Bash, but is no longer
-   necessary.
+   regenerate the policy with
+   `sudo /usr/local/lib/devvm/devvm-host-network firewall` before restarting
+   the firewall unit, Incus and the proxy. The installer links
+   `/usr/local/bin/devvm` directly to the Go binary. Existing scripts can still
+   execute or source `/usr/local/lib/devvm/devvm.sh` in Bash.
 2. Ensure your shell is in the `incus-admin` group (`newgrp incus-admin` or
    re-login) so `devvm` can talk to the Incus socket.
 
@@ -243,7 +244,11 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 ## Guest toolbox
 
 `devvm-guest setup` (root) installs the minimum: git, `gh`, Docker, Claude
-Code and the `dev` user. `/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
+Code and the `dev` user. The Go helper downloads the upstream Claude installer
+and runs it only after a successful download, in a fresh `dev` login. Setup skips
+an existing executable; upgrade runs its updater as `dev`.
+
+`/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
 `yolo-*` aliases — in five groups (`base`, `node`, `mise`, `agents`, `git`).
@@ -254,6 +259,11 @@ needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
 
 The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+It recognizes the five legacy names by executable basename. Guest setup installs
+only the helper and its `gh-auth-setup` symlink, not a host login. The release
+and host runtime retain standalone shell adapters for explicit interpreter
+calls. After changing the Go alias table, run `go generate ./cmd/devvm-guest`
+from `vm/` and commit the updated adapters.
 To run the offline personal and login parity tests against it, run from `vm/`:
 
 ```sh

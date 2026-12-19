@@ -175,3 +175,26 @@ func TestLegacyFirewallReadback(t *testing.T) {
 		t.Error("changed policy still matched legacy readback")
 	}
 }
+
+func TestRestoreHook(t *testing.T) {
+	const current = "devvm-host-network firewall --restore"
+	const old = "host-firewall.sh --restore"
+	for _, tt := range []struct {
+		name, command        string
+		native, legacy, want bool
+	}{
+		{"current unit", current, true, false, true},
+		{"before daemon reload", old, true, true, true},
+		{"missing old path", old, true, false, false},
+		{"missing binary", current, false, true, false},
+		{"regenerate instead of restore", "devvm-host-network firewall", true, true, false},
+		{"extra argument", current + " extra", true, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			hooks := "{ argv[]=/usr/local/lib/devvm/" + tt.command + " ; ignore_errors=no }"
+			if got := hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
+				t.Errorf("hasRestoreHook = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

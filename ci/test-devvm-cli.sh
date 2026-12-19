@@ -3,6 +3,7 @@
 set -euo pipefail
 host=${1:?expected host CLI}
 guest=${2-}
+adapter=${3-}
 vm=$(cd "$(dirname "$0")/../vm" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -55,7 +56,22 @@ grep -Fq 'usage: devvm cp push' "$work/err"
 test ! -e "$work/trace"
 expect 42 "$host" stop --name 'Mixed Case! 42'
 hash=$(printf '%s' 'name:Mixed Case! 42' | sha1sum)
-printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" | cmp - "$work/trace"
+printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" >"$work/expected"
+cmp "$work/expected" "$work/trace"
+if [[ -n $adapter ]]; then
+  : > "$work/trace"
+  expect 42 "$adapter" stop --name 'Mixed Case! 42'
+  cmp "$work/expected" "$work/trace"
+  : > "$work/trace"
+  # shellcheck disable=SC2016 # The sourced function must return to this shell.
+  expect 42 bash -c 'source "$1" || exit; shift; devvm "$@"; rc=$?; echo returned; exit "$rc"' _ "$adapter" stop --name 'Mixed Case! 42'
+  grep -Fxq returned "$work/out"
+  cmp "$work/expected" "$work/trace"
+fi
+: > "$work/trace"
+ln -s "$host" "$work/alias"
+expect 1 "$work/alias" stats
+grep -Fxq '<project>' "$work/trace"
 : > "$work/trace"
 printf '#!/bin/sh\nexit 88\n' > git
 chmod +x git
@@ -105,5 +121,34 @@ if [[ -n $guest ]]; then
   grep -Fq 'doctor [DOMAIN ...]' "$work/out"
   expect 1 "$guest" doctor
   grep -Fq 'guest doctor requires at least one allowlisted domain' "$work/err"
+  # The user helpers reject root before starting a download or update.
+  if (( EUID != 0 )); then
+    printf '#!/bin/sh\necho ready\nexec sleep 60\n' > "$work/bin/curl"
+    chmod +x "$work/bin/curl"
+    mkdir -p "$work/.local/bin"
+    HOME="$work" TMPDIR="$work" python3 -B - "$guest" <<'END'
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+
+for action in ("install-claude", "update-claude"):
+    if action == "update-claude":
+        home = pathlib.Path(os.environ["HOME"])
+        (home / "bin/curl").replace(home / ".local/bin/claude")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with subprocess.Popen([sys.argv[1], action], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                assert child.stdout.readline() == b"ready\n"
+                child.send_signal(sig)
+                assert child.wait(timeout=5) == 130, child.stderr.read()
+                assert not list(pathlib.Path(os.environ["TMPDIR"]).glob("devvm-claude-*"))
+            finally:
+                if child.poll() is None:
+                    child.kill()
+END
+  fi
 fi
 echo 'Native command dispatch checks passed'

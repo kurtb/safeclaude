@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the host-side egress enforcement root-owned, so a user/agent that can
 # write the checkout can NOT alter what runs as root.
-# Shared by install-host.sh and the Incus-free egress test rig.
+# Used by the Incus-free egress test rig.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST=/usr/local/lib/devvm
@@ -32,17 +32,18 @@ read -r hmaj hmin <<<"${hv:-0 0}"
 
 install -d -o root -g root -m 0755 "$DEST"
 if [[ -n "$binary" ]]; then
-  candidate=$(mktemp "$DEST/.devvm-host-network.XXXXXX")
+  candidate=
   trap 'rm -f "$candidate"' EXIT
-  install -T -o root -g root -m 0755 "$binary" "$candidate"
-  mv -fT "$candidate" "$DEST/devvm-host-network"
-  scripts="$SRC/host"
+  for name in devvm-host-network host-firewall.sh host-egress.sh; do
+    candidate=$(mktemp "$DEST/.$name.XXXXXX")
+    install -T -o root -g root -m 0755 "$binary" "$candidate"
+    mv -fT "$candidate" "$DEST/$name"
+  done
+  trap - EXIT
 else
-  scripts="$SRC/lib"
+  install -o root -g root -m 0755 "$SRC"/lib/host-{firewall,egress}.sh "$DEST/"
+  rm -f "$DEST/devvm-host-network"
 fi
-# Preserve the installed paths used by systemd and the Incus driver.
-install -o root -g root -m 0755 "$scripts"/host-{firewall,egress}.sh "$DEST/"
-if [[ -z "$binary" ]]; then rm -f "$DEST/devvm-host-network"; fi
 install -o root -g root -m 0644 "$SRC/allowlist.py" "$DEST/allowlist.py"
 install -o root -g root -m 0644 "$SRC/allowlist.conf"       "$DEST/allowlist.conf"
 install -o root -g root -m 0644 "$SRC/proxy/haproxy.cfg"    "$DEST/haproxy.cfg"
@@ -69,7 +70,7 @@ systemctl daemon-reload
 # A running proxy keeps its old unit settings until restarted.
 if [ "$unit_changed" = 1 ]; then systemctl try-restart devvm-proxy.service || true; fi
 
-echo "Installed to $DEST (root-owned). The driver runs $DEST/host-egress.sh via sudo."
+echo "Installed to $DEST (root-owned)."
 echo "Requires haproxy and nftables. Incus serves DNS using dnsmasq-base."
 echo "Keep any standalone dnsmasq.service inactive and disabled or masked."
 echo "devvm runs its own HAProxy instance through devvm-proxy.service."

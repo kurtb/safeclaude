@@ -205,7 +205,7 @@ up() {
     --address=/ssrf-hostpub.test/"$RIG_HOSTPUB"
 
 
-  DEVVM_PROXY_DNS=127.0.0.1:5399 /usr/local/lib/devvm/host-egress.sh
+  DEVVM_PROXY_DNS=127.0.0.1:5399 /usr/local/lib/devvm/devvm-host-network apply
   echo "rig up: guest $GUEST_IP on $DEVVM_NET, DNS upstream $UPSTREAM"
 }
 
