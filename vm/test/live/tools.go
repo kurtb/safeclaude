@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -41,6 +42,10 @@ type -P git gh curl jq docker claude`)); err != nil {
 			return fmt.Errorf("inconsistent guest login helper support")
 		}
 		if legacy {
+			// Integration provisions the current guest, never a pre-helper image.
+			if os.Getenv("DEVVM_TEST_GUEST_TOOLS") == "1" {
+				return errors.New("current guest lacks required login helpers")
+			}
 			fmt.Println("Legacy guest: login helpers unavailable; checking installed Claude")
 			return stream(dev("claude --version"))
 		}

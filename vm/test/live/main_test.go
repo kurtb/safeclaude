@@ -81,6 +81,7 @@ esac`)
 }
 
 func TestLoginTools(t *testing.T) {
+	t.Setenv("DEVVM_TEST_GUEST_TOOLS", "0")
 	const unsupported = `echo 'usage: devvm-guest {setup | tools}' >&2; exit 2`
 	for _, tc := range []struct {
 		name, check, install string
@@ -108,6 +109,10 @@ func TestLoginTools(t *testing.T) {
 			}
 			if err := loginTools(dev); (err == nil) != tc.ok {
 				t.Fatalf("loginTools: %v", err)
+			}
+			t.Setenv("DEVVM_TEST_GUEST_TOOLS", "1")
+			if err := loginTools(dev); err == nil {
+				t.Fatal("integration accepted missing or broken login helpers")
 			}
 		})
 	}

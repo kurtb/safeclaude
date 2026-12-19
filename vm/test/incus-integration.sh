@@ -129,7 +129,7 @@ GUEST
   incus exec "$name" -T -- rm "$marker"
   incus snapshot delete "$name" restore-check
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
-    "$live" tools "$name"
+    DEVVM_TEST_GUEST_TOOLS=1 "$live" tools "$name"
   fi
 fi
 if [[ $mode == vm && ${2:-} == --test-clean ]]; then
@@ -166,7 +166,7 @@ if [[ $mode == vm ]]; then
   incus network list --format json | jq -e '
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
   git remote remove origin
-  # Measure consecutive fresh instances on the same runner, pool and image.
+  # Diagnostic timings only: clone 2 starts with clone 1 still running.
   peer_label="$name-1"
   for clone in {1..5}; do
     (
