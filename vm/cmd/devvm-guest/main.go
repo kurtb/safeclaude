@@ -21,6 +21,8 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
+const guestBin = "/usr/local/bin/devvm-guest"
+
 type guest struct {
 	ctx         context.Context
 	in          *os.File
