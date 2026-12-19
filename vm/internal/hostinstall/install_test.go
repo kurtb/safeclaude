@@ -153,6 +153,7 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 func TestRuntimeInstall(t *testing.T) {
 	legacy := []string{
 		runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
+		runtimeDir + "/drivers/darwin-lima.sh", runtimeDir + "/drivers/windows-wsl2.sh",
 		runtimeDir + "/lib/doctor.sh", runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
 	}
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {

@@ -10,7 +10,7 @@ trap 'rm -rf -- "$stage"' EXIT
 git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
 (
   cd "$stage/devvm"
-  rm -rf -- test
+  rm -rf -- test drivers
   rm -f -- host/install-egress.sh
   touch .release-bundle
   for arch in amd64 arm64; do

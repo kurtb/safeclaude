@@ -35,6 +35,7 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
+test ! -e devvm/drivers
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
@@ -97,7 +98,9 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
         grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
     done
     test ! -e "$installed/devvm-list"
-    test ! -e "$installed/drivers/linux-incus.sh"
+    for name in linux-incus incus-editor darwin-lima windows-wsl2; do
+      test ! -e "$installed/drivers/$name.sh"
+    done
     bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
@@ -121,8 +124,9 @@ LAUNCHER
   sudo install -m 0755 "$work/launcher" /usr/local/bin/devvm
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
-  # Inert stand-ins: upgrade must remove the driver/list and replace both hooks.
-  for name in drivers/linux-incus.sh devvm-list host-egress.sh host-firewall.sh; do
+  # Inert stand-ins: upgrade must remove the drivers/list and replace both hooks.
+  sudo install -d -m 0755 "$installed/drivers"
+  for name in drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh devvm-list host-egress.sh host-firewall.sh; do
     sudo install -m 0755 /usr/bin/false "$installed/$name"
   done
   install_release

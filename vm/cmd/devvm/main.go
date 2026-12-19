@@ -160,24 +160,24 @@ func scrubOrigin(origin string) (string, bool) {
 	return scheme + rest[at+1:], true
 }
 
-// driverPath returns an empty path and true for native Linux dispatch.
-// Other supported platforms use the returned external driver path.
-func driverPath(dir string) (string, bool, error) {
-	var driver string
-	switch runtime.GOOS {
+func driverName(goos, versionPath string) (string, error) {
+	switch goos {
 	case "linux":
-		version, _ := os.ReadFile("/proc/version") // An unavailable procfs does not identify WSL.
+		version, _ := os.ReadFile(versionPath) // An unavailable procfs does not identify WSL.
 		if v := asciiLower(string(version)); strings.Contains(v, "microsoft") || strings.Contains(v, "wsl") {
-			driver = "windows-wsl2.sh"
-		} else {
-			return "", true, nil
+			return "windows-wsl2", nil
 		}
+		return "linux-incus", nil
 	case "darwin":
-		driver = "darwin-lima.sh"
+		return "darwin-lima", nil
 	default:
-		return "", false, fmt.Errorf("unsupported OS: %s", runtime.GOOS)
+		return "", fmt.Errorf("unsupported OS: %s", goos)
 	}
-	return filepath.Join(dir, "drivers", driver), false, nil
+}
+
+func refuseDriver(driver string) int {
+	fmt.Fprintf(os.Stderr, "devvm: %s driver not implemented yet (see comments for the plan).\n", driver)
+	return 2
 }
 
 func command(name string, args ...string) *exec.Cmd {
@@ -277,7 +277,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 	}
 }
 
-func run(dir string, args []string) int {
+func run(dir string, args []string, goos, versionPath string) int {
 	if len(args) > 0 && args[0] == "__install-host" {
 		return hostinstall.Run(dir, args[1:], os.Stdout, os.Stderr)
 	}
@@ -291,27 +291,24 @@ func run(dir string, args []string) int {
 		fmt.Print(help)
 		return 0
 	}
-	driver, linux, err := driverPath(dir)
+	driver, err := driverName(goos, versionPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	if inv.verb == "allow" {
 		return allow(inv.args, func() int {
-			if linux {
-				return runNative(dir, "refresh", "_", "", nil)
+			if driver != "linux-incus" {
+				return refuseDriver(driver)
 			}
-			return commandStatus(command(driver, "refresh", "_", "", dir).Run(), driver)
+			return runNative(dir, "refresh", "_", "", nil)
 		})
 	}
-	if inv.verb == "list" && linux {
-		return listInstances()
+	if driver != "linux-incus" {
+		return refuseDriver(driver)
 	}
-	if !linux {
-		if _, err := exec.LookPath(driver); err != nil {
-			fmt.Fprintf(os.Stderr, "driver not available/executable: %s\n", driver)
-			return 1
-		}
+	if inv.verb == "list" {
+		return listInstances()
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -334,22 +331,12 @@ func run(dir string, args []string) int {
 				fmt.Fprintln(os.Stderr, "devvm: removed credentials from the origin URL before using it. Keep Git tokens in a credential helper, not in the remote URL.")
 			}
 		}
-		status := 0
-		if linux {
-			status = runNative(dir, "ensure", name, origin, nil)
-		} else {
-			status = commandStatus(command(driver, "ensure", name, origin, dir).Run(), driver)
-		}
-		if status != 0 {
+		if status := runNative(dir, "ensure", name, origin, nil); status != 0 {
 			return status
 		}
 		inv.verb = "shell"
 	}
-	if linux {
-		return runNative(dir, inv.verb, name, "", inv.args)
-	}
-	driverArgs := append([]string{driver, inv.verb, name, "", dir}, inv.args...)
-	return commandStatus(syscall.Exec(driver, driverArgs, os.Environ()), driver)
+	return runNative(dir, inv.verb, name, "", inv.args)
 }
 
 func main() {
@@ -358,5 +345,5 @@ func main() {
 		fmt.Fprintf(os.Stderr, "devvm: locate runtime directory: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(run(filepath.Dir(executable), os.Args[1:]))
+	os.Exit(run(filepath.Dir(executable), os.Args[1:], runtime.GOOS, "/proc/version"))
 }

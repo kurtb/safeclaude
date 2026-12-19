@@ -1,7 +1,7 @@
 # devvm quickstart (Linux + Incus) — a learning runbook
 
 Stand up one project VM with host-enforced egress, verify the boundary, then run
-Claude inside it. Runs on a **Linux host with KVM** (not inside a container).
+Claude inside it. Runs on a **Linux host with KVM** (not inside a container or WSL2). See [unsupported hosts](README.md#unsupported-hosts).
 Each step says *what* and *why*; run them yourself and read the output.
 
 > Status: experimental. Read the known limitations in [`README.md`](README.md)
