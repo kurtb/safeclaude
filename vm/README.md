@@ -160,7 +160,7 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 - SSH, other ports, host services and outside DNS are unreachable;
 - with the proxy stopped, nothing gets out.
 
-From `vm/`, run `go test -count=1 ./test/cli` for offline CLI contracts with stubbed Incus. On a disposable release runner, add `-args -installed` to exercise the installed launcher, Bash adapter and guest binary, including the clone arguments after origin redaction.
+From `vm/`, run `go test -count=1 ./test/cli` for offline CLI contracts with stubbed Incus. On a disposable release runner with Go, add `-args -installed` to exercise the installed launcher, Bash adapter and guest binary, including the clone arguments after origin redaction.
 
 Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Its full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The offline CLI and isolated checks build with the Go toolchain specified in `go.mod`. The isolated checks use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 

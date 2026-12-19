@@ -17,7 +17,7 @@ python3 -B "$vm/test/host-vscode-settings-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
 "$vm/test/guest-doctor-test.sh"
 "$vm/test/editor-cp-test.sh"
-(cd "$vm" && GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -count=1 ./test/cli)
+(cd "$vm" && GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -count=1 ./cmd/devvm ./test/cli)
 
 LC_ALL=C awk -F. '
   /^[[:space:]]*(#|$)/ { next }

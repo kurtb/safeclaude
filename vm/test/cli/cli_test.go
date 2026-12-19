@@ -86,8 +86,11 @@ func incus(args []string) int {
 	case "exec":
 		switch {
 		case slices.Contains(args, "cat"):
+			parent := os.Getppid()
 			fmt.Print("partial")
-			time.Sleep(time.Minute)
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && os.Getppid() == parent; {
+				time.Sleep(50 * time.Millisecond)
+			}
 			return 88
 		case slices.Contains(args, "id"):
 			fmt.Println(1000)
@@ -298,10 +301,14 @@ func (c cli) interrupt(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	deadline := time.After(5 * time.Second)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	for {
 		select {
+		case <-deadline:
+			cancel()
+			t.Fatalf("staging file never received data: %v", <-done)
 		case err := <-done:
 			t.Fatalf("copy exited before interrupt: %v", err)
 		case <-time.After(10 * time.Millisecond):
@@ -342,22 +349,22 @@ func (c cli) origin(t *testing.T) {
 		c.bin = dir
 	}
 	for _, tc := range []struct {
-		origin, want string
-		warn         bool
+		origin, want  string
+		warn, invalid bool
 	}{
-		{"https://alice:dummy-secret@example.invalid/acme/app.git", "https://example.invalid/acme/app.git", true},
-		{"https://dummy-secret@example.invalid/acme/app.git", "https://example.invalid/acme/app.git", true},
-		{"HTTP://alice:dummy-secret@example.invalid/app.git", "HTTP://example.invalid/app.git", true},
-		{"https://alice:dummy@secret@example.invalid:8443/app.git", "https://example.invalid:8443/app.git", true},
-		{"https://alice:dummy-secret@example.invalid", "https://example.invalid", true},
-		{"https://alice:dummy-secret@example.invalid?x=1", "https://example.invalid?x=1", true},
-		{"ssh://alice:dummy-secret@example.invalid/app.git", "ssh://example.invalid/app.git", true},
-		{"ssh://git@example.invalid/acme/app.git", "ssh://git@example.invalid/acme/app.git", false},
-		{"https://alice:dummy-secret@example.invalid?q=@other.invalid/app.git", "https://example.invalid?q=@other.invalid/app.git", true},
-		{"https://example.invalid/acme/app.git", "https://example.invalid/acme/app.git", false},
-		{"https://example.invalid/acme/app@v1.git", "https://example.invalid/acme/app@v1.git", false},
-		{"git@example.invalid:acme/app.git", "git@example.invalid:acme/app.git", false},
-		{"", "", false},
+		{"https://alice:dummy-secret@example.invalid/acme/app.git", "https://example.invalid/acme/app.git", true, false},
+		{"https://dummy-secret@example.invalid/acme/app.git", "https://example.invalid/acme/app.git", true, false},
+		{"HTTP://alice:dummy-secret@example.invalid/app.git", "HTTP://example.invalid/app.git", true, false},
+		{"https://alice:dummy@secret@example.invalid:8443/app.git", "https://example.invalid:8443/app.git", true, false},
+		{"https://alice:dummy-secret@example.invalid", "https://example.invalid", true, false},
+		{"https://alice:dummy-secret@example.invalid?x=1", "https://example.invalid?x=1", true, true},
+		{"ssh://alice:dummy-secret@example.invalid/app.git", "ssh://example.invalid/app.git", true, false},
+		{"ssh://git@example.invalid/acme/app.git", "ssh://git@example.invalid/acme/app.git", false, false},
+		{"https://alice:dummy-secret@example.invalid?q=@other.invalid/app.git", "https://example.invalid?q=@other.invalid/app.git", true, false},
+		{"https://example.invalid/acme/app.git", "https://example.invalid/acme/app.git", false, false},
+		{"https://example.invalid/acme/app@v1.git", "https://example.invalid/acme/app@v1.git", false, true},
+		{"git@example.invalid:acme/app.git", "git@example.invalid:acme/app.git", false, false},
+		{"", "", false, false},
 	} {
 		t.Run("origin="+tc.origin, func(t *testing.T) {
 			local := c
@@ -375,9 +382,8 @@ func (c cli) origin(t *testing.T) {
 			if tc.origin != "" {
 				git("remote", "add", "origin", tc.origin)
 			}
-			invalid := tc.want == "https://example.invalid?x=1" || tc.want == "https://example.invalid/acme/app@v1.git"
 			status := 0
-			if !*installed || invalid {
+			if !*installed || tc.invalid {
 				status = 1
 			}
 			r := local.run(t, status, c.host, "up", "--name", project)
@@ -405,7 +411,7 @@ func (c cli) origin(t *testing.T) {
 				if !strings.Contains(r.out, "starting empty workspace") || r.stderr != "" {
 					t.Fatalf("missing origin: %s%s", r.out, r.stderr)
 				}
-			case invalid:
+			case tc.invalid:
 				if !strings.Contains(r.stderr, "refusing odd repo dir name derived from origin: '"+filepath.Base(strings.TrimSuffix(tc.want, ".git"))+"'") {
 					t.Fatal(r.stderr)
 				}
