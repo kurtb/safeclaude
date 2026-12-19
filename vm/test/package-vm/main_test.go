@@ -17,22 +17,33 @@ func TestInterruptCleansStage(t *testing.T) {
 		return
 	}
 	tmp := t.TempDir()
-	git := `#!/bin/sh
-case "$1" in
- show) echo "abcd 123" ;;
- rev-parse) pwd ;;
- -C) kill -INT "$PPID"; exec sleep 30 ;;
- *) exit 2 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(tmp, "git"), []byte(git), 0755); err != nil {
-		t.Fatal(err)
+	for name, script := range map[string]string{
+		"git": `case "$1" in show) echo "abcd 123";; rev-parse) pwd;; esac`,
+		"tar": `mkdir "$4/devvm"`,
+		"go": `
+set -e
+test "$GOTMPDIR/devvm" = "$PWD"
+mkdir "$GOTMPDIR/go-build"
+sleep 30 &
+kill -INT "$PPID"
+wait
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(tmp, name), []byte("#!/bin/sh\n"+script), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInterruptCleansStage$")
+	// A surviving compiler would keep the combined output pipe open.
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(), "PACKAGE_VM_HELPER=1", "TMPDIR="+tmp, "PATH="+tmp+":"+os.Getenv("PATH"))
+	start := time.Now()
 	output, err := cmd.CombinedOutput()
+	if time.Since(start) >= cmd.WaitDelay {
+		t.Fatalf("compiler did not exit promptly: %s", output)
+	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 130 {
 		t.Fatalf("want interrupt status 130, got %v: %s", err, output)

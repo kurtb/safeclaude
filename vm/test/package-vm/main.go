@@ -154,11 +154,15 @@ func build(ctx context.Context, vm, arch string, args ...string) error {
 	flags := []string{"build", "-trimpath", "-buildvcs=false", "-mod=readonly"}
 	cmd := exec.CommandContext(ctx, "go", append(flags, args...)...)
 	cmd.Dir = vm
-	cmd.Env = append(cmd.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch)
+	cmd.Env = append(cmd.Environ(), "GOTOOLCHAIN=local", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux",
+		"GOARCH="+arch, "GOTMPDIR="+filepath.Dir(vm))
 	return command(cmd)
 }
 
 func command(cmd *exec.Cmd) error {
+	// Include compiler and compressor children when cancelling a build.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s: %w", cmd, err)
