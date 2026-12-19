@@ -69,12 +69,16 @@ If the host crashes during a build, look for a leftover `dvmbase-build-*` VM in 
 
 The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
 
-Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. If `/root/workspace` contains exactly one non-hidden directory, the shell starts there. Exit it and run the installed guest setup from the host:
+Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. If `/root/workspace` contains exactly one non-hidden directory, the shell starts there. Exit it and run guest setup from the host:
 
 ```bash
 devvm upgrade
 devvm
 ```
+
+Both `devvm upgrade` and `devvm rebuild-image` copy only the matching
+`devvm-guest` executable into a temporary, root-only guest directory for
+setup. Neither requires a previously installed guest helper or host mount.
 
 `devvm upgrade` runs in the foreground and is safe to re-run. It disables
 caching in the guest's `systemd-resolved` so cached aliases cannot outlive their
