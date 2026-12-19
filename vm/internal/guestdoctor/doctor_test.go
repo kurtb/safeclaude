@@ -4,26 +4,17 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-func TestGuestDoctorParity(t *testing.T) {
+func TestGuestDoctor(t *testing.T) {
 	bin := t.TempDir()
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", bin)
 	fixtures := map[string]string{
 		"su": `
 [ "$1 $2 $3 $4 $5" = '- dev -s /bin/bash -c' ] || exit 23
-if [ "$#" = 6 ]; then
-  if [ "${TEST_TOOLS_MISSING:-}" = yes ]; then
-    echo 'FAIL  missing guest tool: docker' >&2
-    exit 1
-  fi
-  exit 0
-fi
 [ "$#" = 9 ] && [ "$6" = 'command -v "$1" >/dev/null' ] &&
     [ "$7 $8" = '-- devvm-doctor' ] || exit 23
 [ "${TEST_TOOLS_MISSING:-}" != yes ] || [ "$9" != docker ]
@@ -40,57 +31,59 @@ esac
 [ "$#" = 10 ] || exit 23
 [ "$1 $2 $3 $4 $5 $6 $8 $9" = '-q --ipv4 --noproxy * -sI --max-time --output /dev/null' ] || exit 23
 case "${10}" in
-    https://example.com/) test "$7" = 8 || exit 23; exit 6 ;;
+    https://example.com/) test "$7" = 8 || exit 23; test "${TEST_DENIED_HTTPS:-}" = yes && exit 0; exit 6 ;;
     https://tls-failure.test/) test "$7" = 12 || exit 23; exit 35 ;;
     https://reachable.test/) test "$7" = 12 ;;
     *) exit 23 ;;
 esac
 `,
 	}
-	// A stub replaces each network-facing probe. Keep flags checked above, and
-	// run the legacy script with the identical fixtures for parity.
 	for file, fixture := range fixtures {
 		if err := os.WriteFile(filepath.Join(bin, file), []byte("#!/bin/sh\n"+fixture), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	const (
+		tools     = "OK    base guest tools for dev\n"
+		blocked   = "OK    denied name blocked: example.com\n"
+		reachable = "OK    HTTPS response from all 1 allowlisted domains\n"
+	)
 	for _, tc := range []struct {
-		name                              string
-		domains                           []string
-		missingTools, deniedDNS, wantFail bool
+		name                                 string
+		domains                              []string
+		missingTools, deniedDNS, deniedHTTPS string
+		stdout, stderr                       string
+		wantFail                             bool
 	}{
-		{name: "reachable", domains: []string{"reachable.test"}},
-		{name: "DNS and HTTPS failures", domains: []string{"reachable.test", "dns-failure.test", "tls-failure.test"}, wantFail: true},
-		{name: "denied name answers DNS", domains: []string{"reachable.test"}, deniedDNS: true, wantFail: true},
-		{name: "base tool missing", domains: []string{"reachable.test"}, missingTools: true, wantFail: true},
+		{name: "reachable", domains: []string{"reachable.test"}, stdout: tools + blocked + reachable},
+		{name: "DNS and HTTPS failures", domains: []string{"reachable.test", "dns-failure.test", "tls-failure.test"},
+			wantFail: true, stdout: tools + blocked, stderr: strings.Join([]string{
+				"FAIL  DNS: dns-failure.test (no IPv4 answer)",
+				"FAIL  HTTPS: tls-failure.test (resolved, curl exit 35)",
+			}, "\n") + "\n"},
+		{name: "denied name answers DNS", domains: []string{"reachable.test"}, deniedDNS: "yes",
+			wantFail: true, stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
+		{name: "denied name returns HTTPS", domains: []string{"reachable.test"}, deniedHTTPS: "yes",
+			wantFail: true, stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
+		{name: "base tool missing", domains: []string{"reachable.test"}, missingTools: "yes",
+			wantFail: true, stdout: blocked + reachable, stderr: "FAIL  missing guest tool: docker\nFAIL  base guest setup for dev (run devvm upgrade)\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.deniedDNS {
-				t.Setenv("TEST_DENIED_DNS", "yes")
-			}
-			if tc.missingTools {
-				t.Setenv("TEST_TOOLS_MISSING", "yes")
-			}
-			legacy := exec.CommandContext(t.Context(), "bash", append([]string{"../../lib/guest-doctor.sh"}, tc.domains...)...)
-			var wantOut, wantErr bytes.Buffer
-			legacy.Stdout, legacy.Stderr = &wantOut, &wantErr
-			if err := legacy.Run(); (err != nil) != tc.wantFail {
-				t.Fatalf("bad legacy fixture: err=%v, stderr=%q", err, &wantErr)
+			t.Setenv("TEST_DENIED_DNS", tc.deniedDNS)
+			t.Setenv("TEST_DENIED_HTTPS", tc.deniedHTTPS)
+			t.Setenv("TEST_TOOLS_MISSING", tc.missingTools)
+			var wantErr error
+			if tc.wantFail {
+				wantErr = ErrChecksFailed
 			}
 			var out, stderr bytes.Buffer
 			// Run uses the staged fallback because this test binary is not GuestBin.
 			err := Run(t.Context(), tc.domains, &out, &stderr)
-			if tc.wantFail && !errors.Is(err, ErrChecksFailed) || !tc.wantFail && err != nil {
-				t.Fatalf("Run error = %v; want failed = %v", err, tc.wantFail)
+			if !errors.Is(err, wantErr) {
+				t.Errorf("Run error = %v; want %v", err, wantErr)
 			}
-			if out.String() != wantOut.String() {
-				t.Errorf("stdout = %q; want %q", &out, &wantOut)
-			}
-			got, want := strings.Split(stderr.String(), "\n"), strings.Split(wantErr.String(), "\n")
-			slices.Sort(got)
-			slices.Sort(want)
-			if !slices.Equal(got, want) {
-				t.Errorf("stderr lines = %q; want %q", got, want)
+			if out.String() != tc.stdout || stderr.String() != tc.stderr {
+				t.Errorf("stdout = %q; want %q; stderr = %q; want %q", &out, tc.stdout, &stderr, tc.stderr)
 			}
 		})
 	}

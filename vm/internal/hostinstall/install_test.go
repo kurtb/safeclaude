@@ -151,6 +151,10 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 }
 
 func TestRuntimeInstall(t *testing.T) {
+	legacy := []string{
+		runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
+		runtimeDir + "/lib/doctor.sh", runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
+	}
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
@@ -163,9 +167,8 @@ func TestRuntimeInstall(t *testing.T) {
 			const launcherData = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
-				f.create(f.path(runtimeDir+"/devvm-list"), "old list binary", 0o755)
-				for _, name := range []string{"guest-doctor.sh", "guest-editor-setup.sh"} {
-					f.create(f.path(runtimeDir+"/lib/"+name), "old guest script", 0o755)
+				for _, name := range legacy {
+					f.create(f.path(name), "old runtime file", 0o755)
 				}
 				for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
 					f.create(f.path(runtimeDir+"/"+name), "previous "+name, 0o755)
@@ -225,10 +228,7 @@ func TestRuntimeInstall(t *testing.T) {
 			if err := checkLauncher(f.path(launcher)); err != nil {
 				t.Fatalf("reinstall: %v", err)
 			}
-			for _, name := range []string{
-				squidConf, runtimeDir + "/devvm-list",
-				runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
-			} {
+			for _, name := range append(legacy, squidConf) {
 				if _, err := os.Lstat(f.path(name)); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("legacy file %s still present: %v", name, err)
 				}
