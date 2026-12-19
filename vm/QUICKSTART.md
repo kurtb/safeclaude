@@ -69,7 +69,7 @@ If the host crashes during a build, look for a leftover `dvmbase-build-*` VM in 
 
 The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
 
-Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. Exit it and run guest setup from the host:
+Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. If `/root/workspace` contains exactly one non-hidden directory, the shell starts there. Exit it and run guest setup from the host:
 
 ```bash
 devvm upgrade
@@ -274,7 +274,7 @@ These values are defaults, not enforcement. While you're connected, VS Code appl
 
 Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line that reports only whether a host profile sets these defaults. It never fails on them, doesn't read guest settings, and can't tell which instance or profile a connection uses or which accounts are signed in. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
 
-For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
+For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a regular source file (not a symlink) and a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 
 On an older guest without `devvm-guest`, `devvm ssh-config` and `devvm doctor` use a temporary copy of the host-installed guest helper. They do not require `devvm upgrade` first if the guest already has its base setup.
 

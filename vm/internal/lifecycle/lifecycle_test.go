@@ -432,3 +432,62 @@ esac
 		})
 	}
 }
+
+func TestBareShell(t *testing.T) {
+	const unusual = "-repo * ' $(false)\n"
+	for _, tc := range []struct {
+		name  string
+		dirs  []string
+		cwd   string
+		probe string
+	}{
+		{name: "missing", probe: "exit 1"},
+		{name: "empty"},
+		{name: "one", dirs: []string{unusual}, cwd: unusual},
+		{name: "many", dirs: []string{"a", "b"}},
+		{name: "failed probe", probe: `printf 'partial\0'; exit 2`},
+		{name: "invalid guest response", probe: `printf '../other\0'`},
+		{name: "oversized", probe: "exec cat /dev/zero"},
+		{name: "hung probe", probe: "exec sleep 60"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("ROOT", root)
+			for _, dir := range append(tc.dirs, ".hidden") {
+				if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, filepath.Join(root, "file"), "ignored", 0600)
+			if tc.probe == "" {
+				tc.probe = `shift 7; exec find -H "$ROOT" "$@"`
+			}
+			t.Setenv("CWD", tc.cwd)
+			stubIncus(t, `
+set -eu
+if [ "$4" = id ]; then exit 1; fi
+if [ "$3" = -T ]; then
+ test "$4 $5 $6 $7" = '-- find -H /root/workspace'
+ `+tc.probe+`
+fi
+shift 2
+if [ -n "$CWD" ]; then
+ test "$1" = --cwd
+ test "$2" = "/root/workspace/$CWD"
+ shift 2
+fi
+test "$#" = 3
+test "$*" = "-- bash -l"
+cat
+exit 17`)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var out bytes.Buffer
+			err := Run(ctx, []string{"shell", testVM, "", "."}, strings.NewReader("terminal"), &out, io.Discard)
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 17 || out.String() != "terminal" {
+				t.Fatalf("shell: %v, stdout %q", err, out.String())
+			}
+		})
+	}
+}
