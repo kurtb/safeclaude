@@ -17,20 +17,30 @@ ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/git"
 ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/gh"
 echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
 cd "$work/$tag"
-"$ci/package-vm.sh" "$PWD"
+go run -C "$ci/../vm" ./test/package-vm "$PWD"
 if [[ ${1-} == --check-cli-upgrade ]]; then
+  echo "Checking release reproducibility with dirty and untracked files"
+  git clone -q --no-checkout "$ci/.." "$work/dirty"
+  git -C "$work/dirty" checkout -q --detach "$commit"
+  echo '# dirty' >> "$work/dirty/vm/install.sh"
+  echo 'invalid Go' >> "$work/dirty/vm/cmd/devvm/main.go"
+  touch "$work/dirty/vm/untracked"
   mkdir "$work/rebuild"
-  "$ci/package-vm.sh" "$work/rebuild"
-  echo "Checking release archive reproducibility"
-  cmp devvm.tar.gz "$work/rebuild/devvm.tar.gz"
-  for verifier in devvm-release-linux-{amd64,arm64}; do
-    cmp "$verifier" "$work/rebuild/$verifier"
+  go run -C "$work/dirty/vm" ./test/package-vm "$work/rebuild"
+  for asset in install.sh devvm.tar.gz devvm.tar.gz.sha256 devvm-release-linux-{amd64,arm64}; do
+    cmp "$asset" "$work/rebuild/$asset"
   done
 fi
 printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
+test -f devvm/.release-bundle
+cmp install.sh devvm/install.sh
+for excluded in test drivers/{linux-incus,incus-editor}.sh \
+  lib/{doctor,guest-doctor,guest-editor-setup,host-egress,host-firewall}.sh host/install-{egress,packages}.sh; do
+  test ! -e "devvm/$excluded" || { echo "Unexpected release file: $excluded" >&2; exit 1; }
+done
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
