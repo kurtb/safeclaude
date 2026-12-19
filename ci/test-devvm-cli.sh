@@ -13,7 +13,11 @@ cat >"$work/bin/incus" <<'INCUS'
 printf '<%s>\n' "$@" >>"$DEVVM_TEST_TRACE"
 if [ "$1" = stop ]; then exit 42; fi
 case "$*" in
-  *'-- sh -c test -f '*) exit 0 ;;
+  *'-- id -u dev') exit 1 ;;
+  *'-T -- find '*) printf 'only repo\0'; exit 0 ;;
+  *'--cwd /root/workspace/only repo -- bash -l')
+    printf '%s\n' "$$"; cat; exit 17 ;;
+  *'-- test -f /source'|*'-- test ! -L /source') exit 0 ;;
   *'-- cat -- /source') printf 'partial'; exec sleep 60 ;;
 esac
 exit 88
@@ -65,6 +69,14 @@ import signal
 import subprocess
 import sys
 import time
+
+with subprocess.Popen(
+    [sys.argv[1], "shell", "--name", "bare"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+) as child:
+    output, _ = child.communicate(b"terminal input", timeout=5)
+    assert output == f"{child.pid}\nterminal input".encode(), output
+    assert child.returncode == 17, child.returncode
 
 with subprocess.Popen(
     [sys.argv[1], "cp", "pull", "/source", "destination"],

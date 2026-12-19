@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -185,12 +186,43 @@ func (d driver) hasDevUser() bool {
 	return d.probe("exec", d.name, "--", "id", "-u", "dev")
 }
 
+// bareWorkspace preserves the old root clone layout on guests without dev.
+// A missing workspace or failed probe must not prevent opening a shell.
+func (d driver) bareWorkspace() string {
+	const root = "/root/workspace"
+	ctx, cancel := context.WithCancel(d.ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, d.incusPath, "exec", d.name, "-T", "--", "find", "-H", root,
+		"-mindepth", "1", "-maxdepth", "1", "!", "-name", ".*", "-xtype", "d", "-printf", `%f\0`)
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return ""
+	}
+	// One Linux filename plus NUL; don't buffer an untrusted guest listing.
+	const max = 256
+	data, err := io.ReadAll(io.LimitReader(pipe, max+1))
+	if err != nil || len(data) > max {
+		cancel()
+	}
+	if waitErr := cmd.Wait(); waitErr != nil || err != nil || len(data) > max {
+		return ""
+	}
+	name, ok := strings.CutSuffix(string(data), "\x00")
+	if !ok || name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/\x00") || !utf8.ValidString(name) {
+		return ""
+	}
+	return root + "/" + name
+}
+
 func (d driver) shell() error {
-	args := []string{"exec", d.name, "--"}
+	args := []string{"exec", d.name}
 	if d.hasDevUser() {
-		args = append(args, "su", "-", "dev")
+		args = append(args, "--", "su", "-", "dev")
 	} else {
-		args = append(args, "bash", "-lc", `d=(/root/workspace/*/); [ ${#d[@]} -eq 1 ] && [ -d "${d[0]}" ] && cd "${d[0]}"; exec bash -l`)
+		if cwd := d.bareWorkspace(); cwd != "" {
+			args = append(args, "--cwd", cwd)
+		}
+		args = append(args, "--", "bash", "-l")
 	}
 	if err := context.Cause(d.ctx); err != nil {
 		return err

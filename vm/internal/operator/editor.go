@@ -169,7 +169,7 @@ func (c commands) push(host, guest string) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("push requires a regular host file, not a symlink")
 	}
-	if err := c.guest("sh", "-c", `test ! -e "$1" && test ! -L "$1"`, "_", guest).Run(); err != nil {
+	if c.guest("test", "!", "-e", guest).Run() != nil || c.guest("test", "!", "-L", guest).Run() != nil {
 		return errors.New("cannot push: guest destination must be a new file in the running VM")
 	}
 	uid, err := output(c.guest("id", "-u", "dev"))
@@ -206,7 +206,7 @@ func (c commands) pull(host, guest string) (err error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect pull destination: %w", err)
 	}
-	if err := c.guest("sh", "-c", `test -f "$1" && test ! -L "$1"`, "_", guest).Run(); err != nil {
+	if c.guest("test", "-f", guest).Run() != nil || c.guest("test", "!", "-L", guest).Run() != nil {
 		return errors.New("pull requires a regular guest file, not a directory or symlink")
 	}
 
