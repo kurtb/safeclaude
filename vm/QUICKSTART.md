@@ -172,8 +172,13 @@ driver both refuse root), with `docker` access and passwordless `sudo`.
 
 `devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code. Claude Code installs and updates as `dev` under `~/.local/bin`. If the installer download fails, fix the connection and rerun `devvm upgrade`; the guest will not run a partial download.
 It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
-exit and run `devvm upgrade` from the project's host checkout. Run the optional
-toolbox as `dev` inside the guest (idempotent; re-run any time):
+exit and run `devvm upgrade` from the project's host checkout. The
+`guest-setup.sh`, `guest-tools.sh`, `guest-cloud-tools.sh`, `guest-personal.sh`
+and `gh-auth-setup` files in the distribution still work inside the guest,
+including with an explicit `sh` or `bash`. They require the installed guest
+binary; copying a script alone does not bootstrap a VM.
+
+Run the optional toolbox as `dev` inside the guest (idempotent; re-run any time):
 
 ```bash
 /usr/local/bin/devvm-guest tools          # everything

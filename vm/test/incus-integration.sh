@@ -88,7 +88,7 @@ if [[ $mode == vm ]]; then
   assert_setup_clean "$name"
   incus exec "$name" -- test -x /usr/local/bin/devvm-guest
   incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
-  incus exec "$name" -- test -L /usr/local/bin/gh-auth-setup
+  [[ $(incus exec "$name" -T -- readlink /usr/local/bin/gh-auth-setup) == /usr/local/bin/devvm-guest ]]
   devvm upgrade
   assert_setup_clean "$name"
   incus exec "$name" -T -- bash -se <<'GUEST'
