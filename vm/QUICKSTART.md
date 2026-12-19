@@ -47,7 +47,7 @@ Installation executes scripts from the distribution directory as root. Use a che
 
 Release installs ship the Go host and guest binaries without requiring Go on the host. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
-Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
+Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. In a checkout this runs the system Python preflight directly, without Go or sudo. A release uses its bundled CLI; if binaries are missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
 If an upgrade is interrupted, reinstall the verified bundle instead of copying the launcher or individual binaries by hand.
 

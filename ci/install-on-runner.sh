@@ -34,6 +34,15 @@ tar -xzf devvm.tar.gz
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
+  sudo /usr/bin/python3 -IB "$ci/../vm/test/install-host-test.py"
+  status=0
+  ./devvm/install-host.sh --invalid 2>"$work/error" || status=$?
+  [[ $status == 2 ]]
+  grep -Fq 'usage: ./devvm/install-host.sh' "$work/error"
+  status=0
+  ./devvm/install-host.sh --skip-packages 2>"$work/error" || status=$?
+  [[ $status == 1 ]]
+  grep -Fq 'run as root: sudo ./devvm/install-host.sh' "$work/error"
   DEVVM_GUEST_BINARY="$bundle/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
 fi
 

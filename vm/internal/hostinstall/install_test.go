@@ -93,12 +93,12 @@ func TestReadOnlyCheckAndUsage(t *testing.T) {
 		args []string
 		code int
 	}{
-		{"check as non-root without binaries", []string{"source", "unused", "--check"}, 0},
-		{"install requires root", []string{"source", "binaries"}, 1},
-		{"skip-packages requires root", []string{"source", "binaries", "--skip-packages"}, 1},
-		{"unknown option", []string{"source", "binaries", "--other"}, 2},
-		{"too many arguments", []string{"source", "binaries", "--check", "extra"}, 2},
-		{"missing binary directory", []string{"source"}, 2},
+		{"check as non-root without binaries", []string{"source", "install-host.sh", "--check"}, 0},
+		{"install requires root", []string{"source", "install-host.sh"}, 1},
+		{"skip-packages requires root", []string{"source", "install-host.sh", "--skip-packages"}, 1},
+		{"unknown option", []string{"source", "install-host.sh", "--other"}, 2},
+		{"too many arguments", []string{"source", "install-host.sh", "--check", "extra"}, 2},
+		{"missing script name", []string{"source"}, 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -124,7 +124,7 @@ func TestPreflightReportsFailureOnce(t *testing.T) {
 	f := newFixture(t)
 	src := t.TempDir()
 	f.create(filepath.Join(src, "host/check-packages.py"), "import sys\nprint('FAIL fixture', file=sys.stderr)\nsys.exit(7)\n", 0o644)
-	if code := Run([]string{src, "unused", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
+	if code := Run("", []string{src, "install-host.sh", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
 		t.Fatalf("exit = %d, stderr = %q", code, f.errs.String())
 	}
 }
@@ -283,7 +283,6 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 		{"rig owns runtime", func(f *fixture) {
 			f.create(f.path(runtimeDir+"/.egress-rig"), "", 0o644)
 		}, "the test rig owns"},
-		{"missing native binary", func(*fixture) {}, "check installer binary"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -296,5 +295,20 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 				t.Fatalf("commands ran before safety checks: %v", f.calls)
 			}
 		})
+	}
+}
+
+func TestIncompleteRuntimeStopsBeforePackageChanges(t *testing.T) {
+	for _, mode := range []string{"", "--skip-packages"} {
+		f := newFixture(t)
+		f.uid = 0
+		f.create(filepath.Join(f.binDir, "devvm"), "cli", 0o755)
+		args := []string{f.src, "./install-host.sh"}
+		if mode != "" {
+			args = append(args, mode)
+		}
+		if code := f.runHost(args); code != 1 || !strings.Contains(f.errs.String(), "check installer binary") || len(f.calls) != 0 {
+			t.Errorf("mode %q: exit %d, stderr %q, calls %v", mode, code, &f.errs, f.calls)
+		}
 	}
 }

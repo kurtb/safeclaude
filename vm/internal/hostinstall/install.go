@@ -13,7 +13,7 @@ import (
 	"syscall"
 )
 
-const usage = "usage: install-host.sh [--check | --skip-packages]"
+const usage = "usage: %s [--check | --skip-packages]\n"
 
 type installer struct {
 	src, binDir, root string
@@ -23,11 +23,11 @@ type installer struct {
 	hasCommand        func(string) bool
 }
 
-// Run handles the private installer command with SOURCE BINDIR
-// [--check | --skip-packages]. The wrapper selects the architecture's binaries
-// or builds them from a trusted checkout before invoking Run.
-func Run(args []string, stdout, stderr io.Writer) int {
+// Run handles SOURCE SCRIPT [--check | --skip-packages]. Only the running
+// CLI's directory supplies binaries; SCRIPT is the display name for diagnostics.
+func Run(binDir string, args []string, stdout, stderr io.Writer) int {
 	i := installer{
+		binDir: binDir,
 		uid:    os.Geteuid(),
 		stdout: stdout,
 		stderr: stderr,
@@ -56,21 +56,23 @@ func Run(args []string, stdout, stderr io.Writer) int {
 }
 
 func (i *installer) runHost(args []string) int {
-	if len(args) < 2 || len(args) > 3 || args[0] == "" || args[1] == "" {
-		fmt.Fprintln(i.stderr, usage)
+	if len(args) < 2 || args[0] == "" || args[1] == "" {
+		fmt.Fprintf(i.stderr, usage, "install-host.sh")
 		return 2
 	}
-	i.src, i.binDir = args[0], args[1]
+	i.src = args[0]
+	script := args[1]
 	var mode string
-	if len(args) == 3 {
+	switch {
+	case len(args) == 2:
+	case len(args) == 3 && (args[2] == "--check" || args[2] == "--skip-packages"):
 		mode = args[2]
-		if mode != "--check" && mode != "--skip-packages" {
-			fmt.Fprintln(i.stderr, usage)
-			return 2
-		}
+	default:
+		fmt.Fprintf(i.stderr, usage, script)
+		return 2
 	}
 	if mode != "--check" && i.uid != 0 {
-		fmt.Fprintln(i.stderr, "run as root: sudo ./install-host.sh")
+		fmt.Fprintf(i.stderr, "run as root: sudo %s\n", script)
 		return 1
 	}
 	if err := i.install(mode); err != nil {
@@ -90,7 +92,26 @@ func (i *installer) runHost(args []string) int {
 	return 0
 }
 
+func (i *installer) checkBinaries() error {
+	for _, name := range binaries {
+		path := filepath.Join(i.binDir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("check installer binary %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			return fmt.Errorf("installer binary is not an executable file: %s", path)
+		}
+	}
+	return nil
+}
+
 func (i *installer) install(mode string) error {
+	if mode != "--check" {
+		if err := i.checkBinaries(); err != nil {
+			return err
+		}
+	}
 	if mode == "" {
 		if err := i.installPackages(); err != nil {
 			return err
