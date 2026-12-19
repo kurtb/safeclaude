@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,18 @@ import (
 )
 
 var updateAdapters = flag.Bool("update-guest-adapters", false, "regenerate guest shell adapters")
+
+func TestGenerateGuestAdapters(t *testing.T) {
+	if !*updateAdapters {
+		t.Skip("run go generate to refresh guest adapters")
+	}
+	for name, command := range guestAliases {
+		data := fmt.Sprintf(adapter, guestBin, command)
+		if err := os.WriteFile(filepath.Join("../..", name), []byte(data), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestGuestAliases(t *testing.T) {
 	if got := guestArgs(nil); len(got) != 0 {
@@ -27,10 +40,10 @@ func TestGuestAliases(t *testing.T) {
 		"guest-cloud-tools.sh": "cloud-tools", "guest-personal.sh": "personal",
 		"gh-auth-setup": "gh-auth-setup",
 	}
-	if len(commands) != len(guestAliases) {
+	if !maps.Equal(commands, guestAliases) {
 		t.Fatal("update guest alias test cases")
 	}
-	for name, command := range commands {
+	for name, command := range guestAliases {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "with spaces", name)
@@ -41,11 +54,6 @@ func TestGuestAliases(t *testing.T) {
 
 			adapterPath := filepath.Join("../..", name)
 			expected := fmt.Sprintf(adapter, guestBin, command)
-			if *updateAdapters {
-				if err := os.WriteFile(adapterPath, []byte(expected), 0755); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if read(t, adapterPath) != expected {
 				t.Fatal("stale adapter; run go generate ./cmd/devvm-guest from vm/")
 			}

@@ -2,7 +2,7 @@ package main
 
 import "path/filepath"
 
-//go:generate go test -run ^TestGuestAliases$ -count=1 -args -update-guest-adapters
+//go:generate go test -run ^TestGenerateGuestAdapters$ -count=1 -args -update-guest-adapters
 
 // Keep explicit interpreter callers compatible with older guest binaries:
 // the generated adapters pass the original subcommand, not the alias name.
