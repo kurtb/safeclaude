@@ -243,7 +243,11 @@ The [optional cloud installer](QUICKSTART.md#optional-cloud-tools) adds gcloud, 
 ## Guest toolbox
 
 `devvm-guest setup` (root) installs the minimum: git, `gh`, Docker, Claude
-Code and the `dev` user. The Go helper downloads the upstream Claude installer and runs it only after a successful download, in a fresh `dev` login. Setup skips an existing executable; upgrade runs its updater as `dev`. `/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
+Code and the `dev` user. The Go helper downloads the upstream Claude installer
+and runs it only after a successful download, in a fresh `dev` login. Setup skips
+an existing executable; upgrade runs its updater as `dev`.
+
+`/usr/local/bin/devvm-guest tools` (as `dev`, optional) adds
 shell tools, compilers, Python, Node (current LTS,
 switchable), Bun, mise, linters, Neovim, the Codex/Gemini/Cursor CLIs and the
 `yolo-*` aliases — in five groups (`base`, `node`, `mise`, `agents`, `git`).

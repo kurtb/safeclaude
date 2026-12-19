@@ -3,7 +3,7 @@
 set -euo pipefail
 name=${1:?expected a disposable instance name}
 as_dev() { incus exec "$name" -T -- su - dev -s /bin/bash -c "$1"; }
-as_dev 'set -e
+as_dev 'set -ex
   test "$(id -un)" = dev
   test "$HOME" = /home/dev
   test "$(command -v claude)" = "$HOME/.local/bin/claude"

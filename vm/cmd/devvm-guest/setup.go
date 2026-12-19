@@ -181,7 +181,7 @@ func cleanupDir(path string, retErr *error) {
 
 func (g *guest) claudePath() (string, error) {
 	if g.euid == 0 || !filepath.IsAbs(g.home) {
-		return "", errors.New("Claude Code requires an unprivileged login with an absolute HOME")
+		return "", errors.New("installing or updating Claude Code requires an unprivileged login with an absolute HOME")
 	}
 	return filepath.Join(g.home, ".local/bin/claude"), nil
 }
@@ -203,6 +203,7 @@ func (g *guest) installClaude() (retErr error) {
 		fmt.Fprintln(g.out, "already installed")
 		return nil
 	}
+	// Never execute a partial script if the download fails.
 	dir, err := os.MkdirTemp("", "devvm-claude-")
 	if err != nil {
 		return err
@@ -216,7 +217,7 @@ func (g *guest) installClaude() (retErr error) {
 		return err
 	}
 	if !executable(path) {
-		return fmt.Errorf("Claude Code did not install (%s is missing); fix the cause above and re-run setup", path)
+		return fmt.Errorf("setup did not install Claude Code (%s is missing); fix the cause above and re-run setup", path)
 	}
 	return nil
 }

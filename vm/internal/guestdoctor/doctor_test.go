@@ -78,6 +78,7 @@ esac
 				t.Fatalf("bad legacy fixture: err=%v, stderr=%q", err, &wantErr)
 			}
 			var out, stderr bytes.Buffer
+			// Run uses the staged fallback because this test binary is not GuestBin.
 			err := Run(t.Context(), tc.domains, &out, &stderr)
 			if tc.wantFail && !errors.Is(err, ErrChecksFailed) || !tc.wantFail && err != nil {
 				t.Fatalf("Run error = %v; want failed = %v", err, tc.wantFail)

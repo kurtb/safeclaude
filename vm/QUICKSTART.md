@@ -166,7 +166,7 @@ claude --dangerously-skip-permissions  # fine here: egress is capped on the host
 You are `dev`, not root (Claude's skip-permissions mode and minikube's docker
 driver both refuse root), with `docker` access and passwordless `sudo`.
 
-`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code. Claude Code installs and updates as `dev` under `~/.local/bin`. If the installer download fails, fix the connection and rerun `devvm upgrade`; the guest won’t run a partial download.
+`devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code. Claude Code installs and updates as `dev` under `~/.local/bin`. If the installer download fails, fix the connection and rerun `devvm upgrade`; the guest will not run a partial download.
 It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
 exit and run `devvm upgrade` from the project's host checkout. Run the optional
 toolbox as `dev` inside the guest (idempotent; re-run any time):
