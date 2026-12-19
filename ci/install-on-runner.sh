@@ -46,8 +46,9 @@ sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.
 sudo chown root:root /usr/local /usr/local/lib /usr/local/bin
 sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
 # Exercise the piped entry point with real sudo and without setup-go on PATH.
+ln -s /usr/bin/{awk,bash,cat,chmod,cp,dpkg,env,grep,mktemp,rm,sha256sum,sudo,timeout,uname} "$work/bin/"
 install_release() (
-  export PATH="$work/bin:/usr/bin:/bin"
+  export PATH="$work/bin"
   if command -v go; then echo "Unexpected Go toolchain on installer PATH" >&2; exit 1; fi
   cat install.sh | bash
   if compgen -G '/var/lib/devvm-verifier.*' || compgen -G '/var/lib/devvm-install.*'; then
