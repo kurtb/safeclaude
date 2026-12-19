@@ -42,7 +42,10 @@ func main() {
 	stop := func() {}
 	if len(args) > 0 {
 		switch args[0] {
-		case "setup", "install-claude", "tools", "cloud-tools", "personal":
+		case "install-claude":
+			// su forwards an interrupted setup to its child as SIGTERM.
+			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		case "setup", "tools", "cloud-tools", "personal":
 			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		}
 	}
