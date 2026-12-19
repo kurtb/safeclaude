@@ -17,11 +17,11 @@ import (
 	"time"
 )
 
-var orgID = regexp.MustCompile(`^org-[a-zA-Z0-9-]+$`)
-
-var commitSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
-
-var scanID = regexp.MustCompile(`^scan-[a-zA-Z0-9-]+$`)
+var (
+	orgID     = regexp.MustCompile(`^org-[a-zA-Z0-9-]+$`)
+	commitSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	scanID    = regexp.MustCompile(`^scan-[a-zA-Z0-9-]+$`)
+)
 
 type gate struct {
 	api, token, repo, sha string
@@ -86,11 +86,13 @@ func (g *gate) run(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("poll scan: %w", err)
 		}
+		// The POST pins the commit. Polls may omit it but must never contradict it.
 		sha, hasSHA := record["commit_sha"]
 		if record["scan_id"] != id || record["repo_name"] != g.repo || record["scan_type"] != "security" || (hasSHA && sha != g.sha) {
 			return errors.New("could not verify scan identity; see the scan link above")
 		}
-		switch record["status"] {
+		status, _ := record["status"].(string)
+		switch status {
 		case "completed":
 			return g.checkFindings(ctx, id, out)
 		case "waiting", "pending", "running":
@@ -98,7 +100,7 @@ func (g *gate) run(ctx context.Context, out io.Writer) error {
 				return err
 			}
 		case "failed", "cancelled":
-			return fmt.Errorf("scan %s", record["status"])
+			return fmt.Errorf("scan %s", status)
 		default:
 			return errors.New("unexpected scan status; see the scan link above")
 		}
