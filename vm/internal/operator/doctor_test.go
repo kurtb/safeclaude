@@ -56,61 +56,6 @@ echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 	}
 }
 
-func TestProjectDeviceProblem(t *testing.T) {
-	const (
-		name    = "devvm-demo-12345678"
-		net     = "dvmp-12345678"
-		allowed = `[{"name":"devvm-demo-12345678","expanded_devices":{
-			"eth0":{"type":"nic","network":"dvmp-12345678"},
-			"root":{"type":"disk","path":"/","pool":"default"},
-			"unused":{"type":"none"}},"expanded_config":{}}]`
-	)
-	for _, tc := range []struct{ name, data, want string }{
-		{"managed root and NIC", allowed, ""},
-		{"no instance", "[]", "Expected one managed root disk"},
-		{"unexpected network", strings.Replace(allowed, net, "other", 1), "Expected one managed root disk"},
-		{"unreadable config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "Could not read the effective config"},
-		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "Expected one managed root disk"},
-		{"raw overrides", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":{"raw.qemu":"","raw.apparmor":""}`, 1), "raw.apparmor, raw.qemu"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := projectDeviceProblem([]byte(tc.data), name, net)
-			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
-				t.Errorf("problem = %q; want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestDomainsFromDNS(t *testing.T) {
-	for _, tc := range []struct {
-		name, config string
-		want         []string
-	}{
-		{"entries in order", "no-resolv\nserver=/a.test/1.1.1.1\nserver=/b.test/1.1.1.1", []string{"a.test", "b.test"}},
-		{"invalid hostname", "no-resolv\nserver=/*.test/1.1.1.1", nil},
-		{"no domains", "no-resolv", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := domainsFromDNS(tc.config)
-			if ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
-				t.Errorf("domains = %v, ok = %v; want %v", got, ok, tc.want)
-			}
-		})
-	}
-}
-
-func TestLegacyFirewallReadback(t *testing.T) {
-	readback := "\n\t" + strings.ReplaceAll(legacyFirewall, "\n", "\n\t\t") + "\n"
-	if got := normalizeLegacyFirewall(readback); got != legacyFirewall {
-		t.Errorf("whitespace normalization changed the rules: %q", got)
-	}
-	changed := strings.Replace(readback, "policy accept;", "policy drop;", 1)
-	if normalizeLegacyFirewall(changed) == legacyFirewall {
-		t.Error("changed policy still matched legacy readback")
-	}
-}
-
 func TestVSCodeSettings(t *testing.T) {
 	const recommended = `{
   // devvm: no Git credential handoff or port forwarding
@@ -173,5 +118,60 @@ func TestVSCodeSettings(t *testing.T) {
 				t.Errorf("unexpected %q in %q", tc.absent, out.String())
 			}
 		})
+	}
+}
+
+func TestProjectDeviceProblem(t *testing.T) {
+	const (
+		name    = "devvm-demo-12345678"
+		net     = "dvmp-12345678"
+		allowed = `[{"name":"devvm-demo-12345678","expanded_devices":{
+			"eth0":{"type":"nic","network":"dvmp-12345678"},
+			"root":{"type":"disk","path":"/","pool":"default"},
+			"unused":{"type":"none"}},"expanded_config":{}}]`
+	)
+	for _, tc := range []struct{ name, data, want string }{
+		{"managed root and NIC", allowed, ""},
+		{"no instance", "[]", "Expected one managed root disk"},
+		{"unexpected network", strings.Replace(allowed, net, "other", 1), "Expected one managed root disk"},
+		{"unreadable config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "Could not read the effective config"},
+		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "Expected one managed root disk"},
+		{"raw overrides", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":{"raw.qemu":"","raw.apparmor":""}`, 1), "raw.apparmor, raw.qemu"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := projectDeviceProblem([]byte(tc.data), name, net)
+			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
+				t.Errorf("problem = %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDomainsFromDNS(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{"entries in order", "no-resolv\nserver=/a.test/1.1.1.1\nserver=/b.test/1.1.1.1", []string{"a.test", "b.test"}},
+		{"invalid hostname", "no-resolv\nserver=/*.test/1.1.1.1", nil},
+		{"no domains", "no-resolv", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := domainsFromDNS(tc.config)
+			if ok != (tc.want != nil) || !slices.Equal(got, tc.want) {
+				t.Errorf("domains = %v, ok = %v; want %v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestLegacyFirewallReadback(t *testing.T) {
+	readback := "\n\t" + strings.ReplaceAll(legacyFirewall, "\n", "\n\t\t") + "\n"
+	if got := normalizeLegacyFirewall(readback); got != legacyFirewall {
+		t.Errorf("whitespace normalization changed the rules: %q", got)
+	}
+	changed := strings.Replace(readback, "policy accept;", "policy drop;", 1)
+	if normalizeLegacyFirewall(changed) == legacyFirewall {
+		t.Error("changed policy still matched legacy readback")
 	}
 }

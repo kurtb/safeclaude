@@ -245,8 +245,10 @@ mv /run/good-base "$base"
 echo invalid-directive >> /usr/local/lib/devvm/haproxy.cfg
 apply_must_fail 'generated proxy config is invalid'
 install -m 0755 "$vm/test/testdata/incus" "$scratch/bin/incus"
-cat > /usr/local/lib/devvm/host-egress.sh <<'EGRESS'
+# Both the legacy wrapper and direct invocation reach this installed command.
+cat > /usr/local/lib/devvm/devvm-host-network <<'EGRESS'
 #!/bin/sh
+[ "$#" = 1 ] && [ "$1" = apply ] || exit 2
 echo 'apply installed egress' >> /run/incus-calls
 test ! -f /run/fail-apply
 EGRESS
