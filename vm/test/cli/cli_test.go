@@ -4,18 +4,19 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -25,84 +26,7 @@ var installed = flag.Bool("installed", false, "test the installed release instea
 const (
 	project  = "Mixed Case! 42"
 	instance = "devvm-mixed-case-42-85ae729f"
-	bridge   = "dvmp-85ae729f"
 )
-
-func TestMain(m *testing.M) {
-	switch filepath.Base(os.Args[0]) {
-	case "incus":
-		os.Exit(incus(os.Args[1:]))
-	case "sudo":
-		if slices.Equal(os.Args[1:], []string{"/usr/local/lib/devvm/host-egress.sh"}) ||
-			slices.Equal(os.Args[1:], []string{"/usr/local/lib/devvm/devvm-host-network", "apply"}) {
-			os.Exit(0)
-		}
-		os.Exit(99)
-	}
-	os.Exit(m.Run())
-}
-
-// Reuse the test binary as a recording Incus client. Model an existing
-// running VM with a dev user and no checkout.
-func incus(args []string) int {
-	f, err := os.OpenFile("trace", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		panic(err)
-	}
-	if err := json.NewEncoder(f).Encode(args); err != nil {
-		panic(err)
-	}
-	if err := f.Close(); err != nil {
-		panic(err)
-	}
-	switch args[0] {
-	case "stop":
-		return 42
-	case "list":
-		if args[1] == "devvm-" {
-			input, err := io.ReadAll(os.Stdin)
-			if err != nil || string(input) != "input\n" {
-				return 99
-			}
-			if os.Getenv("FAIL_LIST") == "1" {
-				fmt.Fprintln(os.Stderr, "could not reach Incus")
-				return 42
-			}
-			fmt.Println("NAME STATUS\ndevvm-test-abcd1234 RUNNING")
-		} else {
-			fmt.Printf(`[{"name":%q,"expanded_config":{},"expanded_devices":{"eth0":{"type":"nic","network":%q},"root":{"type":"disk","path":"/","pool":"default"}}}]`, instance, bridge)
-		}
-	case "network":
-		switch args[1] {
-		case "get":
-			fmt.Println(instance)
-		case "show", "set":
-		default:
-			return 88
-		}
-	case "config":
-		fmt.Println(bridge)
-	case "info":
-		fmt.Println("Status: Running")
-	case "exec":
-		switch {
-		case slices.Contains(args, "cat"):
-			parent := os.Getppid()
-			fmt.Print("partial")
-			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && os.Getppid() == parent; {
-				time.Sleep(50 * time.Millisecond)
-			}
-			return 88
-		case slices.Contains(args, "id"):
-			fmt.Println(1000)
-		case slices.Contains(args, "-d"):
-			return 1
-		}
-	default:
-		return 88
-	}
-	return 0
-}
 
 type cli struct {
 	host, guest, adapter, bin string
@@ -128,11 +52,11 @@ func TestCLI(t *testing.T) {
 		}
 		c.host, c.guest, c.adapter = dir+"/devvm", dir+"/devvm-guest", root+"/devvm.sh"
 	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	fixture := c.bin + "/fixture"
+	if out, err := exec.Command("go", "build", "-cover=false", "-o", fixture, "./testdata/fixture.go").CombinedOutput(); err != nil {
+		t.Fatalf("build fixture: %v: %s", err, out)
 	}
-	for name, target := range map[string]string{"incus": self, "sudo": self, "git": "/usr/bin/git", "bash": "/bin/bash"} {
+	for name, target := range map[string]string{"incus": fixture, "sudo": fixture, "curl": fixture, "git": "/usr/bin/git", "bash": "/bin/bash"} {
 		if err := os.Symlink(target, c.bin+"/"+name); err != nil {
 			t.Fatal(err)
 		}
@@ -143,6 +67,8 @@ func TestCLI(t *testing.T) {
 	t.Run("origin", c.origin)
 	t.Run("relative Git", c.relativeGit)
 	t.Run("interrupt", c.interrupt)
+	t.Run("bare shell", c.bareShell)
+	t.Run("guest interrupt", c.guestInterrupt)
 }
 
 type result struct {
@@ -430,5 +356,85 @@ func (c cli) origin(t *testing.T) {
 				t.Fatalf("unexpected clones: %q", clones)
 			}
 		})
+	}
+}
+
+func (c cli) bareShell(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.host, "shell", "--name", "bare")
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"PATH=" + c.bin, "HOME=" + cmd.Dir}
+	cmd.Stdin = strings.NewReader("terminal input")
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 17 || string(out) != fmt.Sprintf("%d\nterminal input", cmd.Process.Pid) {
+		t.Fatalf("expected shell exec with original PID, stdin and exit 17; got %q, %v", out, err)
+	}
+}
+
+func (c cli) guestInterrupt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("guest install and update require an unprivileged caller")
+	}
+	// Before the login helper port the guest rejects both internal commands.
+	_, err := os.Stat("../../internal/devlogin")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"install-claude", "update-claude"} {
+		if os.IsNotExist(err) {
+			r := c.run(t, 2, c.guest, action)
+			if !strings.HasPrefix(r.stderr, "usage: devvm-guest") {
+				t.Fatal(r.stderr)
+			}
+			continue
+		}
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+			t.Run(action+"/"+sig.String(), func(t *testing.T) {
+				c.interruptHelper(t, action, sig)
+			})
+		}
+	}
+}
+
+func (c cli) interruptHelper(t *testing.T, action string, sig syscall.Signal) {
+	home := t.TempDir()
+	if action == "update-claude" {
+		dir := home + "/.local/bin"
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(c.bin+"/fixture", dir+"/claude"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.guest, action)
+	cmd.Dir = home
+	cmd.Env = []string{"PATH=" + c.bin, "HOME=" + home, "TMPDIR=" + home}
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil || line != "ready\n" {
+		cancel()
+		t.Fatalf("waiting for helper: %q, %v; exit: %v", line, err, cmd.Wait())
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		cancel()
+		t.Fatalf("signal: %v; exit: %v", err, cmd.Wait())
+	}
+	if err := cmd.Wait(); cmd.ProcessState.ExitCode() != 130 {
+		t.Fatalf("want exit 130, got %v", err)
+	}
+	if files, err := filepath.Glob(home + "/devvm-claude-*"); err != nil || len(files) != 0 {
+		t.Fatalf("installer residue: %q, %v", files, err)
 	}
 }
