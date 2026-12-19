@@ -12,19 +12,20 @@ import (
 	"syscall"
 )
 
-// Recheck the authenticated executable's digest in root-owned staging before
-// running it as root. GNU head reads exactly the executable bytes from stdin;
-// the authenticated Go command then reads the remainder as the archive.
+// No trusted Go helper is installed on a fresh host. Keep only the privileged
+// copy, digest check and lifetime of the root-owned executable in Bash.
+// GNU head consumes just the executable prefix of the pipe, leaving the
+// archive on stdin. The checksum here-string must not consume that stream.
 const rootBridge = `
 set -euo pipefail
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH=` + systemPath + `
 stage=$(mktemp -d /var/lib/devvm-verifier.XXXXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 cd "$stage"
 head -c "$1" > verifier
-printf '%s  verifier\n' "$2" | sha256sum --check --status
+sha256sum --check --status <<<"$2"
 chmod 0700 verifier
-./verifier __apply "$3" "$4"
+./verifier "${@:3}"
 `
 
 func applyWithSudo(tag, archiveDigest, verifierDigest string, archiveFile io.Reader) (err error) {
@@ -37,11 +38,16 @@ func applyWithSudo(tag, archiveDigest, verifierDigest string, archiveFile io.Rea
 	if err != nil {
 		return fmt.Errorf("stat running release verifier: %w", err)
 	}
-	cmd := exec.Command("sudo", "--", "/bin/bash", "-c", rootBridge, "devvm-install",
-		strconv.FormatInt(info.Size(), 10), verifierDigest, tag, archiveDigest)
-	cmd.Stdin = io.MultiReader(io.LimitReader(self, info.Size()), archiveFile)
+	cmd := sudoCommand(self, info.Size(), archiveFile, verifierDigest, tag, archiveDigest)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
+}
+
+func sudoCommand(self io.Reader, size int64, archiveFile io.Reader, verifierDigest, tag, archiveDigest string) *exec.Cmd {
+	cmd := exec.Command("sudo", "--", "/bin/bash", "-c", rootBridge, "devvm-install",
+		strconv.FormatInt(size, 10), verifierDigest+"  verifier", "__apply", tag, archiveDigest)
+	cmd.Stdin = io.MultiReader(io.LimitReader(self, size), archiveFile)
+	return cmd
 }
 
 func apply(tag, digest string, input io.Reader) (err error) {
