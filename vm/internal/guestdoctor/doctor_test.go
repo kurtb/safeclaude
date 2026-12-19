@@ -78,6 +78,7 @@ esac
 				t.Fatalf("bad legacy fixture: err=%v, stderr=%q", err, &wantErr)
 			}
 			var out, stderr bytes.Buffer
+			// Run uses the staged fallback because this test binary is not GuestBin.
 			err := Run(t.Context(), tc.domains, &out, &stderr)
 			if tc.wantFail && !errors.Is(err, ErrChecksFailed) || !tc.wantFail && err != nil {
 				t.Fatalf("Run error = %v; want failed = %v", err, tc.wantFail)
@@ -92,5 +93,40 @@ esac
 				t.Errorf("stderr lines = %q; want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestInstalledLoginTools(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "su"), []byte(`#!/bin/sh
+[ "$#" = 10 ] && [ "$*" = '- dev -s /bin/bash -c exec "$@" -- devvm-login /usr/local/bin/devvm-guest check-login-tools' ]
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if !checkLoginTools(t.Context(), &stderr, "/usr/local/bin/devvm-guest") {
+		t.Fatalf("login: %s", &stderr)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "su"), []byte("#!/bin/sh\nexit 126\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if checkLoginTools(t.Context(), &stderr, "/usr/local/bin/devvm-guest") || !strings.Contains(stderr.String(), "exit status 126") {
+		t.Fatalf("missing login diagnostics: %s", &stderr)
+	}
+	stderr.Reset()
+	for _, tool := range []string{"git", "gh", "curl", "jq", "docker", "claude"} {
+		if err := os.WriteFile(filepath.Join(bin, tool), nil, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := CheckTools(&stderr); err != nil {
+		t.Fatalf("visible tools: %v, %s", err, &stderr)
+	}
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTools(&stderr); !errors.Is(err, ErrChecksFailed) || stderr.String() != "FAIL  missing guest tool: claude\n" {
+		t.Fatalf("non-executable: %v, %s", err, &stderr)
 	}
 }

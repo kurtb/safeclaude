@@ -13,7 +13,11 @@ cat >"$work/bin/incus" <<'INCUS'
 printf '<%s>\n' "$@" >>"$DEVVM_TEST_TRACE"
 if [ "$1" = stop ]; then exit 42; fi
 case "$*" in
-  *'-- sh -c test -f '*) exit 0 ;;
+  *'-- id -u dev') exit 1 ;;
+  *'-T -- find '*) printf 'only repo\0'; exit 0 ;;
+  *'--cwd /root/workspace/only repo -- bash -l')
+    printf '%s\n' "$$"; cat; exit 17 ;;
+  *'-- test -f /source -a ! -L /source') exit 0 ;;
   *'-- cat -- /source') printf 'partial'; exec sleep 60 ;;
 esac
 exit 88
@@ -67,6 +71,14 @@ import sys
 import time
 
 with subprocess.Popen(
+    [sys.argv[1], "shell", "--name", "bare"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+) as child:
+    output, _ = child.communicate(b"terminal input", timeout=5)
+    assert output == f"{child.pid}\nterminal input".encode(), output
+    assert child.returncode == 17, child.returncode
+
+with subprocess.Popen(
     [sys.argv[1], "cp", "pull", "/source", "destination"],
     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
 ) as child:
@@ -93,5 +105,34 @@ if [[ -n $guest ]]; then
   grep -Fq 'doctor [DOMAIN ...]' "$work/out"
   expect 1 "$guest" doctor
   grep -Fq 'guest doctor requires at least one allowlisted domain' "$work/err"
+  # The user helpers reject root before starting a download or update.
+  if (( EUID != 0 )); then
+    printf '#!/bin/sh\necho ready\nexec sleep 60\n' > "$work/bin/curl"
+    chmod +x "$work/bin/curl"
+    mkdir -p "$work/.local/bin"
+    HOME="$work" TMPDIR="$work" python3 -B - "$guest" <<'END'
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+
+for action in ("install-claude", "update-claude"):
+    if action == "update-claude":
+        home = pathlib.Path(os.environ["HOME"])
+        (home / "bin/curl").replace(home / ".local/bin/claude")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with subprocess.Popen([sys.argv[1], action], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                assert child.stdout.readline() == b"ready\n"
+                child.send_signal(sig)
+                assert child.wait(timeout=5) == 130, child.stderr.read()
+                assert not list(pathlib.Path(os.environ["TMPDIR"]).glob("devvm-claude-*"))
+            finally:
+                if child.poll() is None:
+                    child.kill()
+END
+  fi
 fi
 echo 'Native command dispatch checks passed'

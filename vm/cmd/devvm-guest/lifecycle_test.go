@@ -33,7 +33,7 @@ esac`)
 			if err := g.dispatch([]string{"upgrade"}); err != nil {
 				t.Fatal(err)
 			}
-			want := "- dev -s /bin/bash -c exec \"$HOME/.local/bin/claude\" update\n"
+			want := "- dev -s /bin/bash -c exec \"$@\" -- devvm-login /usr/local/bin/devvm-guest update-claude\n"
 			if tt.aptArgs != "" {
 				want = "noninteractive install -y --only-upgrade " + tt.aptArgs + "\n" + want
 			}
