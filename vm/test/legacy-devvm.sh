@@ -99,13 +99,8 @@ doctor to compare its base allowlist against the installed one.
 HELP
 }
 
-_devvm_driver() {
-  if [[ $(uname -s) != Linux ]] || grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null; then
-    echo "legacy CLI parity tests require native Linux" >&2
-    return 1
-  fi
-  echo "$_DEVVM_HERE/drivers/linux-incus.sh"
-}
+# test/origin-url-test.sh supplies a recording driver.
+_devvm_driver() { echo "expected a test driver" >&2; return 1; }
 
 # `devvm allow` — this host's own additions to the egress allowlist.
 #

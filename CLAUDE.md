@@ -3,6 +3,10 @@
 - SafeClaude ships the Linux/Incus VM runtime in `vm/` and the host command is `devvm`. The Docker runner is retired. Docker inside the guest and the Incus system-container integration tests are intentional.
 - Keep `README.md` and the VM quickstart current when changing installation, runtime behavior or the release bundle.
 
+## CI scripts
+
+Keep short recipes that run existing commands in Bash. Use Go for substantial logic such as parsing structured results or recovering from partial failures. Let CI exercise the recipe directly. Test outcomes that matter (for example, reproducible release assets or a blocked release on scan failure), not the sequence of commands.
+
 ## Go host CLI
 
 Use the Go team's [Code Review Comments](https://go.dev/wiki/CodeReviewComments) and [Google Go Style Guide](https://google.github.io/styleguide/go/guide). [Effective Go](https://go.dev/doc/effective_go) is useful for language idioms, not current tooling.
@@ -49,6 +53,6 @@ Get explicit maintainer approval for the version before dispatching **Release**.
 ## Quality checks
 
 - Use `/usr/bin/python3 -B vm/test/host-packages-test.py` for the focused host-package preflight regression tests.
-- Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. The isolated checks also need the Go version in `vm/go.mod` and mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
+- Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. Both offline and isolated checks need the Go version in `vm/go.mod`. The isolated checks also require mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
 - `vm/test/run.sh --rig` starts host services and changes network state; run it only on a disposable Linux host, never a shared machine.
 - PR CI runs `VM checks` (`vm` runs `vm/test/run.sh --rig`; `incus` tests container and KVM guests) and `Build VM installer` (builds and installs on `linux/amd64` and `linux/arm64`). Preserve these checks when changing workflows.

@@ -93,12 +93,12 @@ func TestReadOnlyCheckAndUsage(t *testing.T) {
 		args []string
 		code int
 	}{
-		{"check as non-root without binaries", []string{"source", "unused", "--check"}, 0},
-		{"install requires root", []string{"source", "binaries"}, 1},
-		{"skip-packages requires root", []string{"source", "binaries", "--skip-packages"}, 1},
-		{"unknown option", []string{"source", "binaries", "--other"}, 2},
-		{"too many arguments", []string{"source", "binaries", "--check", "extra"}, 2},
-		{"missing binary directory", []string{"source"}, 2},
+		{"check as non-root without binaries", []string{"source", "install-host.sh", "--check"}, 0},
+		{"install requires root", []string{"source", "install-host.sh"}, 1},
+		{"skip-packages requires root", []string{"source", "install-host.sh", "--skip-packages"}, 1},
+		{"unknown option", []string{"source", "install-host.sh", "--other"}, 2},
+		{"too many arguments", []string{"source", "install-host.sh", "--check", "extra"}, 2},
+		{"missing script name", []string{"source"}, 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -124,7 +124,7 @@ func TestPreflightReportsFailureOnce(t *testing.T) {
 	f := newFixture(t)
 	src := t.TempDir()
 	f.create(filepath.Join(src, "host/check-packages.py"), "import sys\nprint('FAIL fixture', file=sys.stderr)\nsys.exit(7)\n", 0o644)
-	if code := Run([]string{src, "unused", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
+	if code := Run("", []string{src, "install-host.sh", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
 		t.Fatalf("exit = %d, stderr = %q", code, f.errs.String())
 	}
 }
@@ -151,10 +151,14 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 }
 
 func TestRuntimeInstall(t *testing.T) {
+	legacy := []string{
+		runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
+		runtimeDir + "/drivers/darwin-lima.sh", runtimeDir + "/drivers/windows-wsl2.sh",
+		runtimeDir + "/lib/doctor.sh", runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
+	}
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
-			f.copyBundleWithShims()
 			if err := os.MkdirAll(f.path("/etc/systemd/system"), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -164,12 +168,8 @@ func TestRuntimeInstall(t *testing.T) {
 			const launcherData = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
-				for _, name := range []string{"darwin-lima.sh", "windows-wsl2.sh"} {
-					f.create(f.path(runtimeDir+"/drivers/"+name), "old stub", 0o755)
-				}
-				f.create(f.path(runtimeDir+"/devvm-list"), "old list binary", 0o755)
-				for _, name := range []string{"guest-doctor.sh", "guest-editor-setup.sh"} {
-					f.create(f.path(runtimeDir+"/lib/"+name), "old guest script", 0o755)
+				for _, name := range legacy {
+					f.create(f.path(name), "old runtime file", 0o755)
 				}
 				for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
 					f.create(f.path(runtimeDir+"/"+name), "previous "+name, 0o755)
@@ -204,16 +204,16 @@ func TestRuntimeInstall(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
-				want, err := os.ReadFile(filepath.Join(f.src, "host", name))
+				want, err := os.ReadFile(filepath.Join(f.binDir, "devvm-host-network"))
 				if err != nil {
 					t.Fatal(err)
 				}
 				got, err := os.ReadFile(f.path(runtimeDir + "/" + name))
 				if err != nil || !bytes.Equal(got, want) {
-					t.Errorf("installed %s does not match the native shim: %q, %v", name, got, err)
+					t.Errorf("installed %s does not match the network binary: %q, %v", name, got, err)
 				}
 			}
-			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-firewall.sh"} {
+			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-egress.sh", runtimeDir + "/host-firewall.sh"} {
 				info, err := os.Stat(f.path(name))
 				if err != nil {
 					t.Fatal(err)
@@ -222,15 +222,14 @@ func TestRuntimeInstall(t *testing.T) {
 					t.Errorf("%s mode = %v, want executable 0755 file", name, info.Mode())
 				}
 			}
-			gotLauncher, err := os.ReadFile(f.path(launcher))
-			if err != nil || string(gotLauncher) != launcherData {
-				t.Fatalf("stable launcher = %q, err = %v", gotLauncher, err)
+			target, err := filepath.EvalSymlinks(f.path(launcher))
+			if err != nil || target != f.path(runtimeDir+"/devvm") {
+				t.Fatalf("launcher resolves to %q, err = %v", target, err)
 			}
-			for _, name := range []string{
-				squidConf, runtimeDir + "/devvm-list",
-				runtimeDir + "/drivers/darwin-lima.sh", runtimeDir + "/drivers/windows-wsl2.sh",
-				runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
-			} {
+			if err := checkLauncher(f.path(launcher)); err != nil {
+				t.Fatalf("reinstall: %v", err)
+			}
+			for _, name := range append(legacy, squidConf) {
 				if _, err := os.Lstat(f.path(name)); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("legacy file %s still present: %v", name, err)
 				}
@@ -248,24 +247,6 @@ func TestRuntimeInstall(t *testing.T) {
 	}
 }
 
-func (f *fixture) copyBundleWithShims() {
-	f.t.Helper()
-	src := f.t.TempDir()
-	if err := os.CopyFS(src, os.DirFS(f.src)); err != nil {
-		f.t.Fatal(err)
-	}
-	f.src = src
-	// The host-network port supplies these assets at cutover.
-	for name, subcommand := range map[string]string{"host-egress.sh": "apply", "host-firewall.sh": "firewall"} {
-		path := filepath.Join(src, "host", name)
-		if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-			f.create(path, "#!/bin/sh\nexec /usr/local/lib/devvm/devvm-host-network "+subcommand+" \"$@\"\n", 0o644)
-		} else if err != nil {
-			f.t.Fatal(err)
-		}
-	}
-}
-
 func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -274,6 +255,13 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 	}{
 		{"unrelated existing launcher", func(f *fixture) {
 			f.create(f.path(launcher), "#!/bin/sh\necho local program\n", 0o755)
+		}, "refusing to overwrite unrelated"},
+		{"unrelated link to legacy launcher", func(f *fixture) {
+			dest := f.path(launcher)
+			f.create(dest+".local", legacyLauncher, 0o755)
+			if err := os.Symlink(dest+".local", dest); err != nil {
+				f.t.Fatal(err)
+			}
 		}, "refusing to overwrite unrelated"},
 		{"writable runtime directory", func(f *fixture) {
 			path := f.path(runtimeDir)
@@ -287,7 +275,6 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 		{"rig owns runtime", func(f *fixture) {
 			f.create(f.path(runtimeDir+"/.egress-rig"), "", 0o644)
 		}, "the test rig owns"},
-		{"missing native binary", func(*fixture) {}, "check installer binary"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -298,6 +285,56 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 			}
 			if len(f.calls) > 0 {
 				t.Fatalf("commands ran before safety checks: %v", f.calls)
+			}
+		})
+	}
+}
+
+func TestReinstallFromRuntimeDirectory(t *testing.T) {
+	f := newFixture(t)
+	f.binDir = f.path(runtimeDir)
+	for _, name := range binaries {
+		f.create(filepath.Join(f.binDir, name), name, 0o755)
+	}
+	if err := f.checkBinaries(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.installRuntime(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range binaries {
+		data, err := os.ReadFile(filepath.Join(f.binDir, name))
+		if err != nil || string(data) != name {
+			t.Errorf("reinstalled %s = %q, err = %v", name, data, err)
+		}
+	}
+}
+
+func TestIncompleteRuntimeStopsBeforePackageChanges(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		perm fs.FileMode
+		want string
+	}{
+		{"missing", 0, "check installer binary"},
+		{"not executable", 0o644, "not an executable file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, mode := range []string{"", "--skip-packages"} {
+				f := newFixture(t)
+				f.uid = 0
+				f.create(filepath.Join(f.binDir, "devvm"), "cli", 0o755)
+				if tt.perm != 0 {
+					f.create(filepath.Join(f.binDir, "devvm-host-network"), "helper", tt.perm)
+					f.create(filepath.Join(f.binDir, "devvm-guest"), "guest", 0o755)
+				}
+				args := []string{f.src, "./install-host.sh"}
+				if mode != "" {
+					args = append(args, mode)
+				}
+				if code := f.runHost(args); code != 1 || !strings.Contains(f.errs.String(), tt.want) || len(f.calls) != 0 {
+					t.Errorf("mode %q: exit %d, stderr %q, calls %v", mode, code, &f.errs, f.calls)
+				}
 			}
 		})
 	}
