@@ -99,16 +99,8 @@ doctor to compare its base allowlist against the installed one.
 HELP
 }
 
-_devvm_driver() {
-  case "$(uname -s)" in
-    Linux)
-      if grep -qiE '(microsoft|wsl)' /proc/version 2>/dev/null
-      then echo "$_DEVVM_HERE/drivers/windows-wsl2.sh"
-      else echo "$_DEVVM_HERE/drivers/linux-incus.sh"; fi ;;
-    Darwin) echo "$_DEVVM_HERE/drivers/darwin-lima.sh" ;;
-    *) echo "unsupported OS: $(uname -s)" >&2; return 1 ;;
-  esac
-}
+# test/origin-url-test.sh supplies a recording driver.
+_devvm_driver() { echo "expected a test driver" >&2; return 1; }
 
 # `devvm allow` — this host's own additions to the egress allowlist.
 #

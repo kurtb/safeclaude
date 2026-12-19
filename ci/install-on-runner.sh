@@ -98,7 +98,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     done
     test ! -e "$installed/devvm-list"
     test ! -e "$installed/drivers/linux-incus.sh"
-    bash "$ci/test-devvm-list.sh" "$ci/../vm/test/legacy-devvm.sh" /usr/local/bin/devvm
+    bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
   check_cli_binary "fresh release install"
@@ -119,12 +119,12 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
 exec /usr/local/lib/devvm/devvm.sh "$@"
 LAUNCHER
   sudo install -m 0755 "$work/launcher" /usr/local/bin/devvm
-  legacy="$ci/../vm"
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
-  sudo install -m 0755 "$legacy/drivers/linux-incus.sh" "$installed/drivers/"
-  sudo install -m 0755 "$legacy/lib/"host-{egress,firewall}.sh "$installed/"
-  sudo install -m 0755 /usr/bin/false "$installed/devvm-list"
+  # Inert stand-ins: upgrade must remove the driver/list and replace both hooks.
+  for name in drivers/linux-incus.sh devvm-list host-egress.sh host-firewall.sh; do
+    sudo install -m 0755 /usr/bin/false "$installed/$name"
+  done
   install_release
   check_cli_binary "upgrade from the legacy layout"
   sudo ./devvm/install-host.sh --skip-packages

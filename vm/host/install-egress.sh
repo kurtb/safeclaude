@@ -7,18 +7,11 @@ SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST=/usr/local/lib/devvm
 
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
-binary=
-case "$#:${1-}" in
-  2:--binary) binary=$2 ;;
-  0:)
-    if [[ -f "$SRC/.release-bundle" ]]; then
-      arch=$(dpkg --print-architecture)
-      case "$arch" in amd64|arm64) ;; *) echo "unsupported release architecture: $arch" >&2; exit 1 ;; esac
-      binary="$SRC/bin/linux-$arch/devvm-host-network"
-    fi ;;
-  *) echo "usage: $0 [--binary PATH]" >&2; exit 2 ;;
-esac
-if [[ -n "$binary" && ( ! -f "$binary" || ! -x "$binary" ) ]]; then
+if [[ $# != 2 || $1 != --binary ]]; then
+  echo "usage: $0 --binary PATH" >&2; exit 2
+fi
+binary=$2
+if [[ ! -f "$binary" || ! -x "$binary" ]]; then
   echo "missing network helper: $binary" >&2; exit 1
 fi
 command -v haproxy >/dev/null \
@@ -31,19 +24,14 @@ read -r hmaj hmin <<<"${hv:-0 0}"
   || { echo "haproxy 2.8 or newer is required (found: $(haproxy -v | head -1))" >&2; exit 1; }
 
 install -d -o root -g root -m 0755 "$DEST"
-if [[ -n "$binary" ]]; then
-  candidate=
-  trap 'rm -f "$candidate"' EXIT
-  for name in devvm-host-network host-firewall.sh host-egress.sh; do
-    candidate=$(mktemp "$DEST/.$name.XXXXXX")
-    install -T -o root -g root -m 0755 "$binary" "$candidate"
-    mv -fT "$candidate" "$DEST/$name"
-  done
-  trap - EXIT
-else
-  install -o root -g root -m 0755 "$SRC"/lib/host-{firewall,egress}.sh "$DEST/"
-  rm -f "$DEST/devvm-host-network"
-fi
+candidate=
+trap 'rm -f "$candidate"' EXIT
+for name in devvm-host-network host-firewall.sh host-egress.sh; do
+  candidate=$(mktemp "$DEST/.$name.XXXXXX")
+  install -T -o root -g root -m 0755 "$binary" "$candidate"
+  mv -fT "$candidate" "$DEST/$name"
+done
+trap - EXIT
 install -o root -g root -m 0644 "$SRC/allowlist.py" "$DEST/allowlist.py"
 install -o root -g root -m 0644 "$SRC/allowlist.conf"       "$DEST/allowlist.conf"
 install -o root -g root -m 0644 "$SRC/proxy/haproxy.cfg"    "$DEST/haproxy.cfg"

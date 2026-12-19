@@ -160,6 +160,8 @@ func scrubOrigin(origin string) (string, bool) {
 	return scheme + rest[at+1:], true
 }
 
+// driverPath returns an empty path and true for native Linux dispatch.
+// Other supported platforms use the returned external driver path.
 func driverPath(dir string) (string, bool, error) {
 	var driver string
 	switch runtime.GOOS {
@@ -168,14 +170,14 @@ func driverPath(dir string) (string, bool, error) {
 		if v := asciiLower(string(version)); strings.Contains(v, "microsoft") || strings.Contains(v, "wsl") {
 			driver = "windows-wsl2.sh"
 		} else {
-			driver = "linux-incus.sh"
+			return "", true, nil
 		}
 	case "darwin":
 		driver = "darwin-lima.sh"
 	default:
 		return "", false, fmt.Errorf("unsupported OS: %s", runtime.GOOS)
 	}
-	return filepath.Join(dir, "drivers", driver), driver == "linux-incus.sh", nil
+	return filepath.Join(dir, "drivers", driver), false, nil
 }
 
 func command(name string, args ...string) *exec.Cmd {
@@ -305,9 +307,11 @@ func run(dir string, args []string) int {
 	if inv.verb == "list" && linux {
 		return listInstances()
 	}
-	if _, err := exec.LookPath(driver); err != nil && !linux {
-		fmt.Fprintf(os.Stderr, "driver not available/executable: %s\n", driver)
-		return 1
+	if !linux {
+		if _, err := exec.LookPath(driver); err != nil {
+			fmt.Fprintf(os.Stderr, "driver not available/executable: %s\n", driver)
+			return 1
+		}
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
