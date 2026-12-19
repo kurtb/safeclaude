@@ -21,8 +21,10 @@ net=dvmp-${name##*-}
 if incus info "$name" &>/dev/null || incus network show "$net" &>/dev/null; then
   echo "Test project already exists" >&2; exit 1
 fi
+peer_label=
 cleanup() {
   if [[ $? != 0 ]]; then incus info "$name" --show-log >&2 || true; fi
+  if [[ -n $peer_label ]]; then devvm rm --name "$peer_label" || true; fi
   devvm rm
   rm -rf "$project"
 }
@@ -102,7 +104,12 @@ GUEST
   incus exec "$name" -- su - dev -c 'claude --version && docker version && docker buildx version && docker compose version'
   devvm up </dev/null
   incus exec "$name" -- test -d /home/dev/workspace/safeclaude/.git
-  "$root/vm/test/editor-test.sh" "$name"
+  live=${DEVVM_TEST_LIVE:-}
+  if [[ -z $live ]]; then
+    live="$project/devvm-live"
+    go -C "$root/vm" build -o "$live" ./test/live
+  fi
+  "$live" editor "$name"
   marker=/root/devvm-restore-test
   assert_restore_marker() {
     printf '%s\n' "$1" | incus exec "$name" -T -- cmp - "$marker"
@@ -122,7 +129,7 @@ GUEST
   incus exec "$name" -T -- rm "$marker"
   incus snapshot delete "$name" restore-check
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
-    "$root/vm/test/guest-tools-live.sh" "$name"
+    DEVVM_TEST_GUEST_TOOLS=1 "$live" tools "$name"
   fi
 fi
 if [[ $mode == vm && ${2:-} == --test-clean ]]; then
@@ -159,7 +166,8 @@ if [[ $mode == vm ]]; then
   incus network list --format json | jq -e '
     all(.[]; (.config["user.devvm.owner"] // "" | startswith("dvmbase-build-")) | not)'
   git remote remove origin
-  # Measure consecutive fresh instances on the same runner, pool and image.
+  # Diagnostic timings only: clone 2 starts with clone 1 still running.
+  peer_label="$name-1"
   for clone in {1..5}; do
     (
       label="$name-$clone"
@@ -185,7 +193,18 @@ sha256sum /run/incus_agent/agent.crt | cut -d' ' -f1
 while ! docker info --format '{{.ID}}' 2>/dev/null; do sleep 1; done
 GUEST
       echo "Prepared $clone project VM usable in $SECONDS seconds (no repository clone)."
+      # Keep the first disposable clone for a two-project isolation check.
+      if [[ $clone == 1 ]]; then
+        echo "$guest" >"$project/peer"
+        trap - EXIT
+      elif [[ $clone == 2 ]]; then
+        "$live" isolation "$(<"$project/peer")" "$guest"
+      fi
     )
+    if [[ $clone == 2 ]]; then
+      devvm rm --name "$peer_label"
+      peer_label=
+    fi
   done
   paste "$project"/{1..5}.ids |
     awk 'NF != 5 { bad=1 } { for (i=1; i<=NF; i++) if (seen[NR, $i]++) bad=1 } END { exit (bad || NR != 4) }'
