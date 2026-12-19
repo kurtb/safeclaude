@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/devlogin"
 )
 
 func (g *guest) upgrade() error {
@@ -36,7 +38,7 @@ func (g *guest) upgrade() error {
 			return err
 		}
 	}
-	return g.run("su", "-", "dev", "-s", "/bin/bash", "-c", `exec "$HOME/.local/bin/claude" update`)
+	return g.run("su", devlogin.Args(guestBin, "update-claude")...)
 }
 
 func (g *guest) sanitizeImage(root string) error {
