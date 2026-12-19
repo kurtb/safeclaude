@@ -42,8 +42,9 @@ trap 'rm -rf -- "$runtime"' EXIT
 cp -R "$vm"/{lib,host} "$runtime/"
 (
   cd "$vm"
-  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -c -mod=readonly -o "$runtime/operator.test" ./internal/operator
-  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
+  export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
+  go test -c -mod=readonly -o "$runtime/operator.test" ./internal/operator
+  go build -mod=readonly -o "$runtime/" ./cmd/...
 )
 bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
 sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'

@@ -53,23 +53,27 @@ esac
 		domains                              []string
 		missingTools, deniedDNS, deniedHTTPS string
 		stdout, stderr                       string
+		wantFail                             bool
 	}{
 		{name: "reachable", domains: []string{"reachable.test"}, stdout: tools + blocked + reachable},
 		{name: "DNS and HTTPS failures", domains: []string{"reachable.test", "dns-failure.test", "tls-failure.test"},
-			stdout: tools + blocked, stderr: "FAIL  DNS: dns-failure.test (no IPv4 answer)\nFAIL  HTTPS: tls-failure.test (resolved, curl exit 35)\n"},
+			wantFail: true, stdout: tools + blocked, stderr: strings.Join([]string{
+				"FAIL  DNS: dns-failure.test (no IPv4 answer)",
+				"FAIL  HTTPS: tls-failure.test (resolved, curl exit 35)",
+			}, "\n") + "\n"},
 		{name: "denied name answers DNS", domains: []string{"reachable.test"}, deniedDNS: "yes",
-			stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
+			wantFail: true, stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
 		{name: "denied name returns HTTPS", domains: []string{"reachable.test"}, deniedHTTPS: "yes",
-			stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
+			wantFail: true, stdout: tools + reachable, stderr: "FAIL  denied name resolved or returned a response: example.com\n"},
 		{name: "base tool missing", domains: []string{"reachable.test"}, missingTools: "yes",
-			stdout: blocked + reachable, stderr: "FAIL  missing guest tool: docker\nFAIL  base guest setup for dev (run devvm upgrade)\n"},
+			wantFail: true, stdout: blocked + reachable, stderr: "FAIL  missing guest tool: docker\nFAIL  base guest setup for dev (run devvm upgrade)\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TEST_DENIED_DNS", tc.deniedDNS)
 			t.Setenv("TEST_DENIED_HTTPS", tc.deniedHTTPS)
 			t.Setenv("TEST_TOOLS_MISSING", tc.missingTools)
 			var wantErr error
-			if strings.HasPrefix(tc.stderr, "FAIL") {
+			if tc.wantFail {
 				wantErr = ErrChecksFailed
 			}
 			var out, stderr bytes.Buffer
