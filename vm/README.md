@@ -164,12 +164,6 @@ Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/d
 
 To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3 with `python3-apt`, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
 
-To build the installer assets locally from the committed VM tree, run
-`go run -C vm ./test/package-vm "$PWD/dist"` from the repository root after
-creating `dist`. The builder itself runs from the working tree, so use a
-clean checkout of the release commit for release builds. It needs Git, GNU tar and the Go version in
-`vm/go.mod`; installing the resulting release needs no Go toolchain.
-
 For a release or isolation milestone:
 
 1. Review the candidate PR with Devin Review and address its findings. Record the reviewed commit and any deferred findings in Linear.
