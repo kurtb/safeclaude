@@ -10,6 +10,7 @@ Use the Go team's [Code Review Comments](https://go.dev/wiki/CodeReviewComments)
 - Run `gofmt`; keep package names short, use mixedCaps, and prefer clear names and small functions over framework abstractions. Start with the standard library. Add an interface at its point of use only when callers need it.
 - Handle every error. Return errors with useful context, wrap with `%w` when the caller needs the cause, and print errors and choose exit status at the CLI boundary. Keep error text lowercase without trailing punctuation.
 - Run external commands with explicit argument vectors, not interpolated shell strings. Preserve command output, exit status and privilege boundaries when replacing a shell path.
+- When changing signal handling, test an interrupt while the command is busy or waiting for input. Assert the exit status seen by the caller and check that any temporary resources or terminal settings are cleaned up or restored.
 - Use the standard `testing` package, with named table-driven cases for inputs that share assertions. Stub Incus for CLI contract tests, and test installed behavior on both supported architectures.
 - From `vm/`, run `go test ./...` and `go vet ./...`. CI builds Linux amd64 and arm64 with cgo disabled; the released runtime needs no Go toolchain on the host.
 
