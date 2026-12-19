@@ -8,17 +8,13 @@ while IFS= read -r -d '' script; do
     '#!'*bash*|'#!'*'/sh') shellcheck --severity=warning "$script" ;;
   esac
 done < <(find "$vm" -type f -print0)
-shellcheck "$vm"/../ci/{release-scan,test-release-scan}.sh
-bash "$vm/../ci/test-release-scan.sh"
+command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
+GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
-command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
-(
-  cd "$vm"
-  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -timeout=60s -count=1 ./internal/guestdoctor ./internal/operator
-)
+GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/guestdoctor ./internal/operator
 "$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '

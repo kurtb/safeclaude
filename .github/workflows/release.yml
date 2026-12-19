@@ -28,11 +28,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm/go.mod
+          cache: false
+      - name: Build release scan gate
+        run: GOTOOLCHAIN=local GOWORK=off go build -C vm -mod=readonly -o "$RUNNER_TEMP/release-scan" ./test/release-scan
       - name: Scan the release commit with Devin Security
         env:
           DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID || secrets.DEVIN_ORG_ID }}
           DEVIN_API_KEY: ${{ secrets.DEVIN_API_KEY }}
-        run: bash ci/release-scan.sh
+        run: '"$RUNNER_TEMP/release-scan"'
 
   release:
     needs: security-scan
@@ -59,21 +65,11 @@ jobs:
           OVERRIDE: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          if [[ -n $OVERRIDE ]]; then
-            next="v${OVERRIDE#v}"
-          else
+          latest=
+          if [[ -z $OVERRIDE ]]; then
             latest=$(git for-each-ref --sort=-version:refname --count=1 --format='%(refname:short)' 'refs/tags/v*.*.*')
-            latest=${latest:-v0.0.0}
-            IFS=. read -r major minor patch <<< "${latest#v}"
-            case "$BUMP" in
-              patch) patch=$((patch + 1)) ;;
-              minor) minor=$((minor + 1)); patch=0 ;;
-              major) major=$((major + 1)); minor=0; patch=0 ;;
-              *) exit 1 ;;
-            esac
-            next="v$major.$minor.$patch"
           fi
-          [[ $next =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Invalid version: $next"; exit 1; }
+          next=$(go run -C vm ./test/release-version "$latest" "$BUMP" "$OVERRIDE")
           if git show-ref --verify --quiet "refs/tags/$next"; then
             echo "Tag already exists: $next"; exit 1
           fi
