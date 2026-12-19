@@ -218,9 +218,12 @@ func TestRuntimeInstall(t *testing.T) {
 					t.Errorf("%s mode = %v, want executable 0755 file", name, info.Mode())
 				}
 			}
-			gotLauncher, err := os.ReadFile(f.path(launcher))
-			if err != nil || string(gotLauncher) != launcherData {
-				t.Fatalf("stable launcher = %q, err = %v", gotLauncher, err)
+			target, err := filepath.EvalSymlinks(f.path(launcher))
+			if err != nil || target != f.path(runtimeDir+"/devvm") {
+				t.Fatalf("launcher resolves to %q, err = %v", target, err)
+			}
+			if err := checkLauncher(f.path(launcher)); err != nil {
+				t.Fatalf("reinstall: %v", err)
 			}
 			for _, name := range []string{
 				squidConf, runtimeDir + "/devvm-list",
@@ -251,6 +254,13 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 	}{
 		{"unrelated existing launcher", func(f *fixture) {
 			f.create(f.path(launcher), "#!/bin/sh\necho local program\n", 0o755)
+		}, "refusing to overwrite unrelated"},
+		{"unrelated link to legacy launcher", func(f *fixture) {
+			dest := f.path(launcher)
+			f.create(dest+".local", legacyLauncher, 0o755)
+			if err := os.Symlink(dest+".local", dest); err != nil {
+				f.t.Fatal(err)
+			}
 		}, "refusing to overwrite unrelated"},
 		{"writable runtime directory", func(f *fixture) {
 			path := f.path(runtimeDir)

@@ -131,7 +131,13 @@ func (i *installer) output(name string, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func (i *installer) installFile(src, dest, mode string) (err error) {
+func (i *installer) installFile(src, dest, mode string) error {
+	return publish(dest, func(staged string) error {
+		return i.command("install", "-T", "-o", "root", "-g", "root", "-m", mode, "--", src, staged)
+	})
+}
+
+func publish(dest string, stage func(string) error) (err error) {
 	// Same-directory staging keeps published files intact even if interrupted.
 	work, err := os.MkdirTemp(filepath.Dir(dest), ".devvm-install-")
 	if err != nil {
@@ -143,7 +149,7 @@ func (i *installer) installFile(src, dest, mode string) (err error) {
 		}
 	}()
 	staged := filepath.Join(work, filepath.Base(dest))
-	if err := i.command("install", "-T", "-o", "root", "-g", "root", "-m", mode, "--", src, staged); err != nil {
+	if err := stage(staged); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, dest); err != nil {

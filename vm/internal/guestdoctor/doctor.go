@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/kurtb/safeclaude/vm/internal/devlogin"
 )
 
 // ErrChecksFailed means Run already printed the failed checks.
@@ -34,7 +37,11 @@ func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error 
 		}
 	}
 	failed := false
-	if !checkLoginTools(ctx, stderr) {
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate guest doctor: %w", err)
+	}
+	if !checkLoginTools(ctx, stderr, self) {
 		fmt.Fprintln(stderr, "FAIL  base guest setup for dev (run devvm upgrade)")
 		failed = true
 	} else {
@@ -75,10 +82,37 @@ func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error 
 	return nil
 }
 
-// Check PATH in dev's login environment, not the root process's environment.
-func checkLoginTools(ctx context.Context, stderr io.Writer) bool {
+var baseTools = []string{"git", "gh", "curl", "jq", "docker", "claude"}
+
+// CheckTools runs inside dev's login, never against the parent process's PATH.
+func CheckTools(stderr io.Writer) error {
+	var result error
+	for _, tool := range baseTools {
+		if _, err := exec.LookPath(tool); err != nil {
+			fmt.Fprintf(stderr, "FAIL  missing guest tool: %s\n", tool)
+			result = ErrChecksFailed
+		}
+	}
+	return result
+}
+
+func checkLoginTools(ctx context.Context, stderr io.Writer, self string) bool {
+	if self == devlogin.GuestBin {
+		cmd := exec.CommandContext(ctx, "su", devlogin.Args(self, "check-login-tools")...)
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				fmt.Fprintf(stderr, "check dev login tools: %v\n", err)
+			}
+			return false
+		}
+		return true
+	}
+	// On older guests the host stages doctor in a root-only directory.
+	// Keep lookup inside dev's shell rather than exposing the staged binary.
 	ok := true
-	for _, tool := range []string{"git", "gh", "curl", "jq", "docker", "claude"} {
+	for _, tool := range baseTools {
 		cmd := exec.CommandContext(ctx, "su", "-", "dev", "-s", "/bin/bash", "-c", `command -v "$1" >/dev/null`, "--", "devvm-doctor", tool)
 		cmd.Stderr = stderr
 		if err := cmd.Run(); err != nil {
