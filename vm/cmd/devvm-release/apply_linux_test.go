@@ -39,7 +39,10 @@ cat
 			// Run the fixed bridge unprivileged with a private staging parent.
 			// The native installer matrix exercises real sudo on both architectures.
 			args := cmd.Args[3:]
-			args[1] = strings.Replace(rootBridge, "/var/lib/", `"$TEST_STAGE"/`, 1)
+			args[1] = strings.Replace(rootBridge, "mktemp -d /var/lib/", `mktemp -d "$TEST_STAGE"/`, 1)
+			if args[1] == rootBridge {
+				t.Fatal("could not redirect verifier staging to the test directory")
+			}
 			bridge := exec.Command("/bin/bash", args...)
 			bridge.Env = append(os.Environ(), "TEST_STAGE="+stage)
 			bridge.Stdin = cmd.Stdin

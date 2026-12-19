@@ -44,6 +44,7 @@ func applyWithSudo(tag, archiveDigest, verifierDigest string, archiveFile io.Rea
 }
 
 func sudoCommand(self io.Reader, size int64, archiveFile io.Reader, verifierDigest, tag, archiveDigest string) *exec.Cmd {
+	// Pass a complete sha256sum record for the fixed staging filename.
 	cmd := exec.Command("sudo", "--", "/bin/bash", "-c", rootBridge, "devvm-install",
 		strconv.FormatInt(size, 10), verifierDigest+"  verifier", "__apply", tag, archiveDigest)
 	cmd.Stdin = io.MultiReader(io.LimitReader(self, size), archiveFile)

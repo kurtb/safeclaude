@@ -54,6 +54,7 @@ echo "$base/tag/v1.2.0" >latest
 expect_failure 'Unsigned releases cannot be installed'
 for version in v9.0.0 v9.0.1; do
   echo "$base/tag/$version" >latest
+  # Both gh checks must ignore caller credentials, configuration and prompts.
   GH_TOKEN=test GITHUB_TOKEN=test GH_ENTERPRISE_TOKEN=test GITHUB_ENTERPRISE_TOKEN=test \
     GH_CONFIG_DIR=/unused GH_PROMPT_DISABLED=0 "$installer"
 done
