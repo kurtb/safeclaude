@@ -58,7 +58,7 @@ func (d driver) installGuestBase(payload *os.File) (err error) {
 
 	// Push the already-open distribution executable, not a re-opened path or caller stdin.
 	binary := dir + "/devvm-guest"
-	if err := d.command(payload, io.Discard, d.stderr, d.incusPath, "file", "push",
+	if err := d.cli.Run(d.ctx, payload, io.Discard, d.stderr, "file", "push",
 		"--mode", "0700", "--uid", "0", "--gid", "0", "--", "-", d.name+binary); err != nil {
 		return fmt.Errorf("stage guest setup binary: %w", err)
 	}
@@ -70,7 +70,7 @@ func (d driver) runGuestLifecycle(verb string) error {
 }
 
 func (d driver) upgrade() error {
-	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "info", d.name); err != nil {
+	if err := d.cli.Run(d.ctx, nil, io.Discard, d.stderr, "info", d.name); err != nil {
 		return err
 	}
 	payload, err := openGuestBinary(d.vmDir)

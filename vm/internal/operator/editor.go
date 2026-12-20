@@ -184,7 +184,7 @@ func (c commands) push(host, guest string) error {
 	if !decimal.MatchString(uid) || !decimal.MatchString(gid) {
 		return errors.New("invalid guest dev UID/GID")
 	}
-	if err := c.command("incus", "file", "push", "--mode", "0600", "--uid", uid, "--gid", gid, "--", host, c.name+guest).Run(); err != nil {
+	if err := c.incus("file", "push", "--mode", "0600", "--uid", uid, "--gid", gid, "--", host, c.name+guest).Run(); err != nil {
 		return fmt.Errorf("push host file: %w", err)
 	}
 	return nil

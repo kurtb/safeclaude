@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 const (
@@ -33,7 +35,7 @@ var (
 
 type driver struct {
 	ctx               context.Context
-	incusPath         string
+	cli               incus.Client
 	name, repo, vmDir string
 	stdin             io.Reader
 	stdout, stderr    io.Writer
@@ -55,14 +57,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	} else if len(args) != 4 {
 		return fmt.Errorf("unexpected argument for %s: %s", verb, args[4])
 	}
-	path, err := exec.LookPath("incus")
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("incus not installed")
-	}
+	cli, err := incus.Find()
 	if err != nil {
 		return err
 	}
-	d := driver{ctx: ctx, incusPath: path, name: name, repo: args[2], vmDir: args[3],
+	d := driver{ctx: ctx, cli: cli, name: name, repo: args[2], vmDir: args[3],
 		stdin: stdin, stdout: stdout, stderr: stderr}
 	switch verb {
 	case "ensure":
@@ -79,7 +78,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case "rm":
 		return d.remove()
 	case "snapshot":
-		return d.command(nil, stdout, stderr, path, "snapshot", "create", name, label)
+		return d.incus("snapshot", "create", name, label)
 	case "restore":
 		return d.restore(label)
 	case "upgrade":
@@ -107,25 +106,20 @@ func (d driver) command(stdin io.Reader, stdout, stderr io.Writer, path string, 
 }
 
 func (d driver) incus(args ...string) error {
-	return d.command(nil, d.stdout, d.stderr, d.incusPath, args...)
+	return d.cli.Run(d.ctx, nil, d.stdout, d.stderr, args...)
 }
 
 func (d driver) probe(args ...string) bool {
-	return d.command(nil, io.Discard, io.Discard, d.incusPath, args...) == nil
+	return d.cli.OK(d.ctx, args...)
 }
 
 func (d driver) output(args ...string) (string, error) {
-	var out strings.Builder
-	err := d.command(nil, &out, d.stderr, d.incusPath, args...)
-	return strings.TrimRight(out.String(), "\n"), err
+	return d.cli.Output(d.ctx, d.stderr, args...)
 }
 
 func (d driver) running() (bool, error) {
-	info, err := d.output("info", d.name)
-	if err != nil {
-		return false, err
-	}
-	return strings.Contains(strings.ToLower(info), "status: running"), nil
+	inst, err := d.cli.Instance(d.ctx, d.stderr, d.name)
+	return inst.Running(), err
 }
 
 func (d driver) waitAgent() error {
@@ -192,7 +186,7 @@ func (d driver) bareWorkspace() string {
 	const root = "/root/workspace"
 	ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.incusPath, "exec", d.name, "-T", "--", "find", "-H", root,
+	cmd := d.cli.Command(ctx, "exec", d.name, "-T", "--", "find", "-H", root,
 		"-mindepth", "1", "-maxdepth", "1", "!", "-name", ".*", "-xtype", "d", "-printf", `%f\0`)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
@@ -228,9 +222,9 @@ func (d driver) shell() error {
 		return err
 	}
 	if d.stdin == os.Stdin && d.stdout == os.Stdout && d.stderr == os.Stderr {
-		return syscall.Exec(d.incusPath, append([]string{"incus"}, args...), os.Environ())
+		return syscall.Exec(d.cli.Path(), append([]string{"incus"}, args...), os.Environ())
 	}
-	return d.command(d.stdin, d.stdout, d.stderr, d.incusPath, args...)
+	return d.cli.Run(d.ctx, d.stdin, d.stdout, d.stderr, args...)
 }
 
 func (d driver) remove() error {
@@ -257,7 +251,7 @@ func (d driver) remove() error {
 }
 
 func (d driver) restore(label string) error {
-	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "snapshot", "show", d.name, label); err != nil {
+	if err := d.cli.Run(d.ctx, nil, io.Discard, d.stderr, "snapshot", "show", d.name, label); err != nil {
 		return err
 	}
 	if _, err := d.prepare(false); err != nil {

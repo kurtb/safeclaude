@@ -14,7 +14,7 @@ that can be shared.
 | Shared (all OS) | Per-OS driver |
 |---|---|
 | `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
-| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | |
+| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `internal/incus/` — Incus CLI client, instance state and isolation check |
 | `test/` — local rig + boundary tests for the egress stack (no Incus needed) | |
 | `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
 | `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |

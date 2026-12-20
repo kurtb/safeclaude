@@ -121,32 +121,6 @@ func TestVSCodeSettings(t *testing.T) {
 	}
 }
 
-func TestProjectDeviceProblem(t *testing.T) {
-	const (
-		name    = "devvm-demo-12345678"
-		net     = "dvmp-12345678"
-		allowed = `[{"name":"devvm-demo-12345678","expanded_devices":{
-			"eth0":{"type":"nic","network":"dvmp-12345678"},
-			"root":{"type":"disk","path":"/","pool":"default"},
-			"unused":{"type":"none"}},"expanded_config":{}}]`
-	)
-	for _, tc := range []struct{ name, data, want string }{
-		{"managed root and NIC", allowed, ""},
-		{"no instance", "[]", "Expected one managed root disk"},
-		{"unexpected network", strings.Replace(allowed, net, "other", 1), "Expected one managed root disk"},
-		{"unreadable config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "Could not read the effective config"},
-		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "Expected one managed root disk"},
-		{"raw overrides", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":{"raw.qemu":"","raw.apparmor":""}`, 1), "raw.apparmor, raw.qemu"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := projectDeviceProblem([]byte(tc.data), name, net)
-			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
-				t.Errorf("problem = %q; want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestDomainsFromDNS(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string

@@ -1,0 +1,172 @@
+// Package incus runs the Incus CLI and decodes the instance JSON devvm relies on.
+package incus
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"slices"
+	"strings"
+)
+
+// ErrNotInstalled means no incus executable is on PATH.
+var ErrNotInstalled = errors.New("incus not installed")
+
+// Client runs one Incus CLI. The zero value runs the incus found on PATH when
+// each command is built, and reports a failed lookup when the command runs.
+type Client struct {
+	path string
+}
+
+// Find locates incus on PATH.
+func Find() (Client, error) {
+	path, err := exec.LookPath("incus")
+	if errors.Is(err, exec.ErrNotFound) {
+		return Client{}, ErrNotInstalled
+	}
+	if err != nil {
+		return Client{}, err
+	}
+	return Client{path}, nil
+}
+
+// New returns a client for the CLI at path.
+func New(path string) Client {
+	return Client{path}
+}
+
+// Path returns the CLI path, for callers that replace the process with Incus.
+func (c Client) Path() string {
+	if c.path == "" {
+		return "incus"
+	}
+	return c.path
+}
+
+// Command returns an unstarted incus command with no streams attached.
+func (c Client) Command(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, c.Path(), args...)
+}
+
+// Run runs incus with the given streams. A canceled context reports its cause
+// rather than the killed child. Any other failure names only the subcommand,
+// because arguments may hold multi-line DNS config or a clone URL.
+func (c Client) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, args ...string) error {
+	cmd := c.Command(ctx, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		return fmt.Errorf("incus %s: %w", args[0], err)
+	}
+	return nil
+}
+
+// Output runs incus and returns its standard output without trailing newlines.
+func (c Client) Output(ctx context.Context, stderr io.Writer, args ...string) (string, error) {
+	var out strings.Builder
+	err := c.Run(ctx, nil, &out, stderr, args...)
+	return strings.TrimRight(out.String(), "\n"), err
+}
+
+// OK reports whether incus exits successfully, discarding its output.
+func (c Client) OK(ctx context.Context, args ...string) bool {
+	return c.Run(ctx, nil, io.Discard, io.Discard, args...) == nil
+}
+
+// ErrNoInstance means Incus has no instance with exactly the requested name.
+var ErrNoInstance = errors.New("no such Incus instance")
+
+// Device is the part of an effective instance device that devvm checks.
+type Device struct {
+	Type, Network, Path, Pool, Source string
+}
+
+// Instance is the part of `incus list --format json` that devvm relies on.
+type Instance struct {
+	Name, Status string
+	// Config holds only the instance's own keys.
+	Config map[string]string
+	// ExpandedConfig stays raw so a malformed value fails Isolated, not decoding.
+	ExpandedConfig json.RawMessage   `json:"expanded_config"`
+	Devices        map[string]Device `json:"expanded_devices"`
+}
+
+// Instance reads the named instance in the current project.
+func (c Client) Instance(ctx context.Context, stderr io.Writer, name string) (Instance, error) {
+	// The positional argument is a filter that also matches longer names.
+	out, err := c.Output(ctx, stderr, "list", name, "--format", "json")
+	if err != nil {
+		return Instance{}, err
+	}
+	return findInstance([]byte(out), name)
+}
+
+func findInstance(data []byte, name string) (Instance, error) {
+	var instances []Instance
+	if err := json.Unmarshal(data, &instances); err != nil {
+		return Instance{}, fmt.Errorf("read Incus instances: %w", err)
+	}
+	for _, inst := range instances {
+		if inst.Name == name {
+			return inst, nil
+		}
+	}
+	return Instance{}, fmt.Errorf("%w: %s", ErrNoInstance, name)
+}
+
+// Running reports whether the instance was running when it was read.
+// The API status, unlike `incus info` output, is not translated by the CLI.
+func (i Instance) Running() bool {
+	return strings.EqualFold(i.Status, "Running")
+}
+
+// An IsolationError says why an instance could reach more than its project bridge.
+// Its text is a complete operator diagnostic.
+type IsolationError struct {
+	problem, instance string
+}
+
+func (e *IsolationError) Error() string {
+	return fmt.Sprintf("%s. Inspect: incus config show %s --expanded", e.problem, e.instance)
+}
+
+// Isolated checks that the instance's effective devices are one managed root
+// disk and a NIC on network, and that no raw.* key, its own or inherited from a
+// profile, can add anything devvm cannot inspect. A failure is an *IsolationError.
+func (i Instance) Isolated(network string) error {
+	var count int
+	var rootDisk bool
+	for _, dev := range i.Devices {
+		if dev.Type != "none" {
+			count++
+		}
+		if dev.Type == "disk" && dev.Path == "/" && dev.Pool != "" && dev.Source == "" {
+			rootDisk = true
+		}
+	}
+	nic := i.Devices["eth0"]
+	if nic.Type != "nic" || nic.Network != network || count != 2 || !rootDisk {
+		return &IsolationError{"Expected one managed root disk and only the project NIC on " + network, i.Name}
+	}
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal(i.ExpandedConfig, &config); err != nil || config == nil {
+		return &IsolationError{"Could not read the effective config of " + i.Name, i.Name}
+	}
+	var raw []string
+	for key := range config {
+		if strings.HasPrefix(key, "raw.") {
+			raw = append(raw, key)
+		}
+	}
+	if len(raw) > 0 {
+		slices.Sort(raw)
+		return &IsolationError{fmt.Sprintf("%s has raw Incus config devvm cannot check: %s. Remove it from the instance or its profiles",
+			i.Name, strings.Join(raw, ", ")), i.Name}
+	}
+	return nil
+}

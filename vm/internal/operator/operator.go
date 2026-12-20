@@ -11,10 +11,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 type commands struct {
 	ctx            context.Context
+	cli            incus.Client // zero value: incus on PATH
 	name, vmDir    string
 	stdin          *os.File
 	stdout, stderr io.Writer
@@ -43,10 +46,7 @@ func Run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 		if len(args) != 4 {
 			return errors.New("usage: devvm doctor [--name NAME]")
 		}
-		if _, err := exec.LookPath("incus"); err != nil {
-			if errors.Is(err, exec.ErrNotFound) {
-				return errors.New("incus not installed")
-			}
+		if _, err := incus.Find(); err != nil {
 			return err
 		}
 		return c.doctor()
@@ -64,8 +64,13 @@ func (c commands) command(name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// incus returns an unstarted Incus command attached to the caller's streams.
+func (c commands) incus(args ...string) *exec.Cmd {
+	return c.command(c.cli.Path(), args...)
+}
+
 func (c commands) guest(args ...string) *exec.Cmd {
-	return c.command("incus", append([]string{"exec", "-T", c.name, "--"}, args...)...)
+	return c.incus(append([]string{"exec", "-T", c.name, "--"}, args...)...)
 }
 
 func (c commands) guestStage(stdout io.Writer, stage string, args ...string) error {
@@ -102,7 +107,7 @@ func (c commands) stageGuestHelper(stdout io.Writer, stage string, args ...strin
 	}()
 	binary := dir + "/devvm-guest"
 	// Only copy the host-installed distribution binary, not checkout files or stdin.
-	push := c.command("incus", "file", "push", "--mode", "0700", "--uid", "0", "--gid", "0", "--", installedDir+"/devvm-guest", c.name+binary)
+	push := c.incus("file", "push", "--mode", "0700", "--uid", "0", "--gid", "0", "--", installedDir+"/devvm-guest", c.name+binary)
 	push.Stdin, push.Stdout = nil, io.Discard
 	if err := push.Run(); err != nil {
 		return fmt.Errorf("stage installed devvm-guest; reinstall SafeClaude if the host binary is missing: %w", err)

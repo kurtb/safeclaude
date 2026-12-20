@@ -18,8 +18,8 @@ case "$1" in
       delete) rm "/run/$3" ;;
       *) exit 2 ;;
     esac ;;
-  info) test -e /run/name && { cat /run/state; } ;;
-  init) echo "$3" > /run/name; echo 'Status: STOPPED' > /run/state; echo "$2" > /run/image ;;
+  info) test -e /run/name ;;
+  init) echo "$3" > /run/name; echo Stopped > /run/state; echo "$2" > /run/image ;;
   remote) [[ $2 == get-default ]] && echo local ;;
   image)
     [[ $2 == list ]] || exit 2
@@ -27,9 +27,9 @@ case "$1" in
     if [[ -f /run/base-image ]]; then cat /run/base-image; else echo '[]'; fi ;;
   config) [[ $2 == device && $3 == get && $5 == eth0 && $6 == network ]] && cat /run/net ;;
   list)
-    jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" --arg image "$(cat /run/image)" \
+    jq -n --arg name "$(cat /run/name)" --arg net "$(cat /run/net)" --arg image "$(cat /run/image)" --arg status "$(cat /run/state)" \
       --slurpfile extra /run/extra-device --slurpfile config /run/extra-config '
-      [{ $name, profiles: ["default"],
+      [{ $name, $status, profiles: ["default"],
          config: (if $image | startswith("local:") then {"image.devvm.base": "safeclaude-base-ubuntu-24.04-v1"} else {} end),
          expanded_config: (if ($config[0] | type) == "object"
                            then {"limits.cpu": "4", "boot.autostart": "false"} + $config[0]
@@ -37,8 +37,8 @@ case "$1" in
          expanded_devices: ({eth0: {type: "nic", network: $net},
                              root: {type: "disk", path: "/", pool: "default"}} + $extra[0]) }
        | if $config[0] == "missing" then del(.expanded_config) else . end]' ;;
-  start) echo 'Status: RUNNING' > /run/state ;;
-  stop) echo 'Status: STOPPED' > /run/state ;;
+  start) echo Running > /run/state ;;
+  stop) echo Stopped > /run/state ;;
   delete) rm /run/name /run/state ;;
   exec)
     if [[ $* == *'cloud-init status --wait'* && -f /run/fail-cloud-init ]]; then exit 2; fi

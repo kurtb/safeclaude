@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 )
@@ -153,64 +152,13 @@ func (d driver) ensureProjectNIC(net string) error {
 	return d.incus("config", "device", "set", d.name, "eth0", "network="+net)
 }
 
-type device struct {
-	Type, Network, Path, Pool, Source string
-}
-
-type instance struct {
-	Name           string
-	Config         map[string]string
-	ExpandedConfig json.RawMessage   `json:"expanded_config"`
-	Devices        map[string]device `json:"expanded_devices"`
-}
-
+// checkProjectDevices returns the base image the instance was created from.
 func (d driver) checkProjectDevices(net string) (string, error) {
-	out, err := d.output("list", d.name, "--format", "json")
+	inst, err := d.cli.Instance(d.ctx, d.stderr, d.name)
 	if err != nil {
 		return "", err
 	}
-	var instances []instance
-	if err := json.Unmarshal([]byte(out), &instances); err != nil {
-		return "", fmt.Errorf("read Incus instances: %w", err)
-	}
-	for _, vm := range instances {
-		if vm.Name == d.name {
-			return vm.checkDevices(net)
-		}
-	}
-	return "", fmt.Errorf("could not find Incus instance %s", d.name)
-}
-
-func (vm instance) checkDevices(net string) (string, error) {
-	var count int
-	var rootDisk bool
-	for _, device := range vm.Devices {
-		if device.Type != "none" {
-			count++
-		}
-		if device.Type == "disk" && device.Path == "/" && device.Pool != "" && device.Source == "" {
-			rootDisk = true
-		}
-	}
-	nic := vm.Devices["eth0"]
-	if nic.Type != "nic" || nic.Network != net || count != 2 || !rootDisk {
-		return "", fmt.Errorf("Expected one managed root disk and only the project NIC on %s. Inspect: incus config show %s --expanded", net, vm.Name)
-	}
-	var config map[string]json.RawMessage
-	if err := json.Unmarshal(vm.ExpandedConfig, &config); err != nil || config == nil {
-		return "", fmt.Errorf("Could not read the effective config of %s. Inspect: incus config show %s --expanded", vm.Name, vm.Name)
-	}
-	var raw []string
-	for key := range config {
-		if strings.HasPrefix(key, "raw.") {
-			raw = append(raw, key)
-		}
-	}
-	if len(raw) > 0 {
-		slices.Sort(raw)
-		return "", fmt.Errorf("%s has raw Incus config devvm cannot check: %s. Remove it from the instance or its profiles. Inspect: incus config show %s --expanded", vm.Name, strings.Join(raw, ", "), vm.Name)
-	}
-	return vm.Config["image.devvm.base"], nil
+	return inst.Config["image.devvm.base"], inst.Isolated(net)
 }
 
 func (d driver) applyEgress() error {

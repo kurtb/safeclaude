@@ -233,7 +233,7 @@ func (d driver) createBuilderResource(args ...string) error {
 func (d driver) protectedIncus(timeout time.Duration, args ...string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.incusPath, args...)
+	cmd := d.cli.Command(ctx, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout, cmd.Stderr = d.stdout, d.stderr
 	if err := cmd.Run(); err != nil {
@@ -275,7 +275,7 @@ func (d driver) provisionAndPublish(net, old string, payload *os.File) error {
 
 func (d driver) publishBaseImage(old string) error {
 	// Keep QCOW2 separate so dir pools don't extract it before each import.
-	cmd := exec.CommandContext(d.ctx, d.incusPath, "publish", d.name, "local:", "--quiet", "--format", "split",
+	cmd := d.cli.Command(d.ctx, "publish", d.name, "local:", "--quiet", "--format", "split",
 		"--compression", "none", "devvm.base="+baseAlias, "description=SafeClaude Ubuntu 24.04 base")
 	cmd.Stderr = d.stderr
 	cmd.Env = append(os.Environ(), "LC_ALL=C")

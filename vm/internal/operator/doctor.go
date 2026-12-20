@@ -2,16 +2,15 @@ package operator
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 const (
@@ -55,7 +54,7 @@ func (c commands) doctor() error {
 	}
 	c.checkVSCode()
 
-	net, err := output(c.command("incus", "config", "device", "get", c.name, "eth0", "network"))
+	net, err := output(c.incus("config", "device", "get", c.name, "eth0", "network"))
 	if err != nil {
 		fmt.Fprintf(c.stderr, "FAIL  could not read the network for %s: %v\n", c.name, err)
 		return ErrChecksFailed
@@ -65,13 +64,15 @@ func (c commands) doctor() error {
 		fmt.Fprintf(c.stderr, "FAIL  %s is attached to an unexpected network: %s\n", c.name, net)
 		return ErrChecksFailed
 	}
-	check("effective Incus devices limited to root disk and project NIC, no raw.* config", c.checkProjectDevices(net))
+	// One read serves both the device check and the running check below.
+	inst, instErr := c.cli.Instance(c.ctx, c.stderr, c.name)
+	check("effective Incus devices limited to root disk and project NIC, no raw.* config", c.checkIsolation(inst, instErr, net))
 	check("host nftables enforcement ("+net+")", c.checkFirewall(net))
 	expectedDNS, err := c.renderDNS()
 	if err != nil {
 		return ErrChecksFailed
 	}
-	actualDNS, err := output(c.command("incus", "network", "get", net, "raw.dnsmasq"))
+	actualDNS, err := output(c.incus("network", "get", net, "raw.dnsmasq"))
 	if err != nil {
 		fmt.Fprintf(c.stderr, "FAIL  could not read raw.dnsmasq on %s: %v\n", net, err)
 		return ErrChecksFailed
@@ -85,10 +86,7 @@ func (c commands) doctor() error {
 	applied, err := os.ReadFile(proxyRunDir + "/allowed-domains")
 	check("proxy loaded installed base list plus local extras", err == nil && string(applied) == strings.Join(domains, "\n")+"\n")
 	c.reportProxyUsage(net)
-	info := c.command("incus", "info", c.name)
-	info.Stderr = nil
-	status, err := output(info)
-	if err != nil || !strings.Contains(strings.ToLower(status), "status: running") {
+	if !inst.Running() {
 		fmt.Fprintf(c.stderr, "FAIL  %s must be running for guest checks\n", c.name)
 		return ErrChecksFailed
 	}
@@ -183,64 +181,17 @@ func (c commands) checkVSCode() {
       See QUICKSTART.md, "VS Code settings for devvm hosts".`)
 }
 
-func (c commands) checkProjectDevices(net string) bool {
-	cmd := c.command("incus", "list", c.name, "--format", "json")
-	cmd.Stdout = nil
-	data, err := cmd.Output()
-	if err != nil {
-		fmt.Fprintf(c.stderr, "Could not read the effective config of %s. Inspect: incus config show %s --expanded\n", c.name, c.name)
+// checkIsolation prints why the instance fails the device and raw-config check.
+func (c commands) checkIsolation(inst incus.Instance, readErr error, net string) bool {
+	if readErr != nil {
+		fmt.Fprintf(c.stderr, "Could not read the effective config of %s: %v. Inspect: incus config show %s --expanded\n", c.name, readErr, c.name)
 		return false
 	}
-	if problem := projectDeviceProblem(data, c.name, net); problem != "" {
-		fmt.Fprintf(c.stderr, "%s Inspect: incus config show %s --expanded\n", problem, c.name)
+	if err := inst.Isolated(net); err != nil {
+		fmt.Fprintln(c.stderr, err)
 		return false
 	}
 	return true
-}
-
-func projectDeviceProblem(data []byte, name, net string) string {
-	type device struct {
-		Type, Path, Pool, Source, Network string
-	}
-	var instances []struct {
-		Name    string
-		Devices map[string]device          `json:"expanded_devices"`
-		Config  map[string]json.RawMessage `json:"expanded_config"`
-	}
-	if err := json.Unmarshal(data, &instances); err != nil {
-		return fmt.Sprintf("Could not read the effective config of %s.", name)
-	}
-	for _, inst := range instances {
-		if inst.Name != name {
-			continue
-		}
-		nic := inst.Devices["eth0"]
-		count, rootDisk := 0, false
-		for _, dev := range inst.Devices {
-			if dev.Type != "none" {
-				count++
-			}
-			rootDisk = rootDisk || (dev.Type == "disk" && dev.Path == "/" && dev.Pool != "" && dev.Source == "")
-		}
-		if nic.Type != "nic" || nic.Network != net || count != 2 || !rootDisk {
-			break
-		}
-		if inst.Config == nil {
-			return fmt.Sprintf("Could not read the effective config of %s.", name)
-		}
-		var raw []string
-		for key := range inst.Config {
-			if strings.HasPrefix(key, "raw.") {
-				raw = append(raw, key)
-			}
-		}
-		if len(raw) != 0 {
-			slices.Sort(raw)
-			return fmt.Sprintf("%s has raw Incus config devvm cannot check: %s. Remove it from the instance or its profiles.", name, strings.Join(raw, ", "))
-		}
-		return ""
-	}
-	return fmt.Sprintf("Expected one managed root disk and only the project NIC on %s.", net)
 }
 
 func (c commands) renderDNS() (string, error) {
@@ -296,7 +247,7 @@ func (c commands) reportProxyUsage(net string) {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)\n", label)
 		return
 	}
-	cidr, err := output(c.command("incus", "network", "get", net, "ipv4.address"))
+	cidr, err := output(c.incus("network", "get", net, "ipv4.address"))
 	if err != nil {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (could not read bridge IPv4 subnet)\n", label)
 		return
