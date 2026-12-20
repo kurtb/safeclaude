@@ -45,6 +45,41 @@ not a measured result or current CI threshold. From `vm/`, use
 Report uncovered paths; do not count stubs as proof of isolation. Keep the
 [live checks](#validation-status) even when unit coverage reaches the target.
 
+### Command parity checklist
+
+Use this map when changing dispatch. The last column names the suite responsible
+for proving parity, not a claim that every case is covered today. Paths are
+relative to `vm/` except for repository-level `ci/`. “Operator” means a trusted
+host user with Incus access, not an untrusted guest.
+
+| Entry point | Caller and inputs | Outcome to preserve and test owner |
+|---|---|---|
+| `devvm help`, `-h`, `--help`, argument parsing | Host user; flags and project name | Usage, invalid arguments and exit codes: `cmd/devvm`, `ci/test-devvm-cli.sh` |
+| No command, `up`, `shell` | Operator; directory or `--name`, Git origin, terminal | Same VM identity, sanitized clone URL, shell without implicit start, terminal handoff: `internal/lifecycle`, `ci/test-devvm-cli.sh` |
+| `stop`, `rm`, `snapshot`, `restore` | Operator; project and snapshot label where applicable | Correct target, status and restored disk state: `internal/lifecycle`, `test/incus-integration.sh` |
+| `upgrade`, `rebuild-image` | Operator; existing VM or private image, guest payload | Repeatable setup, clean image and distinct clones: `internal/lifecycle`, `test/incus-integration.sh` |
+| `list`, `stats`, `clean` | Operator; Incus inventory, optional `clean --yes` | VM filtering, resource totals and preview before deletion: `ci/test-devvm-list.sh`, `test/{stats,clean}-test.py` |
+| `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
+| `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
+| `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
+| `install.sh`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject bad provenance before mutation; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
+| `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `cmd/devvm-guest`, `test/incus-integration.sh` |
+| Guest `editor-setup`, `doctor`, `check-login-tools` | Guest root for editor setup and staged diagnostics; public key and domains. Login checks run as dev | Local SSH transport, DNS/TLS errors and tool visibility: `internal/guestdoctor`, `test/editor-test.sh`, `test/guest-tools-live.sh` |
+| Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `cmd/devvm-guest`, `test/guest-tools-live.sh` |
+| Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `cmd/devvm-guest` |
+
+**Shell exceptions:** A stock host must authenticate the verifier before
+running it; preserve the [bootstrap and sudo handoff](../README.md#install).
+Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable
+and the generated [guest adapters](cmd/devvm-guest/aliases.go) usable by explicit
+interpreter callers. Check forwarding and status in `ci/test-devvm-cli.sh` and
+`cmd/devvm-guest`. Adapters must not duplicate product logic.
+
+Keep CLI parity and live checks independent of the harness language. Before
+retiring any check, show that its replacement catches the same failures,
+including interrupted copies, guest login and tool ownership, and isolation
+between two running projects (`test/project-isolation.sh`).
+
 ### Unsupported hosts
 
 Only Linux with Incus is supported. The Go CLI handles help directly and
