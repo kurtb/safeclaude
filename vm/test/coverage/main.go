@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	limit := flag.Int("max-uncovered", 0, "maximum number of uncovered runtime statements")
+	limit := flag.Int("want-uncovered", 0, "expected number of uncovered runtime statements")
 	flag.Parse()
 	if err := run(*limit); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -159,9 +159,12 @@ func report(profile io.Reader, out io.Writer, packages []string, limit int) erro
 		total += statements
 		missing += uncovered
 	}
-	fmt.Fprintf(out, "Runtime: %d/%d covered, %d uncovered (limit %d)\n", total-missing, total, missing, limit)
+	fmt.Fprintf(out, "Runtime: %d/%d covered, %d uncovered (expected %d)\n", total-missing, total, missing, limit)
 	if missing > limit {
 		return fmt.Errorf("runtime exceeds the uncovered statement limit by %d", missing-limit)
+	}
+	if missing < limit {
+		return fmt.Errorf("coverage improved: lower -want-uncovered to %d", missing)
 	}
 	return nil
 }

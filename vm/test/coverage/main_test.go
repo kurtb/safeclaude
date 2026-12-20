@@ -38,6 +38,7 @@ func TestReport(t *testing.T) {
 		{"omitted dependency", command, 1, "", "no statement coverage data for vm/internal/shared"},
 		{"rounded 100 percent", "vm/cmd/app/main.go:1.1,5000.1 4999 1\n" + miss, 0, "4999/5000 covered", "exceeds"},
 		{"over allowance", command + miss, 0, "2/3 covered", "exceeds"},
+		{"obsolete allowance", command + hit, 1, "3/3 covered", "lower -want-uncovered to 0"},
 		{"inconsistent", command + hit + strings.Replace(miss, " 1 ", " 2 ", 1), 0, "", "conflicting"},
 		{"unexpected package", command + hit + "vm/test/helper.go:1.1,2.1 1 1\n", 0, "", "unexpected package"},
 		{"truncated", command + hit + dependency, 0, "", "invalid profile record"},

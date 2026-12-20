@@ -42,7 +42,8 @@ Sharing code does not share authority:
 The target is **100% Go statement coverage of runtime code by unit tests**.
 From `vm/`, run `CGO_ENABLED=0 go run ./test/coverage` to list uncovered
 blocks and check the exact target. Both native installer jobs use
-`-max-uncovered` for the current allowance. Lower it as gaps close.
+`-want-uncovered` for the current gap. If coverage improves, CI requires
+lowering that count in the same PR. Any increase fails the check.
 The report counts each statement once across the commands and their
 first-party dependencies, including packages without tests. The
 [exclusion list](test/coverage/main.go) names the three standalone CI
