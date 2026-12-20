@@ -462,6 +462,7 @@ func TestAllowRemoveDeletesEverySpelling(t *testing.T) {
 		"xa.b.example\n" +
 		"a.b.example.org\n" +
 		"axb.example\n" +
+		"\u2003a.b.example\n" + // not an entry: the parser trims ASCII space only
 		"\n" +
 		"a.b.example"
 	const after = "# a.b.example was added for the build\n" +
@@ -469,6 +470,7 @@ func TestAllowRemoveDeletesEverySpelling(t *testing.T) {
 		"xa.b.example\n" +
 		"a.b.example.org\n" +
 		"axb.example\n" +
+		"\u2003a.b.example\n" + // not an entry: the parser trims ASCII space only
 		"\n"
 	r := newAllowRig(t, ptr(before))
 	status, stdout, stderr := r.allow(t, "--rm", "a.b.example")

@@ -74,7 +74,10 @@ func updateAllowlist(file, host string, remove bool) int {
 	}
 	if remove {
 		// Match every spelling allowlistEntry accepts, or the entry would stay allowed.
-		pattern := `/^[[:space:]]*(cidr:)?` + strings.ReplaceAll(host, ".", `\.`) + `[[:space:]]*$/Id`
+		// The class is spelled out: [[:space:]] also takes Unicode space in a UTF-8 locale.
+		// A line holds no newline, and sed would read one as the end of the expression.
+		space := "[" + strings.ReplaceAll(asciiSpace, "\n", "") + "]*"
+		pattern := "/^" + space + "(cidr:)?" + strings.ReplaceAll(host, ".", `\.`) + space + "$/Id"
 		return commandStatus(sudo("sed", "-i", "-E", "-e", pattern, file).Run(), "sudo")
 	}
 	if status := commandStatus(sudo("install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
