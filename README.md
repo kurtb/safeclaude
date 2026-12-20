@@ -2,6 +2,8 @@
 
 SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. [macOS and WSL2 are unsupported](vm/README.md#unsupported-hosts). The `devvm` command creates one Incus VM per project. Each guest has its own kernel and Git clone. The host enforces the DNS and web egress allowlist. Docker and minikube run inside the guest.
 
+See the [runtime and test design](vm/README.md#runtime-and-test-design) for today's components and the proposed single-binary model.
+
 ## Install
 
 For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. For your first install, [verify the downloaded installer](#verify-a-release) with your installed GitHub CLI before running it as your normal user.
