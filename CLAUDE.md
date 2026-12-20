@@ -6,7 +6,7 @@
 ## Runtime and tests
 
 - Work toward [one Go `devvm` binary](vm/README.md#runtime-and-test-design) without changing command behavior or crossing privilege boundaries. The current build still ships separate helpers. Never rely on the executable name or a subcommand to grant authority.
-- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Target **100% Go statement coverage** of the runtime, not a claim about current coverage or an existing CI gate. Exercise failures and cleanup as well as success.
+- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Exercise failures and cleanup as well as success. **100% Go statement coverage** of the runtime is a target, not a current result or merge requirement.
 - Prefer Bash for integration and end-to-end tests that run real commands, including `incus exec` to inspect a guest. Assert observable results. Don't build a Go wrapper just to run a shell recipe.
 
 ## CI scripts

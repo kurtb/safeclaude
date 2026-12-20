@@ -12,7 +12,7 @@ builds three runtime binaries per Linux architecture and a separate release veri
 
 | Component | Where it runs and what it does |
 |---|---|
-| `devvm` | Host CLI and Incus lifecycle. Host installation requires the appropriate privileges. Some operations, including `clean` and `stats`, still call Python. |
+| `devvm` | Host CLI and Incus lifecycle. Installing on the host requires root (e.g. via sudo). Some operations, including `clean` and `stats`, still call Python. |
 | `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
 | `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
 | `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
@@ -23,11 +23,13 @@ existing VM identities and upgrades. Keep external dependencies such as Incus
 and HAProxy; the binary is not a substitute for their services or configuration.
 Keep the verified bootstrap independent of any previously installed runtime.
 
-Sharing code does not share authority. Host administration still requires
-host privileges and trusted, root-owned files. An alias or mode flag may select
-an operation, never authorize it. Stage only the required executable in the VM,
-not host credentials, sockets or filesystem mounts. Guest root must have no
-control over host policy. Keep guest logins and credentials inside the VM.
+Sharing code does not share authority:
+
+- Host administration still requires host privileges and trusted, root-owned
+  files. An alias or mode flag may select an operation, never authorize it.
+- Stage only the required executable in the VM, not host credentials, sockets
+  or filesystem mounts. Keep guest logins and credentials inside the VM.
+- Guest root must have no control over host policy.
 
 ### Which tests belong where?
 
