@@ -156,6 +156,10 @@ func TestListInstances(t *testing.T) {
 		// Successful exec replaces this child. Exit on failure instead of running the parent test.
 		os.Exit(run(".", []string{"list"}, "linux", "version"))
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name, script   string
 		stdout, stderr string
@@ -172,7 +176,7 @@ func TestListInstances(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "incus"), []byte("#!/bin/sh\n"+tt.script+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(t.Context(), os.Args[0], childArgs...)
+			cmd := exec.CommandContext(t.Context(), exe, childArgs...)
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + dir}
 			var out, stderr bytes.Buffer
