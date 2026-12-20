@@ -313,7 +313,10 @@ func TestMissingWorkingDirectory(t *testing.T) {
 }
 
 func TestUpHandsSanitizedOriginToEnsureThenShell(t *testing.T) {
-	dir := hostWithout(t, map[string]string{"git": "#!/bin/sh\necho https://user:sample@example.invalid/owner/repo.git\n"})
+	dir := hostWithout(t, map[string]string{"git": `#!/bin/sh
+test -n "$TEST_ORIGIN" || exit 2
+echo "$TEST_ORIGIN"
+`})
 	original := runLifecycle
 	t.Cleanup(func() { runLifecycle = original })
 	var stages [][]string
@@ -324,12 +327,36 @@ func TestUpHandsSanitizedOriginToEnsureThenShell(t *testing.T) {
 		stages = append(stages, args)
 		return nil
 	}
-	status, stdout, stderr := capture(t, func() int { return run(dir, []string{"--name", "example"}, "linux", "") })
 	name := projectName(dir, "example")
-	if status != 0 || stdout != "" || !strings.Contains(stderr, "removed credentials") || strings.Contains(stderr, "sample") ||
-		len(stages) != 2 || !slices.Equal(stages[0], []string{"ensure", name, "https://example.invalid/owner/repo.git", dir}) ||
-		!slices.Equal(stages[1], []string{"shell", name, "", dir}) {
-		t.Fatalf("up returned %d, stdout %q, stderr %q, stages %q", status, stdout, stderr, stages)
+	for _, tt := range []struct {
+		label, origin, want string
+		warn                bool
+	}{
+		{"user and password", "https://user:sample@example.invalid/app.git", "https://example.invalid/app.git", true},
+		{"token only", "https://sample@example.invalid/app.git", "https://example.invalid/app.git", true},
+		{"embedded at and port", "https://user:sa@mple@example.invalid:8443/app.git", "https://example.invalid:8443/app.git", true},
+		{"no path", "https://user:sample@example.invalid", "https://example.invalid", true},
+		{"query", "https://user:sample@example.invalid?x=1", "https://example.invalid?x=1", true},
+		{"at in query", "https://user:sample@example.invalid?q=@other.invalid/app.git", "https://example.invalid?q=@other.invalid/app.git", true},
+		{"ssh password", "ssh://user:sample@example.invalid/app.git", "ssh://example.invalid/app.git", true},
+		{"uppercase HTTP", "HTTP://user:sample@example.invalid/app.git", "HTTP://example.invalid/app.git", true},
+		{"ssh user", "ssh://git@example.invalid/app.git", "ssh://git@example.invalid/app.git", false},
+		{"scp", "git@example.invalid:app.git", "git@example.invalid:app.git", false},
+		{"at in path", "https://example.invalid/app@v1.git", "https://example.invalid/app@v1.git", false},
+		{"clean", "https://example.invalid/app.git", "https://example.invalid/app.git", false},
+		{"missing", "", "", false},
+	} {
+		t.Run(tt.label, func(t *testing.T) {
+			t.Setenv("TEST_ORIGIN", tt.origin)
+			stages = nil
+			status, stdout, stderr := capture(t, func() int { return run(dir, []string{"--name", "example"}, "linux", "") })
+			if status != 0 || stdout != "" || strings.Contains(stderr, "removed credentials") != tt.warn ||
+				strings.Contains(stderr, "@") || strings.Contains(stderr, "sample") ||
+				len(stages) != 2 || !slices.Equal(stages[0], []string{"ensure", name, tt.want, dir}) ||
+				!slices.Equal(stages[1], []string{"shell", name, "", dir}) {
+				t.Fatalf("up returned %d, stdout %q, stderr %q, stages %q", status, stdout, stderr, stages)
+			}
+		})
 	}
 }
 

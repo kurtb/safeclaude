@@ -113,6 +113,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       test ! -e "$installed/drivers/$name.sh"
     done
     bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
+    bash "$ci/../vm/test/origin-url-test.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
   check_cli_binary "fresh release install"

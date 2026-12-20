@@ -8,6 +8,7 @@ cat > "$work/incus" <<'INCUS'
 [ "$#" = 7 ] && [ "$1" = list ] && [ "$2" = devvm- ] &&
   [ "$3" = type=virtual-machine ] && [ "$4" = -c ] && [ "$5" = ns ] &&
   [ "$6" = --format ] && [ "$7" = compact ] || exit 99
+IFS= read -r line && [ "$line" = "list input" ] || exit 98
 if [ "$INCUS_TEST_STATUS" = 0 ]; then
   printf '%s\n' 'NAME STATUS' 'devvm-test-abcd1234 RUNNING'
 else
@@ -19,7 +20,7 @@ chmod +x "$work/incus"
 check_list() {
   local search_path=$1 status=$2 rc=0
   PATH="$search_path" INCUS_TEST_STATUS=$status "$candidate" list --name test \
-    > "$work/out" 2> "$work/err" || rc=$?
+    <<<"list input" > "$work/out" 2> "$work/err" || rc=$?
   if [[ $rc != "$status" ]]; then
     printf '%s returned %d, expected %d\n' "$candidate" "$rc" "$status" >&2
     cat "$work/err" >&2

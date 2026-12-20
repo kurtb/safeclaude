@@ -525,13 +525,16 @@ func TestAllowedInAgreesWithParser(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
 			file := filepath.Join(dir, "allowlist.conf")
 			writeFile(t, file, tt.line+"\n", 0o644)
 			got := allowedIn(file, "example.com")
 			config, err := hostnet.DNSConfig(dir, dir, uint32(os.Geteuid()), "1.1.1.1")
 			parser := err == nil && strings.Contains(config, "server=/example.com/")
 			if parser != tt.want {
-				t.Fatalf("DNSConfig allows example.com for %q = %t, want %t", tt.line, parser, tt.want)
+				t.Fatalf("DNSConfig allows example.com for %q = %t, want %t (error %v)", tt.line, parser, tt.want, err)
 			}
 			if got != parser {
 				t.Errorf("allowedIn(%q) = %t, DNSConfig = %t", tt.line, got, parser)

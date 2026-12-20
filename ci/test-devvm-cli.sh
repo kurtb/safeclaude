@@ -83,6 +83,16 @@ expect 42 "$host" stop --name 'Mixed Case! 42'
 hash=$(printf '%s' 'name:Mixed Case! 42' | sha1sum)
 printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" >"$work/expected"
 cmp "$work/expected" "$work/trace"
+mkdir -p "$work/other/project"
+for dir in "$work/project" "$work/other/project"; do
+  : > "$work/trace"
+  (cd "$dir" && expect 42 "$host" stop)
+  path_hash=$(printf '%s' "$dir" | sha1sum)
+  printf '<stop>\n<devvm-project-%s>\n' "${path_hash:0:8}" | cmp - "$work/trace"
+  : > "$work/trace"
+  (cd "$dir" && expect 42 "$host" stop --name 'Mixed Case! 42')
+  cmp "$work/expected" "$work/trace"
+done
 if [[ -n $adapter ]]; then
   : > "$work/trace"
   expect 42 "$adapter" stop --name 'Mixed Case! 42'

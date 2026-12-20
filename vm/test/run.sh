@@ -11,8 +11,7 @@ done < <(find "$vm" -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/install-host-test.py"
-GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/preflight ./internal/hostnet ./internal/guestdoctor ./internal/operator ./internal/inventory
-"$vm/test/origin-url-test.sh"
+GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./cmd/devvm ./internal/preflight ./internal/hostnet ./internal/guestdoctor ./internal/operator ./internal/inventory
 
 LC_ALL=C awk -F. '
   /^[[:space:]]*(#|$)/ { next }
