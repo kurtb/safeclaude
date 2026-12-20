@@ -130,7 +130,8 @@ func (t *toolbox) writeRC() error {
 			return err
 		}
 		// Look for the path as written, or a quote in HOME adds a line per run.
-		if bytes.Contains(data, []byte(quoted)) {
+		// The bare path also finds the line the Bash guest-tools.sh wrote.
+		if bytes.Contains(data, []byte(quoted)) || bytes.Contains(data, []byte(t.rc)) {
 			continue
 		}
 		if err := appendText(path, line); err != nil {

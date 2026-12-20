@@ -73,11 +73,7 @@ func updateAllowlist(file, host string, remove bool) int {
 		return 1
 	}
 	if remove {
-		// Match every spelling allowlistEntry accepts, or the entry would stay allowed.
-		// The class is spelled out: [[:space:]] also takes Unicode space in a UTF-8 locale.
-		// A line holds no newline, and sed would read one as the end of the expression.
-		space := "[" + strings.ReplaceAll(asciiSpace, "\n", "") + "]*"
-		pattern := "/^" + space + "(cidr:)?" + strings.ReplaceAll(host, ".", `\.`) + space + "$/Id"
+		pattern := "/" + entryPattern(host) + "/d"
 		return commandStatus(sudo("sed", "-i", "-E", "-e", pattern, file).Run(), "sudo")
 	}
 	if status := commandStatus(sudo("install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
@@ -97,6 +93,27 @@ func updateAllowlist(file, host string, remove bool) int {
 		return status
 	}
 	return commandStatus(sudo("chmod", "0644", file).Run(), "sudo")
+}
+
+// entryPattern returns a POSIX extended regular expression for every line that
+// allowlistEntry reads as host, or a removed entry would stay allowed. It names
+// each ASCII character itself: sed's [[:space:]] and case-insensitive matching
+// follow the locale, which adds Unicode space and, in Turkish, unpairs I and i.
+func entryPattern(host string) string {
+	// A line holds no newline, and sed would read one as the end of the expression.
+	space := "[" + strings.ReplaceAll(asciiSpace, "\n", "") + "]*"
+	var name strings.Builder
+	for _, c := range []byte(host) {
+		switch {
+		case 'a' <= c && c <= 'z':
+			name.Write([]byte{'[', c, c - 'a' + 'A', ']'})
+		case c == '.':
+			name.WriteString(`\.`)
+		default:
+			name.WriteByte(c)
+		}
+	}
+	return "^" + space + "(cidr:)?" + name.String() + space + "$"
 }
 
 // unterminated reports whether file may hold content that does not end in a

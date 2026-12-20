@@ -159,6 +159,28 @@ func TestToolsRefusesBeforeChangingAnything(t *testing.T) {
 	}
 }
 
+// Guests set up by the Bash guest-tools.sh hold its double-quoted source line.
+func TestToolsKeepsTheBashProfileLine(t *testing.T) {
+	g, _, _ := sampleGuest(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	stub(t, g, "sudo", "exit 1")
+	g = hostTools(t, g, "git")
+	g = g.withEnv("HOME="+g.home, "GIT_CONFIG_NOSYSTEM=1", "GIT_USER_EMAIL=dev@example.invalid")
+	rc := filepath.Join(g.home, ".config/devvm/shellrc.sh")
+	old := fmt.Sprintf("# mine\n\n[ -r %q ] && . %q   # devvm guest-tools\n", rc, rc)
+	for _, name := range []string{".bashrc", ".zshrc", ".profile"} {
+		put(t, filepath.Join(g.home, name), old, 0600)
+	}
+	if err := g.tools(t.Context(), []string{"git"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".bashrc", ".zshrc", ".profile"} {
+		if got := read(t, filepath.Join(g.home, name)); got != old {
+			t.Errorf("%s changed to %q; want the existing source line kept as the only one", name, got)
+		}
+	}
+}
+
 func TestToolsShellProfile(t *testing.T) {
 	for _, tc := range []struct {
 		name, home string

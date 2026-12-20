@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -462,6 +463,7 @@ func TestAllowRemoveDeletesEverySpelling(t *testing.T) {
 		"xa.b.example\n" +
 		"a.b.example.org\n" +
 		"axb.example\n" +
+		"CIDR:a.b.example\n" + // not an entry: the parser knows only the lower-case prefix
 		"\u2003a.b.example\n" + // not an entry: the parser trims ASCII space only
 		"\n" +
 		"a.b.example"
@@ -470,6 +472,7 @@ func TestAllowRemoveDeletesEverySpelling(t *testing.T) {
 		"xa.b.example\n" +
 		"a.b.example.org\n" +
 		"axb.example\n" +
+		"CIDR:a.b.example\n" + // not an entry: the parser knows only the lower-case prefix
 		"\u2003a.b.example\n" + // not an entry: the parser trims ASCII space only
 		"\n"
 	r := newAllowRig(t, ptr(before))
@@ -638,5 +641,27 @@ func TestUnterminated(t *testing.T) {
 	// A directory fails to read for every user, like a root-only list does for the operator.
 	if !unterminated(dir) {
 		t.Error("a list that cannot be read must get a separator: its last entry may lack a newline")
+	}
+}
+
+// The removal pattern must agree with allowlistEntry whatever locale sed runs in,
+// so it may rely on neither case-insensitive matching nor a character class.
+func TestEntryPattern(t *testing.T) {
+	const host = "git.i-hub.example"
+	pattern := entryPattern(host)
+	if strings.Contains(pattern, "[[:") {
+		t.Errorf("entryPattern(%q) = %q uses a locale-dependent class", host, pattern)
+	}
+	re, err := regexp.Compile(pattern) // case-sensitive, like sed without the I flag
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		host, "GIT.I-HUB.EXAMPLE", "Git.I-Hub.Example", "cidr:GIT.I-HUB.example", " \t" + host + "\v\f\r",
+		"CIDR:" + host, "\u00a0" + host, "git.\u0131-hub.example", "gitxi-hub.example", "x" + host, host + ".org", "# " + host,
+	} {
+		if got, want := re.MatchString(line), allowlistEntry(line) == host; got != want {
+			t.Errorf("pattern matches %q = %t, but allowlistEntry reads it as the host = %t", line, got, want)
+		}
 	}
 }
