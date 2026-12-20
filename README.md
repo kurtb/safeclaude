@@ -24,7 +24,9 @@ Running it again on the same release reapplies the host installation. The instal
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-The release bundles the Go CLI, host installer, network enforcement and guest provisioning; the host doesn't need Go. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the binaries locally with the Go version in [vm/go.mod](vm/go.mod). An incomplete release never falls back to a checkout build. Upgrade or recover by reinstalling the full verified bundle rather than copying individual files. Use absolute directories in `PATH` for Incus and Git.
+Each Linux architecture has one Go executable. The verifier download, installed host commands and guest helper use identical bytes. The installer supplies the existing command names, and release installs need no Go toolchain. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the executable locally with the Go version in [vm/go.mod](vm/go.mod). The read-only checkout package check also requires Go. An incomplete release never falls back to a checkout build. Use absolute directories in `PATH` for Incus and Git.
+
+If a release install is interrupted or the network helper is missing, rerun `sudo ./devvm/install-host.sh` from the same verified bundle before starting guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each existing project's checkout.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 

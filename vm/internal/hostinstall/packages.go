@@ -2,6 +2,7 @@ package hostinstall
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -32,7 +33,7 @@ func (i *installer) installPackages() error {
 	if err := i.aptUpdate(); err != nil {
 		return err
 	}
-	if err := i.aptInstall("ca-certificates", "curl", "gpg", "gpgv", "python3-apt"); err != nil {
+	if err := i.aptInstall("ca-certificates", "curl", "gpg", "gpgv"); err != nil {
 		return err
 	}
 	indexes, err := i.output("apt-get", "indextargets", "--format", "$(URI)")
@@ -48,7 +49,7 @@ func (i *installer) installPackages() error {
 			return err
 		}
 	}
-	if err := i.preflight("--candidates"); err != nil {
+	if err := i.preflight(true); err != nil {
 		return err
 	}
 	packages := []string{"incus", "incus-client", "haproxy", "nftables", "dnsmasq-base", "jq", "bind9-dnsutils"}
@@ -128,11 +129,7 @@ func (i *installer) configureZabbly(codename, arch string) (err error) {
 	if err != nil {
 		return fmt.Errorf("create temporary APT directory: %w", err)
 	}
-	defer func() {
-		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
-		}
-	}()
+	defer removeWorkDir(work, &err)
 
 	const key = "/etc/apt/keyrings/zabbly-incus-stable.asc"
 	const source = "/etc/apt/sources.list.d/zabbly-incus-stable.sources"
@@ -191,9 +188,12 @@ func (i *installer) apt(name string, args ...string) error {
 	return i.run(i.stdout, []string{"DEBIAN_FRONTEND=noninteractive"}, name, args...)
 }
 
-func (i *installer) preflight(args ...string) error {
-	if !i.hasCommand("/usr/bin/python3") {
-		return errors.New("FAIL python3: sudo apt install python3-apt")
+// The checker reports each failure on its own line.
+var errPreflight = errors.New("host package checks failed")
+
+func (i *installer) preflight(candidates bool) error {
+	if i.check(context.Background(), candidates, i.stdout, i.stderr) != nil {
+		return errPreflight
 	}
-	return i.command("/usr/bin/python3", append([]string{"-IB", filepath.Join(i.src, "host/check-packages.py")}, args...)...)
+	return nil
 }

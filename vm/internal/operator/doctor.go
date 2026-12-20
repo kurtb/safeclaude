@@ -12,7 +12,10 @@ import (
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
 	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
+
+var checkDNSMasq = preflight.CheckDNSMasq
 
 const legacyBridge = "devvmbr0"
 
@@ -50,8 +53,7 @@ func (c commands) doctor(ctx context.Context) error {
 	} else {
 		check("installed base allowlist matches "+checkout, filesEqual(checkout, installed))
 	}
-	dnsmasq := c.command(ctx, "/usr/bin/python3", "-IB", filepath.Join(c.vmDir, "host", "check-packages.py"), "--dnsmasq-only")
-	check("standalone dnsmasq absent, or inactive and (disabled or masked)", dnsmasq.Run() == nil)
+	check("standalone dnsmasq absent, or inactive and (disabled or masked)", checkDNSMasq(ctx) == nil)
 	proxy := c.command(ctx, "systemctl", "is-active", "--quiet", "devvm-proxy.service")
 	check("dedicated HAProxy service active", proxy.Run() == nil)
 	listeners, err := output(c.command(ctx, "ss", "-Hln4t"))
@@ -60,7 +62,7 @@ func (c commands) doctor(ctx context.Context) error {
 	for _, file := range []string{"haproxy.cfg", "bogons", "allowed-domains"} {
 		check(file+" matches the last successful proxy apply", filesEqual(filepath.Join(c.host.files.Etc, file), filepath.Join(c.host.proxyRun, file)))
 	}
-	c.checkVSCode(ctx)
+	c.checkVSCode()
 
 	net, err := output(c.incus(ctx, "config", "device", "get", c.name, "eth0", "network"))
 	if err != nil {
@@ -160,37 +162,6 @@ func (h hostState) proxyConfigMatches() bool {
 	return string(applied) == policy.Replace(string(template))
 }
 
-func (c commands) checkVSCode(ctx context.Context) {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		base = filepath.Join(os.Getenv("HOME"), ".config")
-	}
-	var dirs []string
-	for _, app := range []string{"Code", "Code - Insiders", "devvm-vscode"} {
-		dir := filepath.Join(base, app, "User")
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			dirs = append(dirs, dir)
-		}
-	}
-	if len(dirs) == 0 {
-		fmt.Fprintln(c.stdout, "SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)")
-		return
-	}
-	cmd := c.command(ctx, "/usr/bin/python3", append([]string{"-IB", filepath.Join(c.vmDir, "lib", "host-vscode-settings.py")}, dirs...)...)
-	report, err := combinedOutput(cmd)
-	if err == nil {
-		fmt.Fprintln(c.stdout, "INFO  host VS Code Remote-SSH defaults (advisory): a host profile sets them; guest settings can override them")
-	} else {
-		fmt.Fprintln(c.stdout, "WARN  host VS Code Remote-SSH defaults (advisory): no host profile sets them")
-	}
-	fmt.Fprintln(c.stdout, report)
-	fmt.Fprintln(c.stdout, `      Applies only to Remote-SSH. Code in the guest can override these defaults; doctor does not read guest settings.
-      Host-side protection: connect from a separate VS Code instance with no signed-in accounts,
-      decline sign-in prompts while connected and close forwarded ports you did not start.
-      Doctor cannot tell which profile a connection uses or which accounts are signed in.
-      See QUICKSTART.md, "VS Code settings for devvm hosts".`)
-}
-
 // checkIsolation prints why the instance fails the device and raw-config check.
 func (c commands) checkIsolation(inst incus.Instance, readErr error, net string) bool {
 	if readErr != nil {
@@ -233,7 +204,7 @@ func (c commands) reportProxyUsage(ctx context.Context, net string) {
 		return
 	}
 	// Invoke only the root-owned installed helper with sudo, not the checkout.
-	cmd := c.command(ctx, "sudo", "-n", "/usr/bin/python3", "-IB", filepath.Join(c.host.files.Dir, "lib", "host-proxy-usage.py"), cidr)
+	cmd := c.command(ctx, "sudo", "-n", filepath.Join(c.host.files.Dir, "devvm-host-network"), "usage", cidr)
 	usage, err := combinedOutput(cmd)
 	if err != nil {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (%s)\n", label, usage)

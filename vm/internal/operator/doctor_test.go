@@ -8,17 +8,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestDoctorReportsChecksBeforeNetworkFailure(t *testing.T) {
 	bin := mockPath(t)
 	vmDir := t.TempDir()
-	hostDir := filepath.Join(vmDir, "host")
-	if err := os.Mkdir(hostDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(hostDir, "check-packages.py"), "raise SystemExit(0)\n", 0o600)
+	old := checkDNSMasq
+	t.Cleanup(func() { checkDNSMasq = old })
+	checkDNSMasq = func(context.Context) error { return errors.New("active dnsmasq") }
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_CHECKOUT", t.TempDir())
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
@@ -29,6 +26,7 @@ echo custom-bridge
 exit 1
 `, 0o700)
 	put(t, filepath.Join(bin, "ss"), `#!/bin/sh
+echo 'short line'
 echo 'LISTEN 0 1024 10.63.0.1:3129 0.0.0.0:*'
 echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 `, 0o700)
@@ -48,6 +46,7 @@ echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 		"OK    HTTP and HTTPS proxy listeners",
 		"SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)")
 	assertContains(stderr,
+		"FAIL  standalone dnsmasq",
 		"FAIL  installed base allowlist matches ",
 		"FAIL  dedicated HAProxy service active",
 		"FAIL  devvm-demo-12345678 is attached to an unexpected network: custom-bridge")
@@ -101,13 +100,11 @@ func TestVSCodeSettings(t *testing.T) {
 				}
 				put(t, path, data, 0600)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
 			var out, stderr strings.Builder
-			c := commands{vmDir: "../..", stdout: &out, stderr: &stderr}
-			c.checkVSCode(ctx)
-			if ctx.Err() != nil || strings.Contains(out.String()+stderr.String(), "FAIL") {
-				t.Fatalf("expected advisory only: %v, stdout=%q stderr=%q", ctx.Err(), out.String(), stderr.String())
+			c := commands{stdout: &out, stderr: &stderr}
+			c.checkVSCode()
+			if stderr.Len() != 0 || strings.Contains(out.String(), "FAIL") {
+				t.Fatalf("expected advisory only: stdout=%q stderr=%q", out.String(), stderr.String())
 			}
 			for _, want := range append(tc.want, tc.status+"  host VS Code Remote-SSH defaults (advisory") {
 				if !strings.Contains(out.String(), want) {

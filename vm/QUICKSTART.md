@@ -11,7 +11,7 @@ Each step says *what* and *why*; run them yourself and read the output.
 
 Incus uses the `dnsmasq-base` binary for each bridge. Some vendor packages also require the full `dnsmasq` package. Keep it installed and check the standalone service with `systemctl show -p LoadState,ActiveState,UnitFileState dnsmasq.service`. If it is loaded, inactive and disabled, leave it alone. An inactive, persistently masked service also works.
 
-Keep `python3-apt` installed. SafeClaude uses it to check for the full package during installation, network refresh, VM startup, upgrade, restore and `devvm doctor`. These checks only cover the moment they run. A disabled service can still start on demand and compete with Incus for DNS and DHCP while guests run. If that happens, run `devvm stop` in each project and check `systemctl status dnsmasq.service`. Use a separate Incus host if you need the standalone service running.
+SafeClaude uses `dpkg-query` to check for the full package during installation, network refresh, VM startup, upgrade, restore and `devvm doctor`. These checks only cover the moment they run. A disabled service can still start on demand and compete with Incus for DNS and DHCP while guests run. If that happens, run `devvm stop` in each project and check `systemctl status dnsmasq.service`. Use a separate Incus host if you need the standalone service running.
 
 If you applied a mask solely for SafeClaude and the service was originally disabled and inactive, you can restore that state.
 
@@ -45,9 +45,9 @@ You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
 
-Release installs ship the Go host and guest binaries without requiring Go on the host. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
+Release installs use the same Go executable for the CLI, network services, verifier and guest setup. Existing command names still work. Reinstall the complete verified bundle if a helper is missing or mismatched. Only a checkout build needs Go. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
-Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. In a checkout this runs the system Python preflight directly, without Go or sudo. A release uses its bundled CLI; if binaries are missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
+Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. A checkout builds the CLI locally, so even this check needs Go on PATH. You can run it without sudo. A release uses its bundled CLI. If the executable is missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
 The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
 
@@ -125,8 +125,10 @@ and that the guest cannot choose where a connection really goes.
 
 Run `devvm stats` from any directory on the host to see per-VM and total [CPU and RAM allocations and usage](README.md#vm-resource-usage) for the current local Incus project.
 
-If a release install is interrupted or the network helper is missing, rerun the
-verified installer before starting guests. Release installs require root-owned
+If a release install is interrupted or the network helper is missing, rerun
+`sudo ./devvm/install-host.sh` from the same verified bundle before starting
+guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each
+existing project's checkout. Release installs require root-owned
 policy files, not symlinks or group/world-writable files. If the firewall unit
 rejects the saved policy, keep guests stopped, fix the permissions on
 `/etc/devvm`, and run `sudo /usr/local/lib/devvm/devvm-host-network firewall`

@@ -23,14 +23,13 @@ const (
 	baseAlias   = "safeclaude-base-ubuntu-24.04-v1"
 	baseDisk    = "10GiB"
 	legacyNet   = "devvmbr0"
-	python      = "/usr/bin/python3"
 )
 
 // HostFiles locates the files install-host.sh manages and the driver trusts.
 type HostFiles struct {
-	Dir   string // runtime directory holding the allowlist parser and egress command
+	Dir   string // runtime directory holding the base allowlist and egress command
 	Etc   string // machine configuration holding the allowlist extras
-	Owner uint32 // uid that must own the parser before it runs, possibly under sudo
+	Owner uint32 // uid that must own the installed policy
 }
 
 // Installed is where install-host.sh puts those files, owned by root.

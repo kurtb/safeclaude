@@ -22,31 +22,25 @@ const (
 	squidConf      = "/etc/squid/conf.d/devvm.conf"
 )
 
-var binaries = []string{"devvm-host-network", "devvm-guest", "devvm"}
+var runtimeNames = []string{"devvm", "devvm-guest", "devvm-host-network", "host-egress.sh", "host-firewall.sh"}
 
 type asset struct {
 	source, dest, mode string
 }
 
 var egressAssets = []asset{
-	{"allowlist.py", "allowlist.py", "0644"},
 	{"allowlist.conf", "allowlist.conf", "0644"},
 	{"proxy/haproxy.cfg", "haproxy.cfg", "0644"},
 	{"proxy/bogons.lst", "bogons.lst", "0644"},
 }
 
 var runtimeAssets = []asset{
-	{"host/check-packages.py", "host/check-packages.py", "0644"},
 	{"devvm.sh", "devvm.sh", "0755"},
 	{"guest-setup.sh", "guest-setup.sh", "0755"},
 	{"guest-tools.sh", "guest-tools.sh", "0755"},
 	{"guest-cloud-tools.sh", "guest-cloud-tools.sh", "0755"},
 	{"guest-personal.sh", "guest-personal.sh", "0755"},
 	{"gh-auth-setup", "gh-auth-setup", "0755"},
-	{"lib/host-vscode-settings.py", "lib/host-vscode-settings.py", "0644"},
-	{"lib/clean.py", "lib/clean.py", "0644"},
-	{"lib/stats.py", "lib/stats.py", "0644"},
-	{"lib/host-proxy-usage.py", "lib/host-proxy-usage.py", "0644"},
 }
 
 func (i *installer) installRuntime() error {
@@ -57,10 +51,8 @@ func (i *installer) installRuntime() error {
 			return err
 		}
 	}
-	if _, err := os.Lstat(i.path(runtimeDir + "/.egress-rig")); err == nil {
-		return fmt.Errorf("the test rig owns %s; tear down the rig before installing devvm", runtimeDir)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("check egress rig marker: %w", err)
+	if err := checkRigMarker(i.path(runtimeDir + "/.egress-rig")); err != nil {
+		return err
 	}
 	if err := checkLauncher(i.path(launcher)); err != nil {
 		return err
@@ -73,14 +65,10 @@ func (i *installer) installRuntime() error {
 			return err
 		}
 	}
-	for _, name := range binaries {
-		if err := i.installFile(filepath.Join(i.binDir, name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
-			return err
-		}
-	}
-	// Keep old systemd units and drivers usable across daemon-reload.
-	for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
-		if err := i.installFile(filepath.Join(i.binDir, "devvm-host-network"), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
+	// Install independent copies atomically so a caller using an older unit
+	// can still select its operation by executable path during daemon-reload.
+	for _, name := range runtimeNames {
+		if err := i.installFile(filepath.Join(i.binDir, "devvm"), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
 			return err
 		}
 	}
@@ -99,14 +87,25 @@ func (i *installer) installRuntime() error {
 	}); err != nil {
 		return err
 	}
+	// Upgrades must remove obsolete helpers left by earlier releases.
 	for _, name := range []string{
-		"devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
+		"host/check-packages.py", "allowlist.py", "devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
 		"drivers/darwin-lima.sh", "drivers/windows-wsl2.sh",
 		"lib/doctor.sh", "lib/guest-doctor.sh", "lib/guest-editor-setup.sh",
+		"lib/host-proxy-usage.py", "lib/clean.py", "lib/stats.py", "lib/host-vscode-settings.py",
 	} {
 		if err := removeFile(i.path(filepath.Join(runtimeDir, name))); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkRigMarker(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("the test rig owns %s; tear down the rig before installing devvm", runtimeDir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("check egress rig marker: %w", err)
 	}
 	return nil
 }
@@ -134,6 +133,10 @@ func checkLauncher(dest string) error {
 	if err != nil {
 		return fmt.Errorf("check existing devvm launcher: %w", err)
 	}
+	return checkExistingLauncher(dest, info)
+}
+
+func checkExistingLauncher(dest string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := os.Readlink(dest)

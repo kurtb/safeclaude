@@ -36,6 +36,10 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
 test ! -e devvm/drivers
+diff -u <(printf '%s\n' linux-amd64/devvm linux-arm64/devvm) <(find devvm/bin ! -type d -printf '%P\n' | LC_ALL=C sort)
+for arch in amd64 arm64; do
+  cmp "devvm/bin/linux-$arch/devvm" "devvm-release-linux-$arch"
+done
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
@@ -48,10 +52,11 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   ./devvm/install-host.sh --skip-packages 2>"$work/error" || status=$?
   [[ $status == 1 ]]
   grep -Fq 'run as root: sudo ./devvm/install-host.sh' "$work/error"
-  DEVVM_GUEST_BINARY="$bundle/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
+  cp "$bundle/devvm" "$work/devvm-guest"
+  DEVVM_GUEST_BINARY="$work/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
 fi
 
-# python-apt needs a URI with a site to check the package origin.
+# The package origin check needs a URI with a site.
 mirror=http://azure.archive.ubuntu.com/ubuntu/
 if [[ $arch == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
 sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.list.d/ubuntu.sources
@@ -80,7 +85,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
     for name in devvm devvm-host-network devvm-guest; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
-      cmp "$bundle/$name" "$installed/$name"
+      cmp "$bundle/devvm" "$installed/$name"
     done
     for name in guest-{setup,tools,cloud-tools,personal}.sh gh-auth-setup; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
@@ -89,7 +94,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       test ! -L "$installed/$name"
-      cmp "$bundle/devvm-host-network" "$installed/$name"
+      cmp "$bundle/devvm" "$installed/$name"
     done
     systemctl show -p ExecStart --value devvm-firewall.service |
       grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
@@ -97,11 +102,18 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       systemctl show -p "$name" --value nftables.service |
         grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
     done
+    test ! -e "$installed/allowlist.py"
+    test ! -e "$installed/host/check-packages.py"
     test ! -e "$installed/devvm-list"
+    for name in clean stats host-vscode-settings host-proxy-usage; do
+      test ! -e "$installed/lib/$name.py"
+      test ! -e "devvm/lib/$name.py"
+    done
     for name in linux-incus incus-editor darwin-lima windows-wsl2; do
       test ! -e "$installed/drivers/$name.sh"
     done
     bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
+    bash "$ci/../vm/test/origin-url-test.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
   check_cli_binary "fresh release install"
@@ -116,21 +128,64 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   grep -F 'refusing to overwrite unrelated /usr/local/bin/devvm' <<<"$refusal"
   cmp /usr/bin/false /usr/local/bin/devvm
 
+  echo "Installing the published v1.4.0 runtime over the provisioned host packages"
+  (
+    mkdir "$work/previous"
+    cd "$work/previous"
+    for asset in devvm.tar.gz release-provenance.json; do
+      curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$asset" \
+        "https://github.com/kurtb/safeclaude/releases/download/v1.4.0/$asset" || {
+          echo "Could not download v1.4.0/$asset from GitHub Releases for the upgrade test" >&2
+          exit 1
+        }
+    done
+    echo 'f53dc920b76b1680fa6672215d17f837c364aace72d1611c17d882ebc6c410d6  devvm.tar.gz' | sha256sum -c -
+    gh attestation verify devvm.tar.gz --hostname github.com --bundle release-provenance.json \
+      --repo kurtb/safeclaude --source-ref refs/heads/main \
+      --source-digest a299996bc039a53ab6aeeb448905944416842c9c \
+      --signer-workflow kurtb/safeclaude/.github/workflows/release.yml --deny-self-hosted-runners
+    tar -xzf devvm.tar.gz
+    # The previous installer requires the distribution's APT bindings.
+    sudo apt-get -o Acquire::Retries=3 install -y python3-apt
+    sudo rm /usr/local/bin/devvm
+    sudo ./devvm/install-host.sh --skip-packages
+    cmp "devvm/bin/linux-$arch/devvm" /usr/local/lib/devvm/devvm
+    test -f /usr/local/lib/devvm/host/check-packages.py
+  )
+  install_release
+  check_cli_binary "upgrade from v1.4.0"
+
   echo "Preparing the legacy runtime layout with the original launcher"
   cat >"$work/launcher" <<'LAUNCHER'
 #!/bin/sh
 exec /usr/local/lib/devvm/devvm.sh "$@"
 LAUNCHER
+  sudo rm /usr/local/bin/devvm
   sudo install -m 0755 "$work/launcher" /usr/local/bin/devvm
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
   # Inert stand-ins: upgrade must remove the drivers/list and replace both hooks.
   sudo install -d -m 0755 "$installed/drivers"
-  for name in drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh devvm-list host-egress.sh host-firewall.sh; do
+  for name in drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh devvm-list host-egress.sh host-firewall.sh lib/{clean,stats,host-vscode-settings}.py; do
     sudo install -m 0755 /usr/bin/false "$installed/$name"
   done
   install_release
   check_cli_binary "upgrade from the legacy layout"
-  sudo ./devvm/install-host.sh --skip-packages
-  check_cli_binary "release reinstall"
+  # Keep the runner's Python dependencies intact while making the previous
+  # installer's python3-apt preflight unusable for the current release.
+  sudo unshare --mount --propagation private bash -eu <<'REINSTALL'
+mount --bind /usr/bin/false /usr/bin/python3
+if /usr/bin/python3 -IB -c 'import apt'; then exit 1; fi
+./devvm/install-host.sh --check
+./devvm/install-host.sh --skip-packages
+# No project VM exists on the installer runner. Check the real host preflight
+# and require doctor to report the missing guest.
+status=0
+devvm doctor --name installer-check >doctor.log 2>&1 || status=$?
+cat doctor.log
+test "$status" = 1
+grep -Fxq 'OK    standalone dnsmasq absent, or inactive and (disabled or masked)' doctor.log
+grep -Fq 'FAIL  could not read the network for devvm-installer-check-' doctor.log
+REINSTALL
+  check_cli_binary "release reinstall without Python"
 fi

@@ -6,14 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/kurtb/safeclaude/vm/internal/hostnet"
 )
 
 // localAllowlist holds the machine-wide extras; tests point it at a temporary file.
 var localAllowlist = "/etc/devvm/allowlist.local"
-
-var exactHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
 func normalizeHost(input string) (host string, legacy, valid bool) {
 	host = asciiLower(input)
@@ -22,13 +21,13 @@ func normalizeHost(input string) (host string, legacy, valid bool) {
 	host, _, _ = strings.Cut(host, "/")
 	host = strings.TrimSuffix(host, ".")
 	host, legacy = strings.CutPrefix(host, "cidr:")
-	return host, legacy, exactHostname.MatchString(host)
+	return host, legacy, hostnet.ValidHostLabels(host)
 }
 
-// asciiSpace is what Python's bytes.strip removes; allowlist.py reads lines with it.
+// Match the policy reader's ASCII whitespace rules.
 const asciiSpace = " \t\n\v\f\r"
 
-// allowlistEntry returns the name a line contributes, as allowlist.py reads it.
+// allowlistEntry returns the name a line contributes, including legacy entries.
 func allowlistEntry(line string) string {
 	return asciiLower(strings.TrimPrefix(strings.Trim(line, asciiSpace), "cidr:"))
 }
@@ -40,7 +39,11 @@ func allowedIn(path, host string) bool {
 		// enforcement path still validates both lists before applying.
 		return false
 	}
-	for line := range strings.SplitSeq(string(lines), "\n") {
+	return containsHost(string(lines), host)
+}
+
+func containsHost(lines, host string) bool {
+	for line := range strings.SplitSeq(lines, "\n") {
 		if allowlistEntry(line) == host {
 			return true
 		}
@@ -68,7 +71,7 @@ func printAllowlist(file, base string) int {
 
 func updateAllowlist(file, host string, remove bool) int {
 	// Only a validated hostname may enter a privileged file operation.
-	if !exactHostname.MatchString(host) {
+	if !hostnet.ValidHostLabels(host) {
 		fmt.Fprintln(os.Stderr, "devvm allow: refusing to write an invalid hostname")
 		return 1
 	}
@@ -161,21 +164,19 @@ func allow(args []string, refresh func() int) int {
 		}
 		return printAllowlist(localAllowlist, base)
 	}
-	f, err := os.Open(base)
+	// Read the installed base once before any edits to the machine-wide extras.
+	data, err := os.ReadFile(base)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "devvm allow: no installed allowlist at %s — from a trusted safeclaude checkout run sudo ./vm/install-host.sh\n", base)
-		return 1
-	}
-	if err := f.Close(); err != nil {
-		fmt.Fprintf(os.Stderr, "devvm allow: close base list: %v\n", err)
 		return 1
 	}
 	hosts, ok := allowHosts(args, remove)
 	if !ok {
 		return 1
 	}
+	baseList := string(data)
 	for _, host := range hosts {
-		if status := changeAllowlist(base, host, remove); status != 0 {
+		if status := changeAllowlist(baseList, host, remove); status != 0 {
 			return status
 		}
 	}
@@ -206,9 +207,9 @@ func allowHosts(args []string, remove bool) ([]string, bool) {
 }
 
 // changeAllowlist adds host to the extras or removes it, and reports what it did.
-func changeAllowlist(base, host string, remove bool) int {
+func changeAllowlist(baseList, host string, remove bool) int {
 	extraAllowed := allowedIn(localAllowlist, host)
-	baseAllowed := allowedIn(base, host)
+	baseAllowed := containsHost(baseList, host)
 	switch {
 	case remove && extraAllowed:
 		if status := updateAllowlist(localAllowlist, host, true); status != 0 {

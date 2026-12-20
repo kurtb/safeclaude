@@ -2,7 +2,9 @@ package guestdoctor
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,5 +123,72 @@ func TestInstalledLoginTools(t *testing.T) {
 	}
 	if err := CheckTools(&stderr); !errors.Is(err, ErrChecksFailed) || stderr.String() != "FAIL  missing guest tool: claude\n" {
 		t.Fatalf("non-executable: %v, %s", err, &stderr)
+	}
+}
+
+func TestRunArguments(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		name    string
+		domains []string
+		want    string
+	}{
+		{"no domains", nil, "requires at least one allowlisted domain"},
+		{"wildcard", []string{"test.invalid", "*.test.invalid"}, "requires an exact hostname"},
+		{"missing executable", []string{"test.invalid"}, "locate guest doctor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := run(t.Context(), tc.domains, io.Discard, io.Discard, func() (string, error) { return "", os.ErrNotExist })
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("run = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestDoctorProbeFailures(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	stub := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub("su", "exit 23")
+	stub("getent", "exit 0")
+	var out, stderr bytes.Buffer
+	err := Run(t.Context(), []string{"reachable.test"}, &out, &stderr)
+	if !errors.Is(err, ErrChecksFailed) || stderr.String() != "exit status 23\nFAIL  base guest setup for dev (run devvm upgrade)\nFAIL  guest check needs curl\n" {
+		t.Fatalf("missing tools = %v, %q", err, &stderr)
+	}
+	stderr.Reset()
+	if probe(t.Context(), &stderr, "reachable.test") || !strings.Contains(stderr.String(), "FAIL  HTTPS: reachable.test (resolved, exec:") {
+		t.Errorf("missing curl after resolution: %q", &stderr)
+	}
+	stub("su", "exit 0")
+	stub("curl", "exit 0")
+	stderr.Reset()
+	all := []string{"example.com", "example.org", "example.net", "iana.org"}
+	err = Run(t.Context(), all, &out, &stderr)
+	if !errors.Is(err, ErrChecksFailed) || !strings.Contains(stderr.String(), "cannot verify denial") || !strings.Contains(out.String(), "all 4 allowlisted domains") {
+		t.Errorf("no denied candidate = %v, stdout=%q, stderr=%q", err, &out, &stderr)
+	}
+	for _, tc := range []struct {
+		name    string
+		domains []string
+	}{
+		{"during denial check", []string{"reachable.test"}},
+		{"during allowed probes", all},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var stdout bytes.Buffer
+			err := Run(ctx, tc.domains, &stdout, io.Discard)
+			if !errors.Is(err, context.Canceled) || strings.Contains(stdout.String(), "OK") {
+				t.Errorf("canceled doctor = %v, stdout=%q", err, &stdout)
+			}
+		})
 	}
 }

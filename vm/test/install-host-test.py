@@ -46,6 +46,11 @@ class BootstrapTests(unittest.TestCase):
         for args in [(), ("--skip-packages",)]:
             self.assertIn("run as root:", self.invoke(*args))
 
+    def test_checkout_check_builds_as_operator(self):
+        self.assertIn("Checkout installs require", self.invoke("--check"))
+        self.stub("go", "exit 23")
+        self.invoke("--check", code=23)
+
     def test_release_never_builds(self):
         self.stub("go", "exit 99")
         (self.root / ".release-bundle").touch()
@@ -70,7 +75,7 @@ class BootstrapTests(unittest.TestCase):
 [[ $GOTOOLCHAIN == local && $GOWORK == off && -z $GOFLAGS ]]
 [[ $CGO_ENABLED == 0 && $GOOS == linux && $GOARCH == "$ARCH" ]]
 [[ $1 == build && $2 == -C && $3 == "${TMPDIR%/build}" ]]
-[[ $4 == -trimpath && $5 == -buildvcs=false && $6 == -mod=readonly && $7 == -o && $9 == ./cmd/... ]]
+[[ $4 == -trimpath && $5 == -buildvcs=false && $6 == -mod=readonly && $7 == -o && $9 == ./cmd/devvm ]]
 printf '%s\n' '#!/bin/bash' '[[ $1 == __install-host && $2/install-host.sh == "$3" && $4 == --skip-packages ]] || exit 98' 'exit 17' > "$8/devvm"
 chmod +x "$8/devvm"
 """)

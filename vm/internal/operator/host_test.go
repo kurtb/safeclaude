@@ -2,6 +2,7 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,17 +16,11 @@ const (
 	doctorVM  = "devvm-demo-12345678"
 	doctorNet = "dvmp-12345678"
 
-	// doctorParser stands in for allowlist.py.
-	doctorParser = `import sys
-print("no-resolv")
-for path in sys.argv[3:]:
-    for name in open(path).read().split():
-        print("server=/" + name + "/" + sys.argv[2])
-`
 	doctorDNS = "no-resolv\nserver=/base.test/1.1.1.1\nserver=/extra.test/1.1.1.1"
 
 	// Every answer of a healthy host; one TEST_* variable breaks one check.
 	doctorIncus = `#!/bin/sh
+if [ "$*" = "${TEST_FAIL_COMMAND-}" ]; then exit 17; fi
 case "$*" in
   "config device get $TEST_VM eth0 network") echo "${TEST_NET}" ;;
   "list $TEST_VM --format json")
@@ -40,8 +35,9 @@ esac
 `
 	doctorSudo = `#!/bin/sh
 case "$*" in
+  *'devvm-host-network dns '*) echo no-resolv ;;
   'nft -s list table '*) cat "$TEST_LIVE/$5" ;;
-  *host-proxy-usage.py*) echo '3/256 active on 10.63.7.0/24' ;;
+  *'devvm-host-network usage '*) echo '3/256 active on 10.63.7.0/24' ;;
   *) exec "$@" ;;
 esac
 `
@@ -57,16 +53,25 @@ esac
 func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 	t.Helper()
 	bin := mockPath(t)
+	old := checkDNSMasq
+	t.Cleanup(func() { checkDNSMasq = old })
+	checkDNSMasq = func(context.Context) error { return nil }
 	host := hostState{
 		files:    lifecycle.HostFiles{Dir: t.TempDir(), Etc: t.TempDir(), Owner: uint32(os.Getuid())},
 		proxyRun: t.TempDir(),
 		nftRun:   t.TempDir(),
+	}
+	for _, dir := range []string{host.files.Dir, host.files.Etc} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	live := t.TempDir()
 	vmDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_CHECKOUT", "")
 	t.Setenv("DEVVM_DNS_UPSTREAM", "")
+	t.Setenv("TEST_FAIL_COMMAND", "")
 	t.Setenv("TEST_VM", doctorVM)
 	t.Setenv("TEST_NET", doctorNet)
 	t.Setenv("TEST_DNS", doctorDNS)
@@ -79,11 +84,6 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 	put(t, filepath.Join(bin, "ss"), "#!/bin/sh\necho 'LISTEN 0 1024 10.63.0.1:3129 0.0.0.0:*'\necho 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'\n", 0o700)
 
 	dir, etc := host.files.Dir, host.files.Etc
-	put(t, filepath.Join(dir, "allowlist.py"), doctorParser, 0o644)
-	// The parser must have exactly this mode, whatever the umask.
-	if err := os.Chmod(filepath.Join(dir, "allowlist.py"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	put(t, filepath.Join(dir, "allowlist.conf"), "base.test\n", 0o644)
 	put(t, filepath.Join(vmDir, "allowlist.conf"), "base.test\n", 0o644)
 	put(t, filepath.Join(etc, "allowlist.local"), "extra.test\n", 0o644)
@@ -100,10 +100,6 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 		put(t, filepath.Join(host.nftRun, family), "table "+family+" devvm {}\n", 0o644)
 		put(t, filepath.Join(live, family), "table "+family+" devvm {}\n", 0o644)
 	}
-	if err := os.Mkdir(filepath.Join(vmDir, "host"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(vmDir, "host", "check-packages.py"), "raise SystemExit(0)\n", 0o644)
 
 	stdout, stderr = new(bytes.Buffer), new(bytes.Buffer)
 	return commands{host: host, name: doctorVM, vmDir: vmDir, stdout: stdout, stderr: stderr}, stdout, stderr
@@ -144,6 +140,47 @@ func TestDoctorFindsDrift(t *testing.T) {
 		skipsVM  bool // doctor must stop before running anything in the guest
 		wantPass string
 	}{
+		{
+			name: "network query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "config device get "+doctorVM+" eth0 network")
+			},
+			want:    "FAIL  could not read the network for " + doctorVM + ": exit status 17",
+			skipsVM: true,
+		},
+		{
+			name: "instance query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "list "+doctorVM+" --format json")
+			},
+			want:    "could not read the effective config of " + doctorVM,
+			skipsVM: true,
+		},
+		{
+			name: "dnsmasq query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "network get "+doctorNet+" raw.dnsmasq")
+			},
+			want:    "FAIL  could not read raw.dnsmasq on " + doctorNet + ": exit status 17",
+			skipsVM: true,
+		},
+		{
+			name: "guest CLI probe failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "exec -T "+doctorVM+" -- test -x /usr/local/bin/devvm-guest")
+			},
+			want:    "check guest CLI: exit status 17\nFAIL  guest smoke test",
+			skipsVM: true,
+		},
+		{
+			name: "proxy configuration missing",
+			drift: func(t *testing.T, c *commands) {
+				if err := os.Remove(filepath.Join(c.host.files.Etc, "haproxy.cfg")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "FAIL  by-name proxy policy matches the installed template",
+		},
 		{
 			name: "checkout allowlist differs from the installed one",
 			drift: func(t *testing.T, c *commands) {
@@ -211,9 +248,23 @@ func TestDoctorFindsDrift(t *testing.T) {
 			want:  "FAIL  allowlist-only DNS on " + doctorNet,
 		},
 		{
-			name:    "unsafe installed parser",
+			name:    "unsafe installed policy",
 			drift:   func(t *testing.T, c *commands) { c.host.files.Owner++ },
 			want:    "FAIL  could not render the installed allowlist: missing or unsafe installed allowlist files",
+			skipsVM: true,
+		},
+		{
+			name: "privileged helper returned incomplete policy",
+			drift: func(t *testing.T, c *commands) {
+				if os.Geteuid() == 0 {
+					t.Skip("root can read private extras")
+				}
+				if err := os.Chmod(filepath.Join(c.host.files.Etc, "allowlist.local"), 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("TEST_DNS", "no-resolv")
+			},
+			want:    "FAIL  installed base list and extras must contain exact hostnames",
 			skipsVM: true,
 		},
 		{
@@ -224,7 +275,7 @@ func TestDoctorFindsDrift(t *testing.T) {
 				put(t, filepath.Join(c.host.files.Etc, "allowlist.local"), "", 0o644)
 				t.Setenv("TEST_DNS", "no-resolv")
 			},
-			want:    "FAIL  installed base list and extras must contain exact hostnames",
+			want:    "the allowlist is empty",
 			skipsVM: true,
 		},
 		{
@@ -262,10 +313,6 @@ func TestDoctorFindsDrift(t *testing.T) {
 func TestDoctorSkipsComparingTheInstalledAllowlistWithItself(t *testing.T) {
 	c, stdout, stderr := healthyHost(t)
 	c.vmDir = c.host.files.Dir
-	if err := os.Mkdir(filepath.Join(c.vmDir, "host"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(c.vmDir, "host", "check-packages.py"), "raise SystemExit(0)\n", 0o644)
 	if err := c.doctor(t.Context()); err != nil {
 		t.Fatalf("doctor() = %v\n%s", err, stderr)
 	}
@@ -301,9 +348,9 @@ func TestLegacyBridgeFirewall(t *testing.T) {
 }
 
 func TestProxyUsageReport(t *testing.T) {
-	c, stdout, _ := healthyHost(t)
-	c.reportProxyUsage(t.Context(), doctorNet)
-	if want := "unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)"; !strings.Contains(stdout.String(), want) {
-		t.Errorf("missing %q in %q", want, stdout)
-	}
+	// Keep the Unix socket name short even with a long TMPDIR.
+	t.Chdir(t.TempDir())
+	host := installedHost
+	host.proxyRun = "proxy"
+	testProxyUsage(t, host)
 }

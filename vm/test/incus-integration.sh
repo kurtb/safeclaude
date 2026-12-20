@@ -32,6 +32,12 @@ if [[ $mode == container ]]; then
   devvm allow --refresh
   incus init images:ubuntu/24.04/cloud "$name" --network devvmbr0 -c boot.autostart=false
 fi
+assert_guest_binary() {
+  local host guest
+  host=$(sha256sum /usr/local/lib/devvm/devvm)
+  guest=$(incus exec "$name" -T -- sha256sum /usr/local/bin/devvm-guest)
+  [[ ${host%% *} == "${guest%% *}" ]]
+}
 devvm up </dev/null
 case "$mode" in
   vm) type=virtual-machine ;;
@@ -79,17 +85,48 @@ if getent ahostsv4 example.com; then echo "off-list DNS answered" >&2; exit 1; f
 if timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/22'; then echo "SSH egress allowed" >&2; exit 1; fi
 GUEST
 if [[ $mode == vm ]]; then
+  # Require two successful requests on the same guest TLS socket across a
+  # host policy refresh. Disable automatic reconnects in the HTTP client.
+  boot=$(incus exec "$name" -T -- cat /proc/sys/kernel/random/boot_id)
+  coproc HTTPS { incus exec "$name" -T -- timeout 60 python3 -uc '
+import http.client
+client = http.client.HTTPSConnection("github.com", timeout=20)
+client.connect()
+client.auto_open = False
+sock = client.sock
+for attempt in range(2):
+    if attempt and input() != "refreshed":
+        raise SystemExit("missing refresh confirmation")
+    client.request("HEAD", "/robots.txt")
+    response = client.getresponse()
+    response.read()
+    if response.status != 200 or client.sock is not sock:
+        raise SystemExit("lost guest HTTPS connection")
+    if not attempt:
+        print("connected")
+client.close()
+'; }
+  https_pid=$!
+  read -r status <&"${HTTPS[0]}"
+  [[ $status == connected ]]
+  devvm allow --refresh
+  echo refreshed >&"${HTTPS[1]}"
+  wait "$https_pid"
+  [[ $(incus exec "$name" -T -- cat /proc/sys/kernel/random/boot_id) == "$boot" ]]
+  echo "Guest boot and open HTTPS connection survived devvm allow --refresh"
   incus exec "$name" -- bash -c '! command -v docker >/dev/null'
   assert_setup_clean() {
     incus exec "$1" -T -- bash -ec '! compgen -G "/usr/local/lib/devvm-setup-*"'
   }
   incus exec "$name" -- test ! -e /usr/local/bin/devvm-guest
   devvm upgrade
+  assert_guest_binary
   assert_setup_clean "$name"
   incus exec "$name" -- test -x /usr/local/bin/devvm-guest
   incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
   [[ $(incus exec "$name" -T -- readlink /usr/local/bin/gh-auth-setup) == /usr/local/bin/devvm-guest ]]
   devvm upgrade
+  assert_guest_binary
   assert_setup_clean "$name"
   incus exec "$name" -T -- bash -se <<'GUEST'
 # The bridge can cache answers, but a guest must not reuse a cached alias.

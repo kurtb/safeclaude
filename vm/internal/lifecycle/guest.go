@@ -17,7 +17,7 @@ import (
 func openGuestBinary(vmDir string) (*os.File, error) {
 	for _, path := range []string{
 		filepath.Join(vmDir, "devvm-guest"),
-		filepath.Join(vmDir, "bin", "linux-"+runtime.GOARCH, "devvm-guest"),
+		filepath.Join(vmDir, "bin", "linux-"+runtime.GOARCH, "devvm"),
 	} {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -35,7 +35,7 @@ func openGuestBinary(vmDir string) (*os.File, error) {
 		}
 		return file, nil
 	}
-	return nil, errors.New("missing devvm-guest; install the matching SafeClaude release or build the guest binary from this checkout")
+	return nil, errors.New("missing devvm-guest; install the matching SafeClaude release or build devvm from this checkout")
 }
 
 func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err error) {

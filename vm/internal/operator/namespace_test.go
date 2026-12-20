@@ -27,18 +27,18 @@ func TestDriverNamespace(t *testing.T) {
 		}
 	}
 	t.Chdir("/run")
-	t.Run("proxy usage", testProxyUsage)
+	t.Run("proxy usage", func(t *testing.T) { testProxyUsage(t, installedHost) })
 	t.Run("lifecycle", func(t *testing.T) { testLifecycle(t, cli) })
 }
 
-func testProxyUsage(t *testing.T) {
+func testProxyUsage(t *testing.T, host hostState) {
 	bin := mockPath(t)
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
 [ "$*" = 'network get devvmbr0 ipv4.address' ] || exit 1
 echo 10.63.0.1/24
 `, 0o700)
 	put(t, filepath.Join(bin, "sudo"), `#!/bin/sh
-[ "$*" = '-n /usr/bin/python3 -IB /usr/local/lib/devvm/lib/host-proxy-usage.py 10.63.0.1/24' ] || exit 23
+[ "$*" = '-n /usr/local/lib/devvm/devvm-host-network usage 10.63.0.1/24' ] || exit 23
 if [ -n "$TEST_SUDO_ERROR" ]; then
     echo 'sudo: a password is required' >&2
     exit 1
@@ -48,7 +48,7 @@ echo 'INFO  proxy connections in accepting worker: 0/256 active on 10.63.0.0/24'
 	check := func(bridge string, wants ...string) {
 		t.Helper()
 		var out strings.Builder
-		c := commands{host: installedHost, stdout: &out}
+		c := commands{host: host, stdout: &out}
 		c.reportProxyUsage(t.Context(), bridge)
 		for _, want := range wants {
 			if !strings.Contains(out.String(), want) {
@@ -56,11 +56,12 @@ echo 'INFO  proxy connections in accepting worker: 0/256 active on 10.63.0.0/24'
 			}
 		}
 	}
+	check("dvmp-1234abcd", "unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)")
 	check("devvmbr0", "legacy; quota shared by all VMs on this bridge", "no stats socket")
-	if err := os.MkdirAll(installedHost.proxyRun, 0o700); err != nil {
+	if err := os.MkdirAll(host.proxyRun, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	socket, err := net.Listen("unix", installedHost.proxyRun+"/usage.sock")
+	socket, err := net.Listen("unix", host.proxyRun+"/usage.sock")
 	if err != nil {
 		t.Fatal(err)
 	}

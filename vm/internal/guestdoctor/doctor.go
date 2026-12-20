@@ -30,6 +30,10 @@ func IsHostname(name string) bool {
 
 // Run checks the base guest tools and tests DNS and HTTPS in the guest.
 func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error {
+	return run(ctx, domains, stdout, stderr, os.Executable)
+}
+
+func run(ctx context.Context, domains []string, stdout, stderr io.Writer, executable func() (string, error)) error {
 	if len(domains) == 0 {
 		return errors.New("guest doctor requires at least one allowlisted domain")
 	}
@@ -39,7 +43,7 @@ func Run(ctx context.Context, domains []string, stdout, stderr io.Writer) error 
 		}
 	}
 	failed := false
-	self, err := os.Executable()
+	self, err := executable()
 	if err != nil {
 		return fmt.Errorf("locate guest doctor: %w", err)
 	}

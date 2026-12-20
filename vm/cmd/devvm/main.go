@@ -16,9 +16,14 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/kurtb/safeclaude/vm/internal/guest"
 	"github.com/kurtb/safeclaude/vm/internal/hostinstall"
+	"github.com/kurtb/safeclaude/vm/internal/hostnet"
+	"github.com/kurtb/safeclaude/vm/internal/incus"
+	"github.com/kurtb/safeclaude/vm/internal/inventory"
 	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
 	"github.com/kurtb/safeclaude/vm/internal/operator"
+	"github.com/kurtb/safeclaude/vm/internal/release"
 )
 
 const help = `Usage: devvm [COMMAND] [--name PROJECT]
@@ -232,7 +237,7 @@ func driverStatus(verb string, err error) int {
 	if err == nil {
 		return 0
 	}
-	if errors.Is(err, operator.ErrChecksFailed) {
+	if errors.Is(err, operator.ErrChecksFailed) || errors.Is(err, lifecycle.ErrDNSMasq) {
 		return 1
 	}
 	// A bare child exit already printed its own diagnostics; a wrapped one has context to add.
@@ -253,25 +258,30 @@ func driverStatus(verb string, err error) int {
 	return 1
 }
 
-// A successful exec replaces the test process before Go can flush coverage.
-// Tests can exercise the same dispatch in-process by returning an exec error.
-var replaceProcess = syscall.Exec
-
 func runNative(dir, verb, name, repo string, args []string) int {
+	ctx := context.Background()
 	switch verb {
 	case "clean", "stats":
-		if _, err := exec.LookPath("incus"); err != nil {
-			if errors.Is(err, exec.ErrNotFound) {
-				fmt.Fprintln(os.Stderr, "incus not installed")
-				return 1
-			}
+		cli, err := incus.Find()
+		if errors.Is(err, incus.ErrNotInstalled) {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if err != nil {
 			return commandStatus(err, "devvm "+verb)
 		}
-		argv := append([]string{"python3", "-IB", filepath.Join(dir, "lib", verb+".py")}, args...)
-		return commandStatus(replaceProcess("/usr/bin/python3", argv, os.Environ()), "devvm "+verb)
+		if verb == "clean" {
+			err = inventory.Clean(ctx, cli, len(args) == 1 && args[0] == "--yes", os.Stdout, os.Stderr)
+		} else {
+			err = inventory.Stats(ctx, cli, os.Stdout, os.Stderr)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "devvm %s: %v\n", verb, err)
+			return 1
+		}
+		return 0
 	}
 	driverArgs := append([]string{verb, name, repo, dir}, args...)
-	ctx := context.Background()
 	switch verb {
 	case "cp":
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
@@ -284,7 +294,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 	case "doctor", "ssh-config":
 		return driverStatus(verb, operator.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
 	default:
-		return driverStatus(verb, lifecycle.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
+		return driverStatus(verb, runLifecycle(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
 	}
 }
 
@@ -353,11 +363,40 @@ func run(dir string, args []string, goos, versionPath string) int {
 	return runNative(dir, inv.verb, name, "", inv.args)
 }
 
-func main() {
-	executable, err := os.Executable()
+// Tests replace the process boundaries that can exec Incus or exit the CLI.
+var (
+	replaceProcess = syscall.Exec
+	runLifecycle   = lifecycle.Run
+	exitProcess    = os.Exit
+)
+
+func entry(executable string, err error) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "devvm: locate runtime directory: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
-	os.Exit(run(filepath.Dir(executable), os.Args[1:], runtime.GOOS, "/proc/version"))
+	return dispatch(executable, os.Args[1:])
+}
+
+// Compatibility copies select the command by executable path. Each privileged
+// entry point validates its own caller and uses fixed installed paths.
+func dispatch(executable string, args []string) int {
+	switch filepath.Base(executable) {
+	case "devvm-guest":
+		return guest.Run(append([]string{os.Args[0]}, args...))
+	case "devvm-release", "devvm-release-linux-amd64", "devvm-release-linux-arm64", "verifier":
+		// The privileged bootstrap re-checks a copy staged as "verifier".
+		return release.Run(args)
+	case "devvm-host-network":
+		return hostnet.Run(args)
+	case "host-egress.sh":
+		return hostnet.Run(append([]string{"apply"}, args...))
+	case "host-firewall.sh":
+		return hostnet.Run(append([]string{"firewall"}, args...))
+	}
+	return run(filepath.Dir(executable), args, runtime.GOOS, "/proc/version")
+}
+
+func main() {
+	exitProcess(entry(os.Executable()))
 }

@@ -5,8 +5,8 @@
 
 ## Runtime and tests
 
-- Work toward [one Go `devvm` binary](vm/README.md#runtime-and-test-design) without changing command behavior or crossing privilege boundaries. The current build still ships separate helpers. Never rely on the executable name or a subcommand to grant authority.
-- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Exercise failures and cleanup as well as success. **100% Go statement coverage** of the runtime is a target, not a current result or merge requirement. Stubs do not prove isolation.
+- Build [one Go `devvm` binary](vm/README.md#runtime-and-test-design) without changing command behavior or crossing privilege boundaries. Use the same bytes for installed compatibility names, the guest and release verification. Never rely on the executable name or a subcommand to grant authority.
+- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Exercise failures and cleanup as well as success. CI requires **100% Go statement coverage** of runtime code on both Linux architectures. Run `CGO_ENABLED=0 go run ./test/coverage` from `vm/`. Only the explicitly listed standalone test tools are excluded. Stubs do not prove isolation.
 - Prefer Bash for integration and end-to-end tests that run real commands, including `incus exec` to inspect a guest. Assert observable results. Don't build a Go wrapper just to run a shell recipe.
 
 ## CI scripts
@@ -60,7 +60,7 @@ Get explicit maintainer approval for the version before dispatching **Release**.
 
 ## Quality checks
 
-- Use `/usr/bin/python3 -B vm/test/host-packages-test.py` for the focused host-package preflight regression tests.
-- Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3 with `python3-apt`, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables python3-apt iproute2`. Both offline and isolated checks need the Go version in `vm/go.mod`. The isolated checks also require mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
+- Use `go test -C vm ./internal/preflight` for the focused host-package preflight regression tests.
+- Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3, GnuPG, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables gnupg iproute2`. Both offline and isolated checks need the Go version in `vm/go.mod`. The isolated checks also require mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
 - `vm/test/run.sh --rig` starts host services and changes network state; run it only on a disposable Linux host, never a shared machine.
 - PR CI runs `VM checks` (`vm` runs `vm/test/run.sh --rig`; `incus` tests container and KVM guests) and `Build VM installer` (builds and installs on `linux/amd64` and `linux/arm64`). Preserve these checks when changing workflows.

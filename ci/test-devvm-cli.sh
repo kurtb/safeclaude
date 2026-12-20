@@ -38,6 +38,31 @@ expect() {
 }
 expect 0 "$host" --help
 grep -Fq 'stats ' "$work/out"
+if (( EUID != 0 )); then
+  # Copy the CLI to user-controlled paths. Each privileged operation must
+  # reject us before attempting any host or guest changes.
+  for alias in devvm-host-network host-egress.sh host-firewall.sh; do
+    cp "$host" "$work/$alias"
+    args=()
+    if [[ $alias == devvm-host-network ]]; then args=(apply); fi
+    expect 1 "$work/$alias" "${args[@]}"
+    grep -Fxq 'devvm-host-network must run as root' "$work/err"
+  done
+  for alias in verifier devvm-release devvm-release-linux-amd64 devvm-release-linux-arm64; do
+    cp "$host" "$work/$alias"
+    expect 1 "$work/$alias" __apply v1.4.0 "$(printf '%064d' 0)"
+    grep -Fxq 'applying a release requires root' "$work/err"
+  done
+  cp "$host" "$work/devvm-guest"
+  expect 1 "$work/devvm-guest" setup
+  grep -Fxq 'run as root (in the VM): sudo devvm-guest setup' "$work/err"
+  expect 1 "$work/devvm-guest" upgrade
+  grep -Fxq 'guest upgrade requires root' "$work/err"
+  expect 1 "$work/devvm-guest" sanitize-image
+  grep -Fxq 'image sanitization requires root' "$work/err"
+  expect 1 "$work/devvm-guest" editor-setup unused
+  grep -Fxq 'run editor setup as root in the VM' "$work/err"
+fi
 # shellcheck disable=SC2016 # Expanded by the Bash process under test.
 expect 0 bash -ec 'source "$1"; declare -F devvm; echo shell-still-running' _ "$vm/devvm.sh"
 grep -Fxq devvm "$work/out"
@@ -58,6 +83,16 @@ expect 42 "$host" stop --name 'Mixed Case! 42'
 hash=$(printf '%s' 'name:Mixed Case! 42' | sha1sum)
 printf '<stop>\n<devvm-mixed-case-42-%s>\n' "${hash:0:8}" >"$work/expected"
 cmp "$work/expected" "$work/trace"
+mkdir -p "$work/other/project"
+for dir in "$work/project" "$work/other/project"; do
+  : > "$work/trace"
+  (cd "$dir" && expect 42 "$host" stop)
+  path_hash=$(printf '%s' "$dir" | sha1sum)
+  printf '<stop>\n<devvm-project-%s>\n' "${path_hash:0:8}" | cmp - "$work/trace"
+  : > "$work/trace"
+  (cd "$dir" && expect 42 "$host" stop --name 'Mixed Case! 42')
+  cmp "$work/expected" "$work/trace"
+done
 if [[ -n $adapter ]]; then
   : > "$work/trace"
   expect 42 "$adapter" stop --name 'Mixed Case! 42'

@@ -3,12 +3,13 @@ package main
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kurtb/safeclaude/vm/internal/hostnet"
 )
 
 // sudoStub runs its arguments unprivileged. Creating the root-owned directory
@@ -494,42 +495,7 @@ func TestAllowRemoveDeletesEverySpelling(t *testing.T) {
 	}
 }
 
-// parserNames returns the names allowlist.py reads from a file holding data,
-// or nil when it rejects the file. The ownership check is replaced, since the
-// test's file is not root-owned.
-func parserNames(t *testing.T, python, data string) []string {
-	t.Helper()
-	const script = `
-import os, sys, types
-sys.path.insert(0, sys.argv[1])
-import allowlist
-real = os.fstat
-allowlist.os = types.SimpleNamespace(fstat=lambda fd: types.SimpleNamespace(st_uid=0, st_mode=real(fd).st_mode & ~0o022))
-for name in allowlist.read_domains(sys.argv[2], False):
-    print(name)
-`
-	file := filepath.Join(t.TempDir(), "allowlist")
-	writeFile(t, file, data, 0o644)
-	parser, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(python, "-IB", "-c", script, parser, file).Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "FATAL: ") {
-		return nil
-	}
-	if err != nil {
-		t.Fatalf("run allowlist.py: %v", err)
-	}
-	return strings.Fields(string(out))
-}
-
 func TestAllowedInAgreesWithParser(t *testing.T) {
-	const python = "/usr/bin/python3" // the interpreter the host uses for allowlist.py
-	if _, err := os.Stat(python); err != nil {
-		t.Skipf("no %s to run allowlist.py: %v", python, err)
-	}
 	for _, tt := range []struct {
 		name string
 		line string
@@ -558,15 +524,20 @@ func TestAllowedInAgreesWithParser(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			file := filepath.Join(t.TempDir(), "allowlist")
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "allowlist.conf")
 			writeFile(t, file, tt.line+"\n", 0o644)
 			got := allowedIn(file, "example.com")
-			parser := slices.Contains(parserNames(t, python, tt.line+"\n"), "example.com")
+			config, err := hostnet.DNSConfig(dir, dir, uint32(os.Geteuid()), "1.1.1.1")
+			parser := err == nil && strings.Contains(config, "server=/example.com/")
 			if parser != tt.want {
-				t.Fatalf("allowlist.py allows example.com for %q = %t, want %t", tt.line, parser, tt.want)
+				t.Fatalf("DNSConfig allows example.com for %q = %t, want %t (error %v)", tt.line, parser, tt.want, err)
 			}
 			if got != parser {
-				t.Errorf("allowedIn(%q) = %t, allowlist.py = %t", tt.line, got, parser)
+				t.Errorf("allowedIn(%q) = %t, DNSConfig = %t", tt.line, got, parser)
 			}
 		})
 	}

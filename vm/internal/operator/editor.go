@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -33,6 +34,11 @@ func (c commands) sshConfig(ctx context.Context, args []string) (err error) {
 		return fmt.Errorf("open SSH state lock: %w", err)
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
+	return c.configureSSH(ctx, state, lock)
+}
+
+func (c commands) configureSSH(ctx context.Context, state string, lock *os.File) error {
+	var err error
 	for {
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
 		if !errors.Is(err, syscall.EINTR) {
@@ -113,6 +119,10 @@ func pinHostKey(path, name, key string) error {
 	if err != nil {
 		return fmt.Errorf("create guest SSH host key pin: %w", err)
 	}
+	return saveHostKeyPin(f, pin)
+}
+
+func saveHostKeyPin(f *os.File, pin string) error {
 	_, writeErr := fmt.Fprintln(f, pin)
 	if err := errors.Join(writeErr, f.Close()); err != nil {
 		return fmt.Errorf("save guest SSH host key pin: %w", err)
@@ -196,12 +206,9 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	if maxText == "" {
 		maxText = "1073741824"
 	}
-	if !byteCap.MatchString(maxText) {
-		return errors.New("DEVVM_CP_MAX must be a positive number of bytes")
-	}
 	maxBytes, err := strconv.ParseInt(maxText, 10, 64)
-	if err != nil {
-		return fmt.Errorf("read DEVVM_CP_MAX: %w", err)
+	if err != nil || !byteCap.MatchString(maxText) {
+		return errors.New("DEVVM_CP_MAX must be a positive number of bytes")
 	}
 	if _, err := os.Lstat(host); err == nil {
 		return errors.New("pull destination must be a new host file")
@@ -224,16 +231,7 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Preserve the parent's literal path through symlinks and '..'.
 	staged := dir + "/file"
-	f, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return fmt.Errorf("create staged pull file: %w", err)
-	}
-	copyErr := c.receive(ctx, f, guest, maxBytes)
-	if copyErr == nil {
-		// Match the explicit chmod in the shell implementation even with a restrictive umask.
-		copyErr = f.Chmod(0o600)
-	}
-	if err := errors.Join(copyErr, f.Close()); err != nil {
+	if err := c.stagePull(ctx, staged, guest, maxBytes); err != nil {
 		return err
 	}
 	// Publish only a complete regular file, without replacing the destination.
@@ -243,9 +241,22 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	return nil
 }
 
-func (c commands) receive(ctx context.Context, dst io.Writer, guest string, maxBytes int64) error {
+func (c commands) stagePull(ctx context.Context, staged, guest string, maxBytes int64) error {
+	f, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create staged pull file: %w", err)
+	}
 	cmd := c.guest(ctx, "cat", "--", guest)
 	cmd.Stdin, cmd.Stdout = nil, nil
+	copyErr := receive(cmd, f, maxBytes)
+	if copyErr == nil {
+		// Match the explicit chmod in the shell implementation even with a restrictive umask.
+		copyErr = f.Chmod(0o600)
+	}
+	return errors.Join(copyErr, f.Close())
+}
+
+func receive(cmd *exec.Cmd, dst io.Writer, maxBytes int64) error {
 	stream, err := cmd.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("pull failed; no host file was written: %w", err)
@@ -256,10 +267,7 @@ func (c commands) receive(ctx context.Context, dst io.Writer, guest string, maxB
 	size, copyErr := io.Copy(dst, io.LimitReader(stream, maxBytes+1))
 	var killErr error
 	if copyErr != nil || size > maxBytes {
-		killErr = cmd.Process.Kill()
-		if errors.Is(killErr, os.ErrProcessDone) {
-			killErr = nil
-		}
+		killErr = stopPull(cmd.Process)
 	}
 	waitErr := cmd.Wait()
 	switch {
@@ -271,4 +279,12 @@ func (c commands) receive(ctx context.Context, dst io.Writer, guest string, maxB
 	default:
 		return nil
 	}
+}
+
+func stopPull(process *os.Process) error {
+	err := process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }

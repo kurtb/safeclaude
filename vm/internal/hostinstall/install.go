@@ -3,6 +3,7 @@ package hostinstall
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
 
 const usage = "usage: %s [--check | --skip-packages]\n"
@@ -21,13 +24,19 @@ type installer struct {
 	stdout, stderr    io.Writer
 	run               func(io.Writer, []string, string, ...string) error
 	hasCommand        func(string) bool
+	check             func(context.Context, bool, io.Writer, io.Writer) error
 }
 
 // Run handles SOURCE SCRIPT [--check | --skip-packages]. Only the running
 // CLI's directory supplies binaries; SCRIPT is the display name for diagnostics.
 func Run(binDir string, args []string, stdout, stderr io.Writer) int {
-	i := installer{
+	return newInstaller(binDir, stdout, stderr).runHost(args)
+}
+
+func newInstaller(binDir string, stdout, stderr io.Writer) *installer {
+	return &installer{
 		binDir: binDir,
+		check:  preflight.Run,
 		uid:    os.Geteuid(),
 		stdout: stdout,
 		stderr: stderr,
@@ -52,7 +61,6 @@ func Run(binDir string, args []string, stdout, stderr io.Writer) int {
 			return err == nil
 		},
 	}
-	return i.runHost(args)
 }
 
 func (i *installer) runHost(args []string) int {
@@ -76,6 +84,9 @@ func (i *installer) runHost(args []string) int {
 		return 1
 	}
 	if err := i.install(mode); err != nil {
+		if errors.Is(err, errPreflight) {
+			return 1
+		}
 		// A bare child exit has already had its diagnostics forwarded.
 		if _, reported := err.(*exec.ExitError); !reported {
 			fmt.Fprintln(i.stderr, err)
@@ -92,23 +103,21 @@ func (i *installer) runHost(args []string) int {
 	return 0
 }
 
-func (i *installer) checkBinaries() error {
-	for _, name := range binaries {
-		path := filepath.Join(i.binDir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			return fmt.Errorf("check installer binary %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-			return fmt.Errorf("installer binary is not an executable file: %s", path)
-		}
+func (i *installer) checkBinary() error {
+	path := filepath.Join(i.binDir, "devvm")
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("check installer binary %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("installer binary is not an executable file: %s", path)
 	}
 	return nil
 }
 
 func (i *installer) install(mode string) error {
 	if mode != "--check" {
-		if err := i.checkBinaries(); err != nil {
+		if err := i.checkBinary(); err != nil {
 			return err
 		}
 	}
@@ -118,7 +127,7 @@ func (i *installer) install(mode string) error {
 		}
 	}
 	fmt.Fprintln(i.stdout, "Checking installed packages against local APT indexes (run sudo apt update first).")
-	if err := i.preflight(); err != nil || mode == "--check" {
+	if err := i.preflight(false); err != nil || mode == "--check" {
 		return err
 	}
 	if err := i.installRuntime(); err != nil {
@@ -164,11 +173,7 @@ func publish(dest string, stage func(string) error) (err error) {
 	if err != nil {
 		return fmt.Errorf("stage %s: %w", dest, err)
 	}
-	defer func() {
-		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
-		}
-	}()
+	defer removeWorkDir(work, &err)
 	staged := filepath.Join(work, filepath.Base(dest))
 	if err := stage(staged); err != nil {
 		return err
@@ -177,6 +182,13 @@ func publish(dest string, stage func(string) error) (err error) {
 		return fmt.Errorf("replace %s: %w", dest, err)
 	}
 	return nil
+}
+
+// Preserve a child exit error as-is unless cleanup also failed.
+func removeWorkDir(work string, err *error) {
+	if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
+		*err = errors.Join(*err, cleanupErr)
+	}
 }
 
 func (i *installer) makeDir(path string) error {

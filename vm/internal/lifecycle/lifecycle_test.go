@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kurtb/safeclaude/vm/internal/incus"
@@ -36,6 +37,18 @@ func TestImageSignalExitCode(t *testing.T) {
 				t.Fatalf("cancel cause = %v, want exit %d", got, 128+int(sig))
 			}
 		})
+	}
+}
+
+type otherSignal struct{}
+
+func (otherSignal) Signal()        {}
+func (otherSignal) String() string { return "other" }
+
+func TestNonSystemSignal(t *testing.T) {
+	err := interruptError{"image build", otherSignal{}}
+	if err.ExitCode() != 1 || err.Error() != "image build interrupted: other" {
+		t.Fatalf("interruption = %v, exit %d", err, err.ExitCode())
 	}
 }
 
@@ -89,6 +102,10 @@ func TestRunLifecycle(t *testing.T) {
 			error: "missing or invalid snapshot label",
 		},
 		{
+			name: "snapshot creation fails", verb: "snapshot", args: []string{"day-1"},
+			script: "exit 16", calls: "snapshot create " + testVM + " day-1\n", exit: 16,
+		},
+		{
 			name: "shell keeps input after probing for dev", verb: "shell",
 			script: `if [ "$4" = id ]; then test -z "$(cat)"; else cat; fi`,
 			calls:  "exec " + testVM + " -- id -u dev\nexec " + testVM + " -- su - dev\n",
@@ -106,6 +123,26 @@ func TestRunLifecycle(t *testing.T) {
 			calls: "info " + testVM + "\ndelete -f " + testVM + "\n" +
 				"network show dvmp-0123abcd\nnetwork get dvmp-0123abcd user.devvm.owner\n",
 			error: "leaving bridge dvmp-0123abcd owned by another project",
+		},
+		{
+			name: "failed VM delete leaves bridge alone", verb: "rm",
+			script: `if [ "$1" = delete ]; then exit 19; fi`,
+			calls:  "info " + testVM + "\ndelete -f " + testVM + "\n", exit: 19,
+		},
+		{
+			name: "remove already gone", verb: "rm",
+			script: "exit 1", calls: "info " + testVM + "\nnetwork show " + testNet + "\n",
+		},
+		{
+			name: "retry leaves bridge with unreadable owner", verb: "rm",
+			script: `case "$1 $2" in info*) exit 1 ;; "network get") exit 13 ;; esac`,
+			calls:  "info " + testVM + "\nnetwork show " + testNet + "\nnetwork get " + testNet + " user.devvm.owner\n", exit: 13,
+		},
+		{
+			name: "retry removes owned bridge after VM deletion", verb: "rm",
+			script: `case "$1 $2" in info*) exit 1 ;; "network get") echo ` + testVM + ` ;; esac`,
+			calls: "info " + testVM + "\nnetwork show " + testNet + "\nnetwork get " + testNet +
+				" user.devvm.owner\nnetwork delete " + testNet + "\n",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,6 +171,82 @@ func TestRunLifecycle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShellReplacesProcess(t *testing.T) {
+	if os.Getenv("INCUS_TEST_SHELL_CHILD") == "1" {
+		t.Fatal(Run(t.Context(), []string{"shell", testVM, "", "."}, os.Stdin, os.Stdout, os.Stderr))
+	}
+	stubIncus(t, `
+case "$*" in
+  *'-- id -u dev') exit 0 ;;
+  *'-- su - dev') echo "$$"; cat; echo logout >&2; exit 23 ;;
+  *) exit 2 ;;
+esac`)
+	// Run the real exec handoff in a child so we can observe the PID and status.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestShellReplacesProcess$")
+	cmd.Env = append(os.Environ(), "INCUS_TEST_SHELL_CHILD=1")
+	cmd.Stdin = strings.NewReader("terminal input")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 23 {
+		t.Fatalf("shell exit = %v, want 23 (stdout %q, stderr %q)", err, out, &stderr)
+	}
+	if string(out) != fmt.Sprintf("%d\nterminal input", cmd.Process.Pid) || stderr.String() != "logout\n" {
+		t.Fatalf("shell PID = %d, stdout %q, stderr %q", cmd.Process.Pid, out, &stderr)
+	}
+}
+
+func TestShellIncusDisappeared(t *testing.T) {
+	d := driver{cli: incus.New(filepath.Join(t.TempDir(), "incus")), name: testVM,
+		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}
+	if err := d.shell(t.Context()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("shell() = %v, want missing executable", err)
+	}
+}
+
+func TestCanceledOperations(t *testing.T) {
+	d, _, calls, _ := testHost(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("operator canceled")
+	cancel(cause)
+	for _, tt := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"shell", d.shell},
+		{"restored boot", d.waitRestoredBoot},
+		{"package check", d.checkDNSMasq},
+		{"egress apply", d.applyEgress},
+		{"stage guest", func(ctx context.Context) error { return d.installGuestBase(ctx, nil) }},
+		{"publish", func(ctx context.Context) error { return d.publishBaseImage(ctx, "") }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.run(ctx); !errors.Is(err, cause) {
+				t.Fatalf("got %v, want cancellation cause", err)
+			}
+		})
+	}
+	if log := calls(); log != "" {
+		t.Fatalf("unexpected calls after cancellation:\n%s", log)
+	}
+}
+
+func TestWaitAgentTimeout(t *testing.T) {
+	// A missing executable fails each probe without waiting on real I/O.
+	d := driver{cli: incus.New(filepath.Join(t.TempDir(), "incus")), name: testVM}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := d.waitAgent(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "retry devvm up on the same VM") {
+			t.Fatalf("waitAgent() = %v, want retry advice", err)
+		}
+		if got := time.Since(start); got != 5*time.Minute {
+			t.Errorf("waited %v, want 5 minutes", got)
+		}
+	})
 }
 
 func TestClonePassesOnlySanitizedOrigin(t *testing.T) {
@@ -173,6 +286,42 @@ esac`)
 	}
 	if strings.Contains(log(), "git clone") || !strings.Contains(stderr.String(), "clone skipped") {
 		t.Fatalf("calls: %q; stderr: %q", log(), stderr.String())
+	}
+}
+
+func TestClonePreconditions(t *testing.T) {
+	const origin = "https://host.test/project.git"
+	for _, tt := range []struct {
+		name, repo, script      string
+		failure, note, lastCall string
+	}{
+		{name: "SSH origin", repo: "git@host.test:project.git", note: "skipping clone"},
+		{name: "unsafe name", repo: "https://host.test/..", failure: "refusing odd repo dir name"},
+		{name: "bare VM", repo: origin, script: "exit 1", lastCall: "id -u dev"},
+		{name: "UID lookup fails after probe", repo: origin, script: `
+if [ -f "$INCUS_TEST_LOG.seen" ]; then exit 8; fi
+touch "$INCUS_TEST_LOG.seen"`, failure: "exit status 8", lastCall: "id -u dev"},
+		{name: "GID lookup fails", repo: origin, script: `if [ "$5" = -g ]; then exit 9; fi`,
+			failure: "exit status 9", lastCall: "id -g dev"},
+		{name: "existing checkout", repo: "https://user@host.test", script: "exit 0",
+			lastCall: "test -d /home/dev/workspace/host.test/.git"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path, calls := stubIncus(t, tt.script)
+			var stderr bytes.Buffer
+			d := driver{cli: incus.New(path), name: testVM, repo: tt.repo, stdout: io.Discard, stderr: &stderr}
+			err := d.clone(t.Context())
+			if tt.failure == "" && err != nil || tt.failure != "" && (err == nil || !strings.Contains(err.Error(), tt.failure)) {
+				t.Fatalf("clone() = %v, want %q", err, tt.failure)
+			}
+			if !strings.Contains(stderr.String(), tt.note) {
+				t.Errorf("stderr = %q, want %q", &stderr, tt.note)
+			}
+			log := calls()
+			if tt.lastCall == "" && log != "" || tt.lastCall != "" && !strings.HasSuffix(log, "-- "+tt.lastCall+"\n") {
+				t.Errorf("Incus calls = %q, want to stop at %q", log, tt.lastCall)
+			}
+		})
 	}
 }
 
@@ -291,12 +440,15 @@ func TestCreateUsesCompatibleLocalPrivateBase(t *testing.T) {
 		{"minimum", "10240MiB", "local", "false", true},
 		{"too small", "9GiB", "local", "false", false},
 		{"SI units", "10GB", "local", "false", false},
+		{"decimal kilobytes", "10737419kB", "local", "false", true},
+		{"exact bytes", "10737418240 bytes", "local", "false", true},
+		{"invalid size", "unknown", "local", "false", false},
 		{"public image", "", "local", "true", false},
 		{"different remote", "", "other", "false", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("DEVVM_DISK", tt.disk)
-			data := fmt.Sprintf(`[{"type":"virtual-machine","fingerprint":"%s","public":%s,"aliases":[{"name":"%s"}],"properties":{"devvm.base":"%s"}}]`,
+			data := fmt.Sprintf(`[{"type":"virtual-machine","fingerprint":"%s","public":%s,"aliases":[{"name":"another"},{"name":"%s"}],"properties":{"devvm.base":"%s"}}]`,
 				fingerprint, tt.public, baseAlias, baseAlias)
 			path, log := stubIncus(t, fmt.Sprintf(`
 case "$1" in
@@ -345,6 +497,55 @@ esac
 	}
 	if !strings.Contains(stdout.String(), "Previous image retained at "+old) {
 		t.Errorf("unexpected stdout: %s", &stdout)
+	}
+}
+
+func TestCreateFallsBackWhenImageLookupFails(t *testing.T) {
+	d, _, calls, stderr := testHostWithIncus(t, `if [ "$1" = image ]; then exit 9; fi`)
+	t.Setenv("INCUS_TEST_REMOTE", "local")
+	t.Setenv("DEVVM_DISK", baseDisk)
+	if err := d.createIfAbsent(t.Context(), testNet); err != nil {
+		t.Fatal(err)
+	}
+	if index(calls(), "init "+ubuntuImage+" ") < 0 || !strings.Contains(stderr.String(), "using bare Ubuntu") {
+		t.Errorf("missing Ubuntu fallback: stderr %q, calls:\n%s", stderr, calls())
+	}
+}
+
+func TestPublicationFailuresPreserveAlias(t *testing.T) {
+	old := strings.Repeat("a", 64)
+	for _, tt := range []struct {
+		name, old, fail, failure string
+	}{
+		{"publish", old, "publish", "incus publish: exit status 7"},
+		{"invalid fingerprint", old, "fingerprint", "could not read the published image fingerprint"},
+		{"create alias", "", "image", "incus image: exit status 7"},
+		{"current project", old, "project", "incus project: exit status 7"},
+		{"retarget alias", old, "query", "incus query: exit status 7"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("INCUS_TEST_FAIL", tt.fail)
+			t.Setenv("INCUS_TEST_FINGERPRINT", strings.Repeat("b", 64))
+			path, calls := stubIncus(t, `
+if [ "$1" = "$INCUS_TEST_FAIL" ]; then exit 7; fi
+case "$1" in
+  publish)
+    if [ "$INCUS_TEST_FAIL" = fingerprint ]; then echo truncated; else echo "$INCUS_TEST_FINGERPRINT"; fi ;;
+  project) echo default ;;
+  *) exit 2 ;;
+esac`)
+			var out bytes.Buffer
+			d := driver{cli: incus.New(path), name: testVM, stdout: &out, stderr: io.Discard}
+			err := d.publishBaseImage(t.Context(), tt.old)
+			if err == nil || !strings.Contains(err.Error(), tt.failure) || out.Len() != 0 {
+				t.Fatalf("publishBaseImage() = %v, want %q and no success output, got %q", err, tt.failure, &out)
+			}
+			log := calls()
+			if strings.Contains(log, "delete") || (index(log, "query ") >= 0) != (tt.fail == "query") ||
+				(index(log, "image alias ") >= 0) != (tt.fail == "image") {
+				t.Errorf("unexpected alias mutation:\n%s", log)
+			}
+		})
 	}
 }
 

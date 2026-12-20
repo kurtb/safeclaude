@@ -12,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/hostnet"
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
 
 func projectBridge(name string) (string, error) {
@@ -22,40 +25,19 @@ func projectBridge(name string) (string, error) {
 	return "dvmp-" + hash, nil
 }
 
-// DNSConfig renders the dnsmasq options that restrict a bridge to the installed
-// allowlist plus this machine's extras. It runs only the root-owned installed
-// parser, under sudo when the extras are not readable by the caller.
+// DNSConfig reads the installed policy directly. Only the installed host
+// helper may read private extras on behalf of an unprivileged caller.
 func (h HostFiles) DNSConfig(ctx context.Context, stderr io.Writer) (string, error) {
-	const readAccess = 4 // R_OK
-	parser := filepath.Join(h.Dir, "allowlist.py")
-	base := filepath.Join(h.Dir, "allowlist.conf")
-	extra := filepath.Join(h.Etc, "allowlist.local")
-	errUnsafe := errors.New("missing or unsafe installed allowlist files; run sudo ./vm/install-host.sh from a trusted checkout")
-
-	// The parent directory and distribution files are managed by install-host.
-	// Mode covers the file type, so a symlink or a setuid parser is refused too.
-	info, err := os.Lstat(parser)
-	if err != nil || info.Mode() != 0o644 || !ownedBy(info, h.Owner) {
-		return "", errUnsafe
+	if cause := context.Cause(ctx); cause != nil {
+		return "", cause
 	}
-	if list, err := os.Stat(base); err != nil || !list.Mode().IsRegular() {
-		return "", errUnsafe
+	upstream := envOr("DEVVM_DNS_UPSTREAM", "1.1.1.1")
+	config, err := hostnet.DNSConfig(h.Dir, h.Etc, h.Owner, upstream)
+	if !errors.Is(err, os.ErrPermission) {
+		return config, err
 	}
-
-	path := python
-	args := []string{"-IB", parser, "--dns", envOr("DEVVM_DNS_UPSTREAM", "1.1.1.1"), base}
-	if _, err := os.Stat(extra); err == nil {
-		args = append(args, extra)
-		// Never run code from a checkout with sudo, even when extras are root-only.
-		if syscall.Access(extra, readAccess) != nil {
-			path, args = "sudo", append([]string{python}, args...)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("check installed allowlist extras: %w", err)
-	}
-
 	var raw bytes.Buffer
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.CommandContext(ctx, "sudo", filepath.Join(h.Dir, "devvm-host-network"), "dns", upstream)
 	cmd.Stdout, cmd.Stderr = &raw, stderr
 	if err := cmd.Run(); err != nil {
 		if cause := context.Cause(ctx); cause != nil {
@@ -66,17 +48,26 @@ func (h HostFiles) DNSConfig(ctx context.Context, stderr io.Writer) (string, err
 	return strings.TrimRight(raw.String(), "\n"), nil
 }
 
-func ownedBy(info os.FileInfo, uid uint32) bool {
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == uid
-}
-
 func (d driver) rawDNS(ctx context.Context) (string, error) {
 	return d.host.DNSConfig(ctx, d.stderr)
 }
 
+// ErrDNSMasq indicates the service diagnostic has already been printed.
+var ErrDNSMasq = errors.New("dnsmasq check failed")
+var checkService = preflight.CheckDNSMasq
+
 func (d driver) checkDNSMasq(ctx context.Context) error {
-	return d.command(ctx, nil, d.stdout, d.stderr, python, "-IB", filepath.Join(d.vmDir, "host/check-packages.py"), "--dnsmasq-only")
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if err := checkService(ctx); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		fmt.Fprintln(d.stderr, err)
+		return ErrDNSMasq
+	}
+	return nil
 }
 
 func (d driver) ensureLegacyNetwork(ctx context.Context) error {
