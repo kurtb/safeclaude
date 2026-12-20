@@ -26,7 +26,11 @@ type installer struct {
 // Run handles SOURCE SCRIPT [--check | --skip-packages]. Only the running
 // CLI's directory supplies binaries; SCRIPT is the display name for diagnostics.
 func Run(binDir string, args []string, stdout, stderr io.Writer) int {
-	i := installer{
+	return newInstaller(binDir, stdout, stderr).runHost(args)
+}
+
+func newInstaller(binDir string, stdout, stderr io.Writer) *installer {
+	return &installer{
 		binDir: binDir,
 		uid:    os.Geteuid(),
 		stdout: stdout,
@@ -52,7 +56,6 @@ func Run(binDir string, args []string, stdout, stderr io.Writer) int {
 			return err == nil
 		},
 	}
-	return i.runHost(args)
 }
 
 func (i *installer) runHost(args []string) int {
@@ -164,11 +167,7 @@ func publish(dest string, stage func(string) error) (err error) {
 	if err != nil {
 		return fmt.Errorf("stage %s: %w", dest, err)
 	}
-	defer func() {
-		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
-		}
-	}()
+	defer removeWorkDir(work, &err)
 	staged := filepath.Join(work, filepath.Base(dest))
 	if err := stage(staged); err != nil {
 		return err
@@ -177,6 +176,13 @@ func publish(dest string, stage func(string) error) (err error) {
 		return fmt.Errorf("replace %s: %w", dest, err)
 	}
 	return nil
+}
+
+// Preserve a child exit error as-is unless cleanup also failed.
+func removeWorkDir(work string, err *error) {
+	if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
+		*err = errors.Join(*err, cleanupErr)
+	}
 }
 
 func (i *installer) makeDir(path string) error {

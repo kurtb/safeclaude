@@ -128,11 +128,7 @@ func (i *installer) configureZabbly(codename, arch string) (err error) {
 	if err != nil {
 		return fmt.Errorf("create temporary APT directory: %w", err)
 	}
-	defer func() {
-		if cleanupErr := os.RemoveAll(work); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
-		}
-	}()
+	defer removeWorkDir(work, &err)
 
 	const key = "/etc/apt/keyrings/zabbly-incus-stable.asc"
 	const source = "/etc/apt/sources.list.d/zabbly-incus-stable.sources"

@@ -57,10 +57,8 @@ func (i *installer) installRuntime() error {
 			return err
 		}
 	}
-	if _, err := os.Lstat(i.path(runtimeDir + "/.egress-rig")); err == nil {
-		return fmt.Errorf("the test rig owns %s; tear down the rig before installing devvm", runtimeDir)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("check egress rig marker: %w", err)
+	if err := checkRigMarker(i.path(runtimeDir + "/.egress-rig")); err != nil {
+		return err
 	}
 	if err := checkLauncher(i.path(launcher)); err != nil {
 		return err
@@ -111,6 +109,15 @@ func (i *installer) installRuntime() error {
 	return nil
 }
 
+func checkRigMarker(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("the test rig owns %s; tear down the rig before installing devvm", runtimeDir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("check egress rig marker: %w", err)
+	}
+	return nil
+}
+
 func checkDir(path string, uid uint32) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -134,6 +141,10 @@ func checkLauncher(dest string) error {
 	if err != nil {
 		return fmt.Errorf("check existing devvm launcher: %w", err)
 	}
+	return checkExistingLauncher(dest, info)
+}
+
+func checkExistingLauncher(dest string, info fs.FileInfo) error {
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := os.Readlink(dest)
