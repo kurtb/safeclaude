@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -98,7 +99,10 @@ func TestListLaunchErrors(t *testing.T) {
 				if name != "incus" {
 					t.Fatalf("unexpected executable %q", name)
 				}
-				return incus, tt.lookupErr
+				if tt.lookupErr != nil {
+					return "", tt.lookupErr
+				}
+				return incus, nil
 			}
 			replace := func(path string, argv []string) error {
 				want := []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}
@@ -145,8 +149,11 @@ func TestListRejectsMissingOrRelativeIncus(t *testing.T) {
 }
 
 func TestListInstances(t *testing.T) {
-	// Successful exec replaces the caller, so observe it from the parent.
-	if slices.Equal(os.Args[1:], []string{"-test.run=^TestListInstances$", "--", "list-child"}) {
+	childArgs := []string{"-test.run=^TestListInstances$", "--", "list-child"}
+	if slices.Equal(os.Args[1:], childArgs) {
+		// Exec resets caught signals to default but preserves inherited ignores.
+		signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+		// Successful exec replaces this child. Exit on failure instead of running the parent test.
 		os.Exit(run(".", []string{"list"}, "linux", "version"))
 	}
 	for _, tt := range []struct {
@@ -165,7 +172,7 @@ func TestListInstances(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "incus"), []byte("#!/bin/sh\n"+tt.script+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestListInstances$", "--", "list-child")
+			cmd := exec.CommandContext(t.Context(), os.Args[0], childArgs...)
 			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + dir}
 			var out, stderr bytes.Buffer
