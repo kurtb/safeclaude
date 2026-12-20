@@ -58,6 +58,9 @@ done
 install -m 0644 "$vm"/allowlist.conf "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
+# The privileged DNS helper always reads the root-owned installation.
+DEVVM_INSTALL_DIR="$scratch" "$network" dns 1.1.1.1 > /run/installed-dns
+grep -Fxq 'server=/github.com/1.1.1.1' /run/installed-dns
 # The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
 "$vm/test/release-install-test.sh" "$cli"

@@ -38,6 +38,25 @@ expect() {
 }
 expect 0 "$host" --help
 grep -Fq 'stats ' "$work/out"
+if (( EUID != 0 )); then
+  # Copy the CLI to user-controlled paths. Each privileged operation must
+  # reject us before attempting any host or guest changes.
+  for alias in devvm-host-network host-egress.sh host-firewall.sh; do
+    cp "$host" "$work/$alias"
+    args=()
+    if [[ $alias == devvm-host-network ]]; then args=(apply); fi
+    expect 1 "$work/$alias" "${args[@]}"
+    grep -Fxq 'devvm-host-network must run as root' "$work/err"
+  done
+  for alias in verifier devvm-release devvm-release-linux-amd64 devvm-release-linux-arm64; do
+    cp "$host" "$work/$alias"
+    expect 1 "$work/$alias" __apply v1.4.0 "$(printf '%064d' 0)"
+    grep -Fxq 'applying a release requires root' "$work/err"
+  done
+  cp "$host" "$work/devvm-guest"
+  expect 1 "$work/devvm-guest" setup
+  grep -Fxq 'run as root (in the VM): sudo devvm-guest setup' "$work/err"
+fi
 # shellcheck disable=SC2016 # Expanded by the Bash process under test.
 expect 0 bash -ec 'source "$1"; declare -F devvm; echo shell-still-running' _ "$vm/devvm.sh"
 grep -Fxq devvm "$work/out"

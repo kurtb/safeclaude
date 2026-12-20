@@ -44,8 +44,10 @@ jobs:
           GOTOOLCHAIN: local
         run: |
           set -eo pipefail
-          go run ./test/coverage | tee "$RUNNER_TEMP/coverage"
-          grep -E '^(github.com/|Runtime:|Excluded test tool:)' "$RUNNER_TEMP/coverage" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          go run ./test/coverage | tee "$RUNNER_TEMP/coverage" || status=$?
+          grep -E '^(  )?(github.com/|Runtime:|Excluded test tool:)' "$RUNNER_TEMP/coverage" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - name: Build and install release bundle
         run: |
           ci/install-on-runner.sh --check-cli-upgrade

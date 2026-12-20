@@ -142,7 +142,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       --signer-workflow kurtb/safeclaude/.github/workflows/release.yml --deny-self-hosted-runners
     tar -xzf devvm.tar.gz
     # The previous installer requires the distribution's APT bindings.
-    sudo apt-get install -y python3-apt
+    sudo apt-get -o Acquire::Retries=3 install -y python3-apt
     sudo rm /usr/local/bin/devvm
     sudo ./devvm/install-host.sh --skip-packages
     cmp "devvm/bin/linux-$arch/devvm" /usr/local/lib/devvm/devvm
