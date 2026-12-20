@@ -42,7 +42,7 @@ jobs:
           GOPROXY: 'off'
           GOWORK: 'off'
           GOTOOLCHAIN: local
-        run: go run ./test/coverage -max-uncovered=513
+        run: go run ./test/coverage -max-uncovered=510
       - name: Build and install release bundle
         run: |
           ci/install-on-runner.sh --check-cli-upgrade

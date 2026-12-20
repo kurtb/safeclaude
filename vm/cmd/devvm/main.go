@@ -253,6 +253,10 @@ func driverStatus(verb string, err error) int {
 	return 1
 }
 
+// A successful exec replaces the test process before Go can flush coverage.
+// Tests can exercise the same dispatch in-process by returning an exec error.
+var replaceProcess = syscall.Exec
+
 func runNative(dir, verb, name, repo string, args []string) int {
 	switch verb {
 	case "clean", "stats":
@@ -264,7 +268,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 			return commandStatus(err, "devvm "+verb)
 		}
 		argv := append([]string{"python3", "-IB", filepath.Join(dir, "lib", verb+".py")}, args...)
-		return commandStatus(syscall.Exec("/usr/bin/python3", argv, os.Environ()), "devvm "+verb)
+		return commandStatus(replaceProcess("/usr/bin/python3", argv, os.Environ()), "devvm "+verb)
 	}
 	driverArgs := append([]string{verb, name, repo, dir}, args...)
 	ctx := context.Background()
@@ -317,7 +321,7 @@ func run(dir string, args []string, goos, versionPath string) int {
 	if inv.verb == "list" {
 		// Incus inherits the terminal, signals and exit status via exec.
 		return listInstances(exec.LookPath, func(path string, argv []string) error {
-			return syscall.Exec(path, argv, os.Environ())
+			return replaceProcess(path, argv, os.Environ())
 		}, os.Stderr)
 	}
 	cwd, err := os.Getwd()
