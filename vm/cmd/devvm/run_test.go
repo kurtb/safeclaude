@@ -248,6 +248,36 @@ func TestRunAllowOnUnsupportedHostSavesButCannotApply(t *testing.T) {
 	}
 }
 
+func TestRunExecFailure(t *testing.T) {
+	dir := hostWithout(t, map[string]string{"incus": "#!/bin/sh\nexit 99\n"})
+	original := replaceProcess
+	t.Cleanup(func() { replaceProcess = original })
+	for _, tt := range []struct {
+		args []string
+		path string
+		argv []string
+	}{
+		{[]string{"list"}, filepath.Join(dir, "bin", "incus"), []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}},
+		{[]string{"clean", "--yes"}, "/usr/bin/python3", []string{"python3", "-IB", filepath.Join(dir, "lib", "clean.py"), "--yes"}},
+		{[]string{"stats"}, "/usr/bin/python3", []string{"python3", "-IB", filepath.Join(dir, "lib", "stats.py")}},
+	} {
+		t.Run(tt.args[0], func(t *testing.T) {
+			replaceProcess = func(path string, argv, env []string) error {
+				if path != tt.path || !slices.Equal(argv, tt.argv) || !slices.Equal(env, os.Environ()) {
+					t.Errorf("unexpected exec path, arguments or environment for %q", tt.args)
+				}
+				return os.ErrPermission
+			}
+			status, stdout, stderr := capture(t, func() int {
+				return run(dir, tt.args, "linux", filepath.Join(dir, "version"))
+			})
+			if status != 126 || stdout != "" || stderr != "devvm "+tt.args[0]+": "+os.ErrPermission.Error()+"\n" {
+				t.Errorf("exec failure returned %d, stdout %q, stderr %q", status, stdout, stderr)
+			}
+		})
+	}
+}
+
 // TestRunReplacesProcess covers the commands that hand the process to another
 // program. The child is this test binary, so a stub receives the exec.
 func TestRunReplacesProcess(t *testing.T) {
