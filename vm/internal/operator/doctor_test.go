@@ -104,8 +104,8 @@ func TestVSCodeSettings(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			var out, stderr strings.Builder
-			c := commands{ctx: ctx, vmDir: "../..", stdout: &out, stderr: &stderr}
-			c.checkVSCode()
+			c := commands{vmDir: "../..", stdout: &out, stderr: &stderr}
+			c.checkVSCode(ctx)
 			if ctx.Err() != nil || strings.Contains(out.String()+stderr.String(), "FAIL") {
 				t.Fatalf("expected advisory only: %v, stdout=%q stderr=%q", ctx.Err(), out.String(), stderr.String())
 			}

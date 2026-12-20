@@ -23,6 +23,11 @@ func normalizeHost(input string) (host string, legacy, valid bool) {
 	return host, legacy, exactHostname.MatchString(host)
 }
 
+// allowlistEntry returns the name a line contributes, as allowlist.py reads it.
+func allowlistEntry(line string) string {
+	return asciiLower(strings.TrimPrefix(strings.TrimSpace(line), "cidr:"))
+}
+
 func allowedIn(path, host string) bool {
 	lines, err := os.ReadFile(path)
 	if err != nil {
@@ -31,7 +36,7 @@ func allowedIn(path, host string) bool {
 		return false
 	}
 	for line := range strings.SplitSeq(string(lines), "\n") {
-		if line == host || line == "cidr:"+host {
+		if allowlistEntry(line) == host {
 			return true
 		}
 	}
@@ -65,22 +70,22 @@ func updateAllowlist(file, host string, remove bool) int {
 		return 1
 	}
 	if remove {
-		escaped := strings.ReplaceAll(host, ".", `\.`)
-		cmd := command("sudo", "sed", "-i", "-e", "/^"+escaped+"$/d", "-e", "/^cidr:"+escaped+"$/d", file)
-		return commandStatus(cmd.Run(), "sudo")
+		// Match every spelling allowlistEntry accepts, or the entry would stay allowed.
+		pattern := `/^[[:space:]]*(cidr:)?` + strings.ReplaceAll(host, ".", `\.`) + `[[:space:]]*$/Id`
+		return commandStatus(sudo("sed", "-i", "-E", "-e", pattern, file).Run(), "sudo")
 	}
-	if status := commandStatus(command("sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
+	if status := commandStatus(sudo("install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
 		return status
 	}
-	cmd := command("sudo", "tee", "-a", file)
+	cmd := sudo("tee", "-a", file)
 	cmd.Stdin, cmd.Stdout = strings.NewReader(host+"\n"), io.Discard
 	if status := commandStatus(cmd.Run(), "sudo"); status != 0 {
 		return status
 	}
-	if status := commandStatus(command("sudo", "chown", "root:root", file).Run(), "sudo"); status != 0 {
+	if status := commandStatus(sudo("chown", "root:root", file).Run(), "sudo"); status != 0 {
 		return status
 	}
-	return commandStatus(command("sudo", "chmod", "0644", file).Run(), "sudo")
+	return commandStatus(sudo("chmod", "0644", file).Run(), "sudo")
 }
 
 func allow(args []string, refresh func() int) int {
@@ -126,6 +131,25 @@ func allow(args []string, refresh func() int) int {
 		fmt.Fprintf(os.Stderr, "devvm allow: close base list: %v\n", err)
 		return 1
 	}
+	hosts, ok := allowHosts(args, remove)
+	if !ok {
+		return 1
+	}
+	for _, host := range hosts {
+		if status := changeAllowlist(base, host, remove); status != 0 {
+			return status
+		}
+	}
+	if refresh() != 0 {
+		fmt.Fprintln(os.Stderr, "devvm allow: the list was saved but was NOT fully applied — DNS and the proxy may now")
+		fmt.Fprintln(os.Stderr, "  disagree (it still fails closed). Fix the error above, then run: devvm allow --refresh")
+		return 1
+	}
+	return 0
+}
+
+// allowHosts normalizes every argument before any of them changes the list.
+func allowHosts(args []string, remove bool) ([]string, bool) {
 	hosts := make([]string, 0, len(args))
 	for _, arg := range args {
 		host, legacy, valid := normalizeHost(arg)
@@ -135,36 +159,34 @@ func allow(args []string, refresh func() int) int {
 		// Allow removal of overlong entries written by earlier releases.
 		if !valid || (!remove && len(host) > 253) {
 			fmt.Fprintf(os.Stderr, "devvm allow: not a host name: '%s' (exact names only — no wildcards, IPs or ports)\n", host)
-			return 1
+			return nil, false
 		}
 		hosts = append(hosts, host)
 	}
-	for _, host := range hosts {
-		extraAllowed := allowedIn(localAllowlist, host)
-		baseAllowed := allowedIn(base, host)
-		switch {
-		case remove && extraAllowed:
-			if status := updateAllowlist(localAllowlist, host, true); status != 0 {
-				return status
-			}
-			fmt.Printf("removed: %s\n", host)
-		case remove && baseAllowed:
-			fmt.Fprintf(os.Stderr, "%s is on the base list (vm/allowlist.conf), not an extra — edit that file and re-run install-host.sh\n", host)
-		case remove:
-			fmt.Printf("not in the extras: %s\n", host)
-		case extraAllowed || baseAllowed:
-			fmt.Printf("already allowed: %s\n", host)
-		default:
-			if status := updateAllowlist(localAllowlist, host, false); status != 0 {
-				return status
-			}
-			fmt.Printf("added: %s\n", host)
+	return hosts, true
+}
+
+// changeAllowlist adds host to the extras or removes it, and reports what it did.
+func changeAllowlist(base, host string, remove bool) int {
+	extraAllowed := allowedIn(localAllowlist, host)
+	baseAllowed := allowedIn(base, host)
+	switch {
+	case remove && extraAllowed:
+		if status := updateAllowlist(localAllowlist, host, true); status != 0 {
+			return status
 		}
-	}
-	if refresh() != 0 {
-		fmt.Fprintln(os.Stderr, "devvm allow: the list was saved but was NOT fully applied — DNS and the proxy may now")
-		fmt.Fprintln(os.Stderr, "  disagree (it still fails closed). Fix the error above, then run: devvm allow --refresh")
-		return 1
+		fmt.Printf("removed: %s\n", host)
+	case remove && baseAllowed:
+		fmt.Fprintf(os.Stderr, "%s is on the base list (vm/allowlist.conf), not an extra — edit that file and re-run install-host.sh\n", host)
+	case remove:
+		fmt.Printf("not in the extras: %s\n", host)
+	case extraAllowed || baseAllowed:
+		fmt.Printf("already allowed: %s\n", host)
+	default:
+		if status := updateAllowlist(localAllowlist, host, false); status != 0 {
+			return status
+		}
+		fmt.Printf("added: %s\n", host)
 	}
 	return 0
 }

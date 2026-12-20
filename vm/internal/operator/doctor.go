@@ -2,15 +2,16 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
+	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
 )
 
 const (
@@ -21,7 +22,7 @@ const (
 	legacyBridge = "devvmbr0"
 )
 
-func (c commands) doctor() error {
+func (c commands) doctor(ctx context.Context) error {
 	failed := false
 	check := func(label string, pass bool) {
 		if pass {
@@ -42,19 +43,19 @@ func (c commands) doctor() error {
 	} else {
 		check("installed base allowlist matches "+checkout, filesEqual(checkout, installed))
 	}
-	dnsmasq := c.command("/usr/bin/python3", "-IB", filepath.Join(c.vmDir, "host", "check-packages.py"), "--dnsmasq-only")
+	dnsmasq := c.command(ctx, "/usr/bin/python3", "-IB", filepath.Join(c.vmDir, "host", "check-packages.py"), "--dnsmasq-only")
 	check("standalone dnsmasq absent, or inactive and (disabled or masked)", dnsmasq.Run() == nil)
-	proxy := c.command("systemctl", "is-active", "--quiet", "devvm-proxy.service")
+	proxy := c.command(ctx, "systemctl", "is-active", "--quiet", "devvm-proxy.service")
 	check("dedicated HAProxy service active", proxy.Run() == nil)
-	listeners, err := output(c.command("ss", "-Hln4t"))
+	listeners, err := output(c.command(ctx, "ss", "-Hln4t"))
 	check("HTTP and HTTPS proxy listeners", err == nil && proxyListening(listeners))
 	check("by-name proxy policy matches the installed template", proxyConfigMatches())
 	for _, file := range []string{"haproxy.cfg", "bogons", "allowed-domains"} {
 		check(file+" matches the last successful proxy apply", filesEqual(configDir+"/"+file, proxyRunDir+"/"+file))
 	}
-	c.checkVSCode()
+	c.checkVSCode(ctx)
 
-	net, err := output(c.incus("config", "device", "get", c.name, "eth0", "network"))
+	net, err := output(c.incus(ctx, "config", "device", "get", c.name, "eth0", "network"))
 	if err != nil {
 		fmt.Fprintf(c.stderr, "FAIL  could not read the network for %s: %v\n", c.name, err)
 		return ErrChecksFailed
@@ -65,14 +66,16 @@ func (c commands) doctor() error {
 		return ErrChecksFailed
 	}
 	// One read serves both the device check and the running check below.
-	inst, instErr := c.cli.Instance(c.ctx, c.stderr, c.name)
+	inst, instErr := c.cli.Instance(ctx, c.stderr, c.name)
 	check("effective Incus devices limited to root disk and project NIC, no raw.* config", c.checkIsolation(inst, instErr, net))
-	check("host nftables enforcement ("+net+")", c.checkFirewall(net))
-	expectedDNS, err := c.renderDNS()
+	check("host nftables enforcement ("+net+")", c.checkFirewall(ctx, net))
+	// Render with the driver's own function so doctor checks what up applies.
+	expectedDNS, err := lifecycle.DNSConfig(ctx, c.stderr)
 	if err != nil {
+		fmt.Fprintf(c.stderr, "FAIL  could not render the installed allowlist: %v\n", err)
 		return ErrChecksFailed
 	}
-	actualDNS, err := output(c.incus("network", "get", net, "raw.dnsmasq"))
+	actualDNS, err := output(c.incus(ctx, "network", "get", net, "raw.dnsmasq"))
 	if err != nil {
 		fmt.Fprintf(c.stderr, "FAIL  could not read raw.dnsmasq on %s: %v\n", net, err)
 		return ErrChecksFailed
@@ -85,13 +88,13 @@ func (c commands) doctor() error {
 	}
 	applied, err := os.ReadFile(proxyRunDir + "/allowed-domains")
 	check("proxy loaded installed base list plus local extras", err == nil && string(applied) == strings.Join(domains, "\n")+"\n")
-	c.reportProxyUsage(net)
+	c.reportProxyUsage(ctx, net)
 	if !inst.Running() {
 		fmt.Fprintf(c.stderr, "FAIL  %s must be running for guest checks\n", c.name)
 		return ErrChecksFailed
 	}
 	fmt.Fprintf(c.stdout, "Checking %d allowlisted domains inside %s ...\n", len(domains), c.name)
-	err = c.guestStage(c.stdout, "doctor", domains...)
+	err = c.guestStage(ctx, c.stdout, "doctor", domains...)
 	if _, ran := err.(*exec.ExitError); err != nil && !ran {
 		fmt.Fprintln(c.stderr, err)
 	}
@@ -150,7 +153,7 @@ func proxyConfigMatches() bool {
 	return string(applied) == policy.Replace(string(template))
 }
 
-func (c commands) checkVSCode() {
+func (c commands) checkVSCode(ctx context.Context) {
 	base := os.Getenv("XDG_CONFIG_HOME")
 	if base == "" {
 		base = filepath.Join(os.Getenv("HOME"), ".config")
@@ -166,7 +169,7 @@ func (c commands) checkVSCode() {
 		fmt.Fprintln(c.stdout, "SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)")
 		return
 	}
-	cmd := c.command("/usr/bin/python3", append([]string{"-IB", filepath.Join(c.vmDir, "lib", "host-vscode-settings.py")}, dirs...)...)
+	cmd := c.command(ctx, "/usr/bin/python3", append([]string{"-IB", filepath.Join(c.vmDir, "lib", "host-vscode-settings.py")}, dirs...)...)
 	report, err := combinedOutput(cmd)
 	if err == nil {
 		fmt.Fprintln(c.stdout, "INFO  host VS Code Remote-SSH defaults (advisory): a host profile sets them; guest settings can override them")
@@ -184,7 +187,7 @@ func (c commands) checkVSCode() {
 // checkIsolation prints why the instance fails the device and raw-config check.
 func (c commands) checkIsolation(inst incus.Instance, readErr error, net string) bool {
 	if readErr != nil {
-		fmt.Fprintf(c.stderr, "Could not read the effective config of %s: %v. Inspect: incus config show %s --expanded\n", c.name, readErr, c.name)
+		fmt.Fprintf(c.stderr, "could not read the effective config of %s: %v; inspect: incus config show %s --expanded\n", c.name, readErr, c.name)
 		return false
 	}
 	if err := inst.Isolated(net); err != nil {
@@ -192,36 +195,6 @@ func (c commands) checkIsolation(inst incus.Instance, readErr error, net string)
 		return false
 	}
 	return true
-}
-
-func (c commands) renderDNS() (string, error) {
-	const parser = installedDir + "/allowlist.py"
-	base := installedDir + "/allowlist.conf"
-	info, err := os.Stat(parser)
-	baseInfo, baseErr := os.Stat(base)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&(os.ModePerm|os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0o644 ||
-		info.Sys().(*syscall.Stat_t).Uid != 0 || baseErr != nil || !baseInfo.Mode().IsRegular() {
-		fmt.Fprintln(c.stderr, "Missing or unsafe installed allowlist files. Run sudo ./vm/install-host.sh from a trusted checkout.")
-		return "", ErrChecksFailed
-	}
-	upstream := os.Getenv("DEVVM_DNS_UPSTREAM")
-	if upstream == "" {
-		upstream = "1.1.1.1"
-	}
-	name := "/usr/bin/python3"
-	args := []string{"-IB", parser, "--dns", upstream, base}
-	extra := configDir + "/allowlist.local"
-	if _, err := os.Stat(extra); err == nil {
-		args = append(args, extra)
-		if err := syscall.Access(extra, 4); err != nil { // R_OK
-			name, args = "sudo", append([]string{name}, args...)
-		}
-	}
-	text, err := output(c.command(name, args...))
-	if err != nil {
-		fmt.Fprintf(c.stderr, "FAIL  could not render the installed allowlist: %v\n", err)
-	}
-	return text, err
 }
 
 func domainsFromDNS(config string) ([]string, bool) {
@@ -238,7 +211,7 @@ func domainsFromDNS(config string) ([]string, bool) {
 	return domains, len(domains) > 0
 }
 
-func (c commands) reportProxyUsage(net string) {
+func (c commands) reportProxyUsage(ctx context.Context, net string) {
 	label := net
 	if net == legacyBridge {
 		label += " (legacy; quota shared by all VMs on this bridge)"
@@ -247,13 +220,13 @@ func (c commands) reportProxyUsage(net string) {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)\n", label)
 		return
 	}
-	cidr, err := output(c.incus("network", "get", net, "ipv4.address"))
+	cidr, err := output(c.incus(ctx, "network", "get", net, "ipv4.address"))
 	if err != nil {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (could not read bridge IPv4 subnet)\n", label)
 		return
 	}
 	// Invoke only the root-owned installed helper with sudo, not the checkout.
-	cmd := c.command("sudo", "-n", "/usr/bin/python3", "-IB", installedDir+"/lib/host-proxy-usage.py", cidr)
+	cmd := c.command(ctx, "sudo", "-n", "/usr/bin/python3", "-IB", installedDir+"/lib/host-proxy-usage.py", cidr)
 	usage, err := combinedOutput(cmd)
 	if err != nil {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (%s)\n", label, usage)
@@ -262,18 +235,18 @@ func (c commands) reportProxyUsage(net string) {
 	fmt.Fprintf(c.stdout, "%s for %s\n", usage, label)
 }
 
-func (c commands) checkFirewall(net string) bool {
+func (c commands) checkFirewall(ctx context.Context, net string) bool {
 	_, networkErr := os.Stat(installedDir + "/devvm-host-network")
 	_, firewallErr := os.Stat(installedDir + "/host-firewall.sh")
 	readbacks, readbackErr := os.Stat(nftRunDir)
 	if net == legacyBridge && os.IsNotExist(networkErr) && os.IsNotExist(firewallErr) && (os.IsNotExist(readbackErr) || (readbacks != nil && !readbacks.IsDir())) {
-		live, err := output(c.command("sudo", "nft", "-s", "list", "table", "inet", "devvm"))
+		live, err := output(c.command(ctx, "sudo", "nft", "-s", "list", "table", "inet", "devvm"))
 		return err == nil && normalizeLegacyFirewall(live) == legacyFirewall
 	}
 	for _, family := range []string{"inet", "bridge"} {
 		saved, err := os.ReadFile(nftRunDir + "/" + family)
 		if err == nil && len(saved) > 0 {
-			cmd := c.command("sudo", "nft", "-s", "list", "table", family, "devvm")
+			cmd := c.command(ctx, "sudo", "nft", "-s", "list", "table", family, "devvm")
 			cmd.Stdout = nil
 			live, err := cmd.Output()
 			if err == nil && bytes.Equal(live, saved) {
@@ -284,7 +257,7 @@ func (c commands) checkFirewall(net string) bool {
 		return false
 	}
 	for _, prop := range []string{"ExecStartPost", "ExecReload", "ExecStopPost"} {
-		hooks, err := output(c.command("systemctl", "show", "-p", prop, "--value", "nftables.service"))
+		hooks, err := output(c.command(ctx, "systemctl", "show", "-p", prop, "--value", "nftables.service"))
 		if err != nil || !hasRestoreHook(hooks, networkErr == nil, firewallErr == nil) {
 			fmt.Fprintf(c.stderr, "  nftables.service %s does not restore the devvm firewall; rerun sudo ./install-host.sh\n", prop)
 			return false

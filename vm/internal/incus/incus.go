@@ -132,7 +132,7 @@ type IsolationError struct {
 }
 
 func (e *IsolationError) Error() string {
-	return fmt.Sprintf("%s. Inspect: incus config show %s --expanded", e.problem, e.instance)
+	return fmt.Sprintf("%s; inspect: incus config show %s --expanded", e.problem, e.instance)
 }
 
 // Isolated checks that the instance's effective devices are one managed root
@@ -151,11 +151,11 @@ func (i Instance) Isolated(network string) error {
 	}
 	nic := i.Devices["eth0"]
 	if nic.Type != "nic" || nic.Network != network || count != 2 || !rootDisk {
-		return &IsolationError{"Expected one managed root disk and only the project NIC on " + network, i.Name}
+		return &IsolationError{"expected one managed root disk and only the project NIC on " + network, i.Name}
 	}
 	var config map[string]json.RawMessage
 	if err := json.Unmarshal(i.ExpandedConfig, &config); err != nil || config == nil {
-		return &IsolationError{"Could not read the effective config of " + i.Name, i.Name}
+		return &IsolationError{"could not read the effective config of " + i.Name, i.Name}
 	}
 	var raw []string
 	for key := range config {
@@ -165,7 +165,7 @@ func (i Instance) Isolated(network string) error {
 	}
 	if len(raw) > 0 {
 		slices.Sort(raw)
-		return &IsolationError{fmt.Sprintf("%s has raw Incus config devvm cannot check: %s. Remove it from the instance or its profiles",
+		return &IsolationError{fmt.Sprintf("%s has raw Incus config devvm cannot check: %s; remove it from the instance or its profiles",
 			i.Name, strings.Join(raw, ", ")), i.Name}
 	}
 	return nil

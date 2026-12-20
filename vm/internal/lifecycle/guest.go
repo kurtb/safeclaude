@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
-)
 
-const installedGuest = "/usr/local/bin/devvm-guest"
+	"github.com/kurtb/safeclaude/vm/internal/devlogin"
+)
 
 func openGuestBinary(vmDir string) (*os.File, error) {
 	for _, path := range []string{
@@ -38,39 +38,39 @@ func openGuestBinary(vmDir string) (*os.File, error) {
 	return nil, errors.New("missing devvm-guest; install the matching SafeClaude release or build the guest binary from this checkout")
 }
 
-func (d driver) installGuestBase(payload *os.File) (err error) {
+func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err error) {
 	// Choose the path on the host; never use guest output to construct a path.
 	dir := "/usr/local/lib/devvm-setup-" + rand.Text()
-	if cause := context.Cause(d.ctx); cause != nil {
+	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
 	// Wait for mkdir even on interrupt so we only remove a directory we created.
 	stage := d
 	stage.stdout = io.Discard
-	if err := stage.protectedIncus(30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
+	if err := stage.protectedIncus(ctx, 30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
 		return fmt.Errorf("create guest setup directory: %w", err)
 	}
 	defer func() {
-		if cleanupErr := stage.protectedIncus(10*time.Second, "exec", d.name, "-T", "--", "rm", "-rf", "--", dir); cleanupErr != nil {
+		if cleanupErr := stage.protectedIncus(ctx, 10*time.Second, "exec", d.name, "-T", "--", "rm", "-rf", "--", dir); cleanupErr != nil {
 			err = errors.Join(err, fmt.Errorf("remove guest setup directory: %w", cleanupErr))
 		}
 	}()
 
 	// Push the already-open distribution executable, not a re-opened path or caller stdin.
 	binary := dir + "/devvm-guest"
-	if err := d.cli.Run(d.ctx, payload, io.Discard, d.stderr, "file", "push",
+	if err := d.cli.Run(ctx, payload, io.Discard, d.stderr, "file", "push",
 		"--mode", "0700", "--uid", "0", "--gid", "0", "--", "-", d.name+binary); err != nil {
 		return fmt.Errorf("stage guest setup binary: %w", err)
 	}
-	return d.incus("exec", d.name, "-T", "--", binary, "setup")
+	return d.incus(ctx, "exec", d.name, "-T", "--", binary, "setup")
 }
 
-func (d driver) runGuestLifecycle(verb string) error {
-	return d.incus("exec", d.name, "-T", "--", installedGuest, verb)
+func (d driver) runGuestLifecycle(ctx context.Context, verb string) error {
+	return d.incus(ctx, "exec", d.name, "-T", "--", devlogin.GuestBin, verb)
 }
 
-func (d driver) upgrade() error {
-	if err := d.cli.Run(d.ctx, nil, io.Discard, d.stderr, "info", d.name); err != nil {
+func (d driver) upgrade(ctx context.Context) error {
+	if err := d.cli.Run(ctx, nil, io.Discard, d.stderr, "info", d.name); err != nil {
 		return err
 	}
 	payload, err := openGuestBinary(d.vmDir)
@@ -78,16 +78,15 @@ func (d driver) upgrade() error {
 		return err
 	}
 	defer payload.Close()
-	if _, err := d.start(false); err != nil {
+	if _, err := d.start(ctx, false); err != nil {
 		return err
 	}
-	ctx, stop := operationContext(d.ctx, "guest upgrade")
+	ctx, stop := operationContext(ctx, "guest upgrade")
 	defer stop()
-	d.ctx = ctx
-	if err := d.installGuestBase(payload); err != nil {
+	if err := d.installGuestBase(ctx, payload); err != nil {
 		return err
 	}
 	// Setup skips tools already installed. Upgrade them in place, preserving the
 	// guest's installed Docker package family and the unprivileged Claude user.
-	return d.runGuestLifecycle("upgrade")
+	return d.runGuestLifecycle(ctx, "upgrade")
 }

@@ -30,7 +30,7 @@ case "$3" in
 esac`)
 			stub(t, g, "apt-get", `printf '%s %s\n' "$DEBIAN_FRONTEND" "$*" >>"$HOME/calls"`)
 			stub(t, g, "su", `printf '%s\n' "$*" >>"$HOME/calls"`)
-			if err := g.dispatch([]string{"upgrade"}); err != nil {
+			if err := g.dispatch(t.Context(), []string{"upgrade"}); err != nil {
 				t.Fatal(err)
 			}
 			want := "- dev -s /bin/bash -c exec \"$@\" -- devvm-login /usr/local/bin/devvm-guest update-claude\n"
@@ -51,7 +51,7 @@ func TestGuestUpgradeStopsBeforeClaudeOnAPTFailure(t *testing.T) {
 	stub(t, g, "apt-get", "exit 42")
 	stub(t, g, "su", "exit 43")
 	var exit *exec.ExitError
-	if err := g.upgrade(); !errors.As(err, &exit) || exit.ExitCode() != 42 {
+	if err := g.upgrade(t.Context()); !errors.As(err, &exit) || exit.ExitCode() != 42 {
 		t.Fatalf("upgrade error = %v; want exit 42", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestGuestSanitizeImage(t *testing.T) {
 	for _, file := range append(removed, kept...) {
 		put(t, filepath.Join(root, file), "fixture", 0600)
 	}
-	if err := g.sanitizeImage(root); err != nil {
+	if err := g.sanitizeImage(t.Context(), root); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range removed {
@@ -99,7 +99,7 @@ func TestGuestSanitizeImage(t *testing.T) {
 func TestGuestLifecycleRequiresRoot(t *testing.T) {
 	g, _, _ := sampleGuest(t)
 	for _, verb := range []string{"upgrade", "sanitize-image"} {
-		if err := g.dispatch([]string{verb}); err == nil || !strings.Contains(err.Error(), "requires root") {
+		if err := g.dispatch(t.Context(), []string{verb}); err == nil || !strings.Contains(err.Error(), "requires root") {
 			t.Errorf("%s returned %v; want a root requirement", verb, err)
 		}
 	}

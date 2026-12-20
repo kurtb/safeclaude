@@ -1,3 +1,5 @@
+// Package guestdoctor checks, from inside a guest, that the base tools are
+// installed and that only allowlisted names resolve and answer over HTTPS.
 package guestdoctor
 
 import (

@@ -70,7 +70,7 @@ if head -c -2 "$installer" | bash 2>output; then exit 1; fi
 cmp expected installed
 
 echo "$base/tag/v9.0.0" >latest
-expect_failure 'A newer release (v9.0.1) was installed'
+expect_failure 'a newer release (v9.0.1) was installed'
 echo "$base/tag/v9.0.1" >latest
 mv v9.0.1/release-provenance.json original-bundle
 expect_failure 'Could not download SafeClaude v9.0.1 release provenance'

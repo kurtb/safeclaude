@@ -34,12 +34,12 @@ func stub(t *testing.T, script string) Client {
 func TestIsolated(t *testing.T) {
 	for _, tt := range []struct{ name, data, want string }{
 		{"managed root and NIC", allowed, ""},
-		{"unexpected network", strings.Replace(allowed, testNet, "other", 1), "Expected one managed root disk"},
-		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "Expected one managed root disk"},
-		{"host disk as root", strings.Replace(allowed, `"pool":"default"`, `"pool":"default","source":"/"`, 1), "Expected one managed root disk"},
-		{"null config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "Could not read the effective config"},
-		{"missing config", strings.Replace(allowed, `,"expanded_config":{}`, ``, 1), "Could not read the effective config"},
-		{"malformed config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":"missing"`, 1), "Could not read the effective config"},
+		{"unexpected network", strings.Replace(allowed, testNet, "other", 1), "expected one managed root disk"},
+		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "expected one managed root disk"},
+		{"host disk as root", strings.Replace(allowed, `"pool":"default"`, `"pool":"default","source":"/"`, 1), "expected one managed root disk"},
+		{"null config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "could not read the effective config"},
+		{"missing config", strings.Replace(allowed, `,"expanded_config":{}`, ``, 1), "could not read the effective config"},
+		{"malformed config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":"missing"`, 1), "could not read the effective config"},
 		{"raw overrides", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":{"raw.qemu":"","raw.apparmor":""}`, 1), "raw.apparmor, raw.qemu"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,7 +56,7 @@ func TestIsolated(t *testing.T) {
 			}
 			var isolation *IsolationError
 			if !errors.As(err, &isolation) || !strings.Contains(err.Error(), tt.want) ||
-				!strings.HasSuffix(err.Error(), ". Inspect: incus config show "+testVM+" --expanded") {
+				!strings.HasSuffix(err.Error(), "; inspect: incus config show "+testVM+" --expanded") {
 				t.Errorf("Isolated() = %v, want isolation error containing %q", err, tt.want)
 			}
 		})

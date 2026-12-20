@@ -85,7 +85,7 @@ func apply(tag, digest string, input io.Reader) (err error) {
 		var exit *exec.ExitError
 		switch {
 		case err == nil:
-			return fmt.Errorf("A newer release (%s) was installed. Rerun the installer", previousTag)
+			return fmt.Errorf("a newer release (%s) was installed; rerun the installer", previousTag)
 		case !errors.As(err, &exit) || exit.ExitCode() != 1:
 			return fmt.Errorf("compare installed release version: %w", err)
 		}

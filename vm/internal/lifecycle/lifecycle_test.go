@@ -145,9 +145,9 @@ case "$*" in
   'exec '*" --user 501 --group 502 "*) exit 0 ;;
   *) exit 2 ;;
 esac`)
-	d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM,
+	d := driver{cli: incus.New(path), name: testVM,
 		repo: "https://user:example-password@host.test/org/project.git", stdout: io.Discard, stderr: io.Discard}
-	if err := d.clone(); err != nil {
+	if err := d.clone(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	prefix := "exec " + testVM + " --user 501 --group 502 --env HOME=/home/dev --cwd /home/dev"
@@ -166,9 +166,9 @@ case "$*" in
   *) exit 1 ;;
 esac`)
 	var stderr bytes.Buffer
-	d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM,
+	d := driver{cli: incus.New(path), name: testVM,
 		repo: "https://host.test/org/project", stdout: io.Discard, stderr: &stderr}
-	if err := d.clone(); err != nil {
+	if err := d.clone(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(log(), "git clone") || !strings.Contains(stderr.String(), "clone skipped") {
@@ -187,8 +187,8 @@ func TestWaitRestoredBoot(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path, log := stubIncus(t, tt.script)
-			d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
-			err := d.waitRestoredBoot()
+			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
+			err := d.waitRestoredBoot(t.Context())
 			if (tt.failure == "" && err != nil) ||
 				(tt.failure != "" && (err == nil || !strings.Contains(err.Error(), tt.failure))) {
 				t.Fatalf("waitRestoredBoot() = %v; want %q", err, tt.failure)
@@ -203,10 +203,10 @@ func TestWaitRestoredBoot(t *testing.T) {
 
 func TestGuestLifecycleUsesInstalledBinary(t *testing.T) {
 	path, log := stubIncus(t, "exit 17")
-	d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
+	d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
 	for _, verb := range []string{"upgrade", "sanitize-image"} {
 		var exit *exec.ExitError
-		if err := d.runGuestLifecycle(verb); !errors.As(err, &exit) || exit.ExitCode() != 17 {
+		if err := d.runGuestLifecycle(t.Context(), verb); !errors.As(err, &exit) || exit.ExitCode() != 17 {
 			t.Fatalf("%s error = %v; want exit 17", verb, err)
 		}
 	}
@@ -253,8 +253,8 @@ esac`)
 				cancel()
 				return len(p), os.WriteFile(filepath.Join(state, "ack"), nil, 0o600)
 			})
-			d := driver{ctx: ctx, cli: incus.New(path), name: testVM, stdout: stdout, stderr: io.Discard}
-			err := d.withBuilder(net, "no-resolv", "pool", func() error {
+			d := driver{cli: incus.New(path), name: testVM, stdout: stdout, stderr: io.Discard}
+			err := d.withBuilder(ctx, net, "no-resolv", "pool", func() error {
 				t.Error("builder ran after cancellation")
 				return nil
 			})
@@ -307,8 +307,8 @@ case "$1" in
   *) exit 2 ;;
 esac
 `, tt.remote, data))
-			d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
-			if err := d.createIfAbsent("dvmp-0123abcd"); err != nil {
+			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
+			if err := d.createIfAbsent(t.Context(), "dvmp-0123abcd"); err != nil {
 				t.Fatal(err)
 			}
 			wantImage := ubuntuImage
@@ -334,9 +334,9 @@ case "$1" in
 esac
 `, fingerprint))
 	var stdout bytes.Buffer
-	d := driver{ctx: t.Context(), cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard}
+	d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard}
 	old := strings.Repeat("a", 64)
-	if err := d.publishBaseImage(old); err != nil {
+	if err := d.publishBaseImage(t.Context(), old); err != nil {
 		t.Fatal(err)
 	}
 	want := "query -X PATCH -d {\"target\":\"" + fingerprint + "\"} local:/1.0/images/aliases/" + baseAlias + "?project=a%2Bb"
@@ -400,8 +400,8 @@ esac
 			ctx, stop := operationContext(t.Context(), "guest upgrade")
 			defer stop()
 			var stdout bytes.Buffer
-			d := driver{ctx: ctx, cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard, stdin: strings.NewReader("caller stdin")}
-			err = d.installGuestBase(payload)
+			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard, stdin: strings.NewReader("caller stdin")}
+			err = d.installGuestBase(ctx, payload)
 			var status interface{ ExitCode() int }
 			if tt.exit == 0 && err != nil || tt.exit != 0 && (!errors.As(err, &status) || status.ExitCode() != tt.exit) {
 				t.Fatalf("install error = %v, want exit %d", err, tt.exit)

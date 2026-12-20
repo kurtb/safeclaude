@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 
 var errLoginInterrupted = errors.New("guest login interrupted")
 
-func (g *guest) auth() error {
+func (g *guest) auth(ctx context.Context) error {
 	if g.euid == 0 {
 		return errors.New("run gh-auth-setup as dev inside the VM, not root")
 	}
@@ -26,7 +27,7 @@ func (g *guest) auth() error {
 
 	// Check persistent guest state without credentials from the current shell.
 	gh := g.withEnv("GH_TOKEN", "GITHUB_TOKEN", "GH_DEBUG")
-	if !gh.quiet("gh", "auth", "token", "--hostname", "github.com") {
+	if !gh.quiet(ctx, "gh", "auth", "token", "--hostname", "github.com") {
 		token, err := g.guestToken()
 		if err != nil {
 			return err
@@ -41,7 +42,7 @@ func (g *guest) auth() error {
 			fmt.Fprintln(g.errOut, "Skipped GitHub login.")
 			return nil
 		}
-		cmd, err := gh.command("gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token")
+		cmd, err := gh.command(ctx, "gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--with-token")
 		if err != nil {
 			return err
 		}
@@ -51,7 +52,7 @@ func (g *guest) auth() error {
 		}
 	}
 	// Retry setup-git when login succeeded but Git configuration did not.
-	if err := gh.run("gh", "auth", "setup-git", "--hostname", "github.com"); err != nil {
+	if err := gh.run(ctx, "gh", "auth", "setup-git", "--hostname", "github.com"); err != nil {
 		return err
 	}
 	fmt.Fprintln(g.errOut, "GitHub credentials configured for HTTPS Git in this guest.")

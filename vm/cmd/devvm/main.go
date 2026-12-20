@@ -1,3 +1,4 @@
+// devvm is the host CLI for SafeClaude project VMs on Linux with Incus.
 package main
 
 import (
@@ -176,12 +177,13 @@ func driverName(goos, versionPath string) (string, error) {
 }
 
 func refuseDriver(driver string) int {
-	fmt.Fprintf(os.Stderr, "devvm: %s driver not implemented yet (see comments for the plan).\n", driver)
+	fmt.Fprintf(os.Stderr, "devvm: no %s driver; devvm needs a Linux host with Incus (see vm/README.md).\n", driver)
 	return 2
 }
 
-func command(name string, args ...string) *exec.Cmd {
-	cmd := exec.Command(name, args...)
+// sudo returns a privileged command attached to the caller's terminal.
+func sudo(args ...string) *exec.Cmd {
+	cmd := exec.Command("sudo", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd
 }
@@ -229,8 +231,9 @@ func driverStatus(verb string, err error) int {
 	if errors.Is(err, operator.ErrChecksFailed) {
 		return 1
 	}
+	// A bare child exit already printed its own diagnostics; a wrapped one has context to add.
 	var child *exec.ExitError
-	if !errors.As(err, &child) || err != child {
+	if !errors.As(err, &child) || err != error(child) {
 		fmt.Fprintf(os.Stderr, "devvm %s: %v\n", verb, err)
 	}
 	var coded interface{ ExitCode() int }

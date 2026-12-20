@@ -48,8 +48,8 @@ echo 'INFO  proxy connections in accepting worker: 0/256 active on 10.63.0.0/24'
 	check := func(bridge string, wants ...string) {
 		t.Helper()
 		var out strings.Builder
-		c := commands{ctx: t.Context(), stdout: &out}
-		c.reportProxyUsage(bridge)
+		c := commands{stdout: &out}
+		c.reportProxyUsage(t.Context(), bridge)
 		for _, want := range wants {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("missing %q in %q", want, out.String())
@@ -150,7 +150,7 @@ func testLifecycle(t *testing.T, cli string) {
 	}
 	for _, config := range []string{"null", `"missing"`} {
 		write("extra-config", config)
-		refuseStart("Could not read the effective config")
+		refuseStart("could not read the effective config")
 	}
 	write("extra-config", `{"user.note":"benign","cloud-init.user-data":"#cloud-config","security.secureboot":"true"}`)
 	calls = up("driver")

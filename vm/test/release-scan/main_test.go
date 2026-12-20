@@ -107,13 +107,13 @@ func TestScan(t *testing.T) {
 				i := int(calls.Add(1)) - 1
 				if i >= len(tc.replies) || r.Method+" "+r.RequestURI != tc.replies[i].target {
 					t.Errorf("unexpected request %d: %s %s", i, r.Method, r.RequestURI)
-					w.WriteHeader(400)
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				if r.Header.Get("Authorization") != "Bearer "+token {
 					t.Error("wrong authorization")
 				}
-				if r.Method == "POST" {
+				if r.Method == http.MethodPost {
 					var got map[string]any
 					want := map[string]any{"repo_name": "example/test", "commit_sha": sha, "interactive": false, "scan_type": "security"}
 					if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&got) != nil || !reflect.DeepEqual(got, want) {
@@ -124,11 +124,11 @@ func TestScan(t *testing.T) {
 				case "disconnect":
 					panic(http.ErrAbortHandler)
 				case "503":
-					http.Error(w, token, 503)
+					http.Error(w, token, http.StatusServiceUnavailable)
 				case "401":
-					http.Error(w, token, 401)
+					http.Error(w, token, http.StatusUnauthorized)
 				case "307":
-					http.Redirect(w, r, "/redirected", 307)
+					http.Redirect(w, r, "/redirected", http.StatusTemporaryRedirect)
 				default:
 					io.WriteString(w, body)
 				}

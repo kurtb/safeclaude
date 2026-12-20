@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -17,11 +18,11 @@ var sshdConfig []byte
 
 var editorPublicKey = regexp.MustCompile(`^ssh-ed25519 [A-Za-z0-9+/]{68}$`)
 
-func (g *guest) editorSetup(publicKey string) error {
+func (g *guest) editorSetup(ctx context.Context, publicKey string) error {
 	if g.euid != 0 {
 		return errors.New("run editor setup as root in the VM")
 	}
-	if !g.quiet("id", "dev") {
+	if !g.quiet(ctx, "id", "dev") {
 		return errors.New("run guest setup inside the VM first (missing dev user)")
 	}
 	if !editorPublicKey.MatchString(publicKey) {
@@ -30,10 +31,10 @@ func (g *guest) editorSetup(publicKey string) error {
 	// Stdout is reserved for the host's public key, not installation logs.
 	setup := *g
 	setup.out = g.errOut
-	if err := setup.configureEditor(publicKey); err != nil {
+	if err := setup.configureEditor(ctx, publicKey); err != nil {
 		return err
 	}
-	key, err := g.output("ssh-keygen", "-y", "-f", editorHostKey)
+	key, err := g.output(ctx, "ssh-keygen", "-y", "-f", editorHostKey)
 	if err != nil {
 		return err
 	}
@@ -45,27 +46,27 @@ func (g *guest) editorSetup(publicKey string) error {
 	return err
 }
 
-func (g *guest) configureEditor(publicKey string) error {
+func (g *guest) configureEditor(ctx context.Context, publicKey string) error {
 	// Mask network SSH before the package post-install can start a listener.
 	for _, unit := range []string{"ssh.socket", "ssh.service"} {
-		if g.quiet("systemctl", "is-active", "--quiet", unit) {
+		if g.quiet(ctx, "systemctl", "is-active", "--quiet", unit) {
 			return fmt.Errorf("guest %s already active; stop network SSH before enabling Incus-only editor access", unit)
 		}
 	}
-	if err := g.run("systemctl", "mask", "ssh.socket", "ssh.service"); err != nil {
+	if err := g.run(ctx, "systemctl", "mask", "ssh.socket", "ssh.service"); err != nil {
 		return err
 	}
 	if !executable("/usr/sbin/sshd") {
 		apt := g.withEnv(noninteractive)
-		if err := apt.run("apt-get", "update"); err != nil {
+		if err := apt.run(ctx, "apt-get", "update"); err != nil {
 			return err
 		}
-		if err := apt.run("apt-get", "install", "-y", "--no-install-recommends", "openssh-server"); err != nil {
+		if err := apt.run(ctx, "apt-get", "install", "-y", "--no-install-recommends", "openssh-server"); err != nil {
 			return err
 		}
 	}
 	if info, err := os.Stat(editorHostKey); errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
-		if err := g.run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", editorHostKey); err != nil {
+		if err := g.run(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", editorHostKey); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -75,7 +76,7 @@ func (g *guest) configureEditor(publicKey string) error {
 	if err := os.WriteFile(tmpfiles, []byte("d /run/sshd 0755 root root -\n"), 0644); err != nil {
 		return err
 	}
-	if err := g.run("systemd-tmpfiles", "--create", tmpfiles); err != nil {
+	if err := g.run(ctx, "systemd-tmpfiles", "--create", tmpfiles); err != nil {
 		return err
 	}
 	if err := writeMode("/etc/ssh/devvm_authorized_keys", []byte(publicKey+"\n"), 0644); err != nil {
@@ -84,5 +85,5 @@ func (g *guest) configureEditor(publicKey string) error {
 	if err := os.WriteFile(editorConfig, sshdConfig, 0644); err != nil {
 		return err
 	}
-	return g.run("/usr/sbin/sshd", "-t", "-f", editorConfig)
+	return g.run(ctx, "/usr/sbin/sshd", "-t", "-f", editorConfig)
 }

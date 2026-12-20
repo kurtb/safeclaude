@@ -176,8 +176,8 @@ esac
 			}
 		})
 		var out, stderr bytes.Buffer
-		c := commands{ctx: t.Context(), name: "devvm-demo-12345678", stdin: f, stderr: &stderr}
-		if err := c.guestStage(&out, "doctor", "first.test", "second.test"); err != nil || out.String() != "doctor output\n" || stderr.Len() != 0 {
+		c := commands{name: "devvm-demo-12345678", stdin: f, stderr: &stderr}
+		if err := c.guestStage(t.Context(), &out, "doctor", "first.test", "second.test"); err != nil || out.String() != "doctor output\n" || stderr.Len() != 0 {
 			t.Fatalf("doctor output = %q, stderr = %q, err = %v", &out, &stderr, err)
 		}
 		if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
