@@ -9,9 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// The optional CRC24 is a final line with four encoded characters.
+// Base64 padding can also start a line in a wrapped key.
+var armorChecksum = regexp.MustCompile(`\n=[A-Za-z0-9+/]{4}\s*$`)
 
 // gpgv 2.2 requires a binary keyring. APT accepts multiple armored blocks,
 // including an inline Signed-By key with deb822 dot-encoded blank lines.
@@ -29,7 +34,7 @@ func dearmor(data []byte) ([]byte, error) {
 		if !ok || !header {
 			return nil, errors.New("invalid armored APT key")
 		}
-		encoded, _, _ = strings.Cut(encoded, "\n=")
+		encoded = armorChecksum.ReplaceAllString(encoded, "")
 		key, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(encoded), ""))
 		if err != nil {
 			return nil, err

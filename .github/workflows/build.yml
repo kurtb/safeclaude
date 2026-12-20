@@ -46,7 +46,7 @@ jobs:
           set -eo pipefail
           status=0
           go run ./test/coverage | tee "$RUNNER_TEMP/coverage" || status=$?
-          grep -E '^(  )?(github.com/|Runtime:|Excluded test tool:)' "$RUNNER_TEMP/coverage" >> "$GITHUB_STEP_SUMMARY"
+          awk '/^(  )?(github[.]com\/|Runtime:|Excluded test tool:)/' "$RUNNER_TEMP/coverage" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Build and install release bundle
         run: |

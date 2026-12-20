@@ -11,6 +11,16 @@ import (
 	"testing"
 )
 
+func TestWrappedKeyPadding(t *testing.T) {
+	for _, checksum := range []string{"", "=abcd\n"} {
+		block := "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nYWI\n=\n" + checksum + "-----END PGP PUBLIC KEY BLOCK-----"
+		got, err := dearmor([]byte(block))
+		if err != nil || string(got) != "ab" {
+			t.Errorf("wrapped padding with checksum %q: got %q, %v", checksum, got, err)
+		}
+	}
+}
+
 func TestInstallerPins(t *testing.T) {
 	src, err := os.ReadFile("../hostinstall/packages.go")
 	if err != nil {

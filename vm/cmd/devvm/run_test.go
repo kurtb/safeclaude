@@ -392,6 +392,15 @@ esac
 	}
 }
 
+func TestUnknownExecutableUsesHostCLI(t *testing.T) {
+	status, out, stderr := capture(t, func() int {
+		return dispatch("/tmp/devvm-release-custom", []string{"--help"})
+	})
+	if status != 0 || !strings.Contains(out, "rebuild-image") || stderr != "" {
+		t.Fatalf("unknown executable returned %d, stdout %q, stderr %q", status, out, stderr)
+	}
+}
+
 func TestNetworkAliasesRejectUnknownOperations(t *testing.T) {
 	for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
 		if got := dispatch("/usr/local/lib/devvm/"+name, []string{"help"}); got != 2 {

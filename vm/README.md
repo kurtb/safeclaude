@@ -18,7 +18,10 @@ bytes. The bootstrap authenticates the download before executing it.
 | `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
 | `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
 
-Sharing code does not share authority:
+The release verifier links the full CLI, so root-run installation loads a
+larger program than the former standalone verifier. Review package
+initialization as part of that privileged path. Unknown executable names
+use the normal CLI. Each privileged operation checks its caller.
 
 - Host administration still requires host privileges and trusted, root-owned
   files. An alias or mode flag may select an operation, never authorize it.

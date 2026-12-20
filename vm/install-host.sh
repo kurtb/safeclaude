@@ -11,7 +11,10 @@ if [[ ! -f "$bundle" ]]; then
   case "$#:${1-}" in
     1:--check) ;;
     0:|1:--skip-packages) (( EUID == 0 )) || { echo "run as root: sudo $0" >&2; exit 1; } ;;
-    *) echo "usage: $0 [--check | --skip-packages]" >&2; exit 2 ;;
+    *)
+      echo "usage: $0 [--check | --skip-packages]" >&2
+      echo "Checkout installs and --check require Go on PATH (see vm/go.mod)." >&2
+      exit 2 ;;
   esac
 fi
 
