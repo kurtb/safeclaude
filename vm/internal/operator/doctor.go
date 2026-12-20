@@ -14,13 +14,20 @@ import (
 	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
 )
 
-const (
-	installedDir = "/usr/local/lib/devvm"
-	configDir    = "/etc/devvm"
-	proxyRunDir  = "/run/devvm-proxy-applied"
-	nftRunDir    = "/run/devvm-firewall-applied"
-	legacyBridge = "devvmbr0"
-)
+const legacyBridge = "devvmbr0"
+
+// hostState locates what the host installer and the last egress apply left behind.
+type hostState struct {
+	files    lifecycle.HostFiles
+	proxyRun string // files HAProxy loaded on the last successful apply
+	nftRun   string // nftables readbacks from the last successful apply
+}
+
+var installedHost = hostState{
+	files:    lifecycle.Installed,
+	proxyRun: "/run/devvm-proxy-applied",
+	nftRun:   "/run/devvm-firewall-applied",
+}
 
 func (c commands) doctor(ctx context.Context) error {
 	failed := false
@@ -33,7 +40,7 @@ func (c commands) doctor(ctx context.Context) error {
 		}
 	}
 
-	installed := installedDir + "/allowlist.conf"
+	installed := filepath.Join(c.host.files.Dir, "allowlist.conf")
 	checkout := filepath.Join(c.vmDir, "allowlist.conf")
 	if override := os.Getenv("DEVVM_CHECKOUT"); override != "" {
 		checkout = filepath.Join(override, "vm", "allowlist.conf")
@@ -49,9 +56,9 @@ func (c commands) doctor(ctx context.Context) error {
 	check("dedicated HAProxy service active", proxy.Run() == nil)
 	listeners, err := output(c.command(ctx, "ss", "-Hln4t"))
 	check("HTTP and HTTPS proxy listeners", err == nil && proxyListening(listeners))
-	check("by-name proxy policy matches the installed template", proxyConfigMatches())
+	check("by-name proxy policy matches the installed template", c.host.proxyConfigMatches())
 	for _, file := range []string{"haproxy.cfg", "bogons", "allowed-domains"} {
-		check(file+" matches the last successful proxy apply", filesEqual(configDir+"/"+file, proxyRunDir+"/"+file))
+		check(file+" matches the last successful proxy apply", filesEqual(filepath.Join(c.host.files.Etc, file), filepath.Join(c.host.proxyRun, file)))
 	}
 	c.checkVSCode(ctx)
 
@@ -70,7 +77,7 @@ func (c commands) doctor(ctx context.Context) error {
 	check("effective Incus devices limited to root disk and project NIC, no raw.* config", c.checkIsolation(inst, instErr, net))
 	check("host nftables enforcement ("+net+")", c.checkFirewall(ctx, net))
 	// Render with the driver's own function so doctor checks what up applies.
-	expectedDNS, err := lifecycle.DNSConfig(ctx, c.stderr)
+	expectedDNS, err := c.host.files.DNSConfig(ctx, c.stderr)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "FAIL  could not render the installed allowlist: %v\n", err)
 		return ErrChecksFailed
@@ -86,7 +93,7 @@ func (c commands) doctor(ctx context.Context) error {
 		fmt.Fprintln(c.stderr, "FAIL  installed base list and extras must contain exact hostnames")
 		return ErrChecksFailed
 	}
-	applied, err := os.ReadFile(proxyRunDir + "/allowed-domains")
+	applied, err := os.ReadFile(filepath.Join(c.host.proxyRun, "allowed-domains"))
 	check("proxy loaded installed base list plus local extras", err == nil && string(applied) == strings.Join(domains, "\n")+"\n")
 	c.reportProxyUsage(ctx, net)
 	if !inst.Running() {
@@ -136,19 +143,19 @@ func proxyListening(listeners string) bool {
 	return http && https
 }
 
-func proxyConfigMatches() bool {
-	template, err := os.ReadFile(installedDir + "/haproxy.cfg")
+func (h hostState) proxyConfigMatches() bool {
+	template, err := os.ReadFile(filepath.Join(h.files.Dir, "haproxy.cfg"))
 	if err != nil {
 		return false
 	}
-	applied, err := os.ReadFile(configDir + "/haproxy.cfg")
+	applied, err := os.ReadFile(filepath.Join(h.files.Etc, "haproxy.cfg"))
 	if err != nil {
 		return false
 	}
 	policy := strings.NewReplacer(
 		"@PROXY_IP@", "10.63.0.1",
-		"@DOMAINS@", configDir+"/allowed-domains",
-		"@BOGONS@", configDir+"/bogons",
+		"@DOMAINS@", filepath.Join(h.files.Etc, "allowed-domains"),
+		"@BOGONS@", filepath.Join(h.files.Etc, "bogons"),
 	)
 	return string(applied) == policy.Replace(string(template))
 }
@@ -216,7 +223,7 @@ func (c commands) reportProxyUsage(ctx context.Context, net string) {
 	if net == legacyBridge {
 		label += " (legacy; quota shared by all VMs on this bridge)"
 	}
-	if info, err := os.Stat(proxyRunDir + "/usage.sock"); err != nil || info.Mode()&os.ModeSocket == 0 {
+	if info, err := os.Stat(filepath.Join(c.host.proxyRun, "usage.sock")); err != nil || info.Mode()&os.ModeSocket == 0 {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)\n", label)
 		return
 	}
@@ -226,7 +233,7 @@ func (c commands) reportProxyUsage(ctx context.Context, net string) {
 		return
 	}
 	// Invoke only the root-owned installed helper with sudo, not the checkout.
-	cmd := c.command(ctx, "sudo", "-n", "/usr/bin/python3", "-IB", installedDir+"/lib/host-proxy-usage.py", cidr)
+	cmd := c.command(ctx, "sudo", "-n", "/usr/bin/python3", "-IB", filepath.Join(c.host.files.Dir, "lib", "host-proxy-usage.py"), cidr)
 	usage, err := combinedOutput(cmd)
 	if err != nil {
 		fmt.Fprintf(c.stdout, "INFO  proxy connection usage for %s unavailable (%s)\n", label, usage)
@@ -236,15 +243,15 @@ func (c commands) reportProxyUsage(ctx context.Context, net string) {
 }
 
 func (c commands) checkFirewall(ctx context.Context, net string) bool {
-	_, networkErr := os.Stat(installedDir + "/devvm-host-network")
-	_, firewallErr := os.Stat(installedDir + "/host-firewall.sh")
-	readbacks, readbackErr := os.Stat(nftRunDir)
+	_, networkErr := os.Stat(filepath.Join(c.host.files.Dir, "devvm-host-network"))
+	_, firewallErr := os.Stat(filepath.Join(c.host.files.Dir, "host-firewall.sh"))
+	readbacks, readbackErr := os.Stat(c.host.nftRun)
 	if net == legacyBridge && os.IsNotExist(networkErr) && os.IsNotExist(firewallErr) && (os.IsNotExist(readbackErr) || (readbacks != nil && !readbacks.IsDir())) {
 		live, err := output(c.command(ctx, "sudo", "nft", "-s", "list", "table", "inet", "devvm"))
 		return err == nil && normalizeLegacyFirewall(live) == legacyFirewall
 	}
 	for _, family := range []string{"inet", "bridge"} {
-		saved, err := os.ReadFile(nftRunDir + "/" + family)
+		saved, err := os.ReadFile(filepath.Join(c.host.nftRun, family))
 		if err == nil && len(saved) > 0 {
 			cmd := c.command(ctx, "sudo", "nft", "-s", "list", "table", family, "devvm")
 			cmd.Stdout = nil
@@ -258,7 +265,7 @@ func (c commands) checkFirewall(ctx context.Context, net string) bool {
 	}
 	for _, prop := range []string{"ExecStartPost", "ExecReload", "ExecStopPost"} {
 		hooks, err := output(c.command(ctx, "systemctl", "show", "-p", prop, "--value", "nftables.service"))
-		if err != nil || !hasRestoreHook(hooks, networkErr == nil, firewallErr == nil) {
+		if err != nil || !c.host.hasRestoreHook(hooks, networkErr == nil, firewallErr == nil) {
 			fmt.Fprintf(c.stderr, "  nftables.service %s does not restore the devvm firewall; rerun sudo ./install-host.sh\n", prop)
 			return false
 		}
@@ -266,9 +273,9 @@ func (c commands) checkFirewall(ctx context.Context, net string) bool {
 	return true
 }
 
-func hasRestoreHook(hooks string, native, legacy bool) bool {
-	return native && strings.Contains(hooks, "argv[]="+installedDir+"/devvm-host-network firewall --restore ;") ||
-		legacy && strings.Contains(hooks, "argv[]="+installedDir+"/host-firewall.sh --restore ;")
+func (h hostState) hasRestoreHook(hooks string, native, legacy bool) bool {
+	return native && strings.Contains(hooks, "argv[]="+filepath.Join(h.files.Dir, "devvm-host-network")+" firewall --restore ;") ||
+		legacy && strings.Contains(hooks, "argv[]="+filepath.Join(h.files.Dir, "host-firewall.sh")+" --restore ;")
 }
 
 func normalizeLegacyFirewall(table string) string {

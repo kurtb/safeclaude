@@ -23,9 +23,18 @@ const (
 	baseAlias   = "safeclaude-base-ubuntu-24.04-v1"
 	baseDisk    = "10GiB"
 	legacyNet   = "devvmbr0"
-	installed   = "/usr/local/lib/devvm"
 	python      = "/usr/bin/python3"
 )
+
+// HostFiles locates the files install-host.sh manages and the driver trusts.
+type HostFiles struct {
+	Dir   string // runtime directory holding the allowlist parser and egress command
+	Etc   string // machine configuration holding the allowlist extras
+	Owner uint32 // uid that must own the parser before it runs, possibly under sudo
+}
+
+// Installed is where install-host.sh puts those files, owned by root.
+var Installed = HostFiles{Dir: "/usr/local/lib/devvm", Etc: "/etc/devvm", Owner: 0}
 
 var (
 	projectHash   = regexp.MustCompile(`^[0-9a-f]{8}$`)
@@ -35,6 +44,7 @@ var (
 
 type driver struct {
 	cli               incus.Client
+	host              HostFiles
 	name, repo, vmDir string
 	stdin             io.Reader
 	stdout, stderr    io.Writer
@@ -60,7 +70,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if err != nil {
 		return err
 	}
-	d := driver{cli: cli, name: name, repo: args[2], vmDir: args[3],
+	d := driver{cli: cli, host: Installed, name: name, repo: args[2], vmDir: args[3],
 		stdin: stdin, stdout: stdout, stderr: stderr}
 	switch verb {
 	case "ensure":

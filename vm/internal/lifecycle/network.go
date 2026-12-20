@@ -25,19 +25,17 @@ func projectBridge(name string) (string, error) {
 // DNSConfig renders the dnsmasq options that restrict a bridge to the installed
 // allowlist plus this machine's extras. It runs only the root-owned installed
 // parser, under sudo when the extras are not readable by the caller.
-func DNSConfig(ctx context.Context, stderr io.Writer) (string, error) {
-	const (
-		parser     = installed + "/allowlist.py"
-		base       = installed + "/allowlist.conf"
-		extra      = "/etc/devvm/allowlist.local"
-		readAccess = 4 // R_OK
-	)
+func (h HostFiles) DNSConfig(ctx context.Context, stderr io.Writer) (string, error) {
+	const readAccess = 4 // R_OK
+	parser := filepath.Join(h.Dir, "allowlist.py")
+	base := filepath.Join(h.Dir, "allowlist.conf")
+	extra := filepath.Join(h.Etc, "allowlist.local")
 	errUnsafe := errors.New("missing or unsafe installed allowlist files; run sudo ./vm/install-host.sh from a trusted checkout")
 
 	// The parent directory and distribution files are managed by install-host.
 	// Mode covers the file type, so a symlink or a setuid parser is refused too.
 	info, err := os.Lstat(parser)
-	if err != nil || info.Mode() != 0o644 || !ownedByRoot(info) {
+	if err != nil || info.Mode() != 0o644 || !ownedBy(info, h.Owner) {
 		return "", errUnsafe
 	}
 	if list, err := os.Stat(base); err != nil || !list.Mode().IsRegular() {
@@ -68,13 +66,13 @@ func DNSConfig(ctx context.Context, stderr io.Writer) (string, error) {
 	return strings.TrimRight(raw.String(), "\n"), nil
 }
 
-func ownedByRoot(info os.FileInfo) bool {
+func ownedBy(info os.FileInfo, uid uint32) bool {
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && stat.Uid == 0
+	return ok && stat.Uid == uid
 }
 
 func (d driver) rawDNS(ctx context.Context) (string, error) {
-	return DNSConfig(ctx, d.stderr)
+	return d.host.DNSConfig(ctx, d.stderr)
 }
 
 func (d driver) checkDNSMasq(ctx context.Context) error {
@@ -188,7 +186,7 @@ func (d driver) checkProjectDevices(ctx context.Context, net string) (string, er
 }
 
 func (d driver) applyEgress(ctx context.Context) error {
-	const egress = installed + "/devvm-host-network"
+	egress := filepath.Join(d.host.Dir, "devvm-host-network")
 	const executeAccess = 1 // X_OK
 	if syscall.Access(egress, executeAccess) != nil {
 		return errors.New("host egress not installed; from a trusted safeclaude checkout run sudo ./vm/install-host.sh")

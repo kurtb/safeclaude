@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 type commands struct {
 	cli            incus.Client // zero value: incus on PATH
+	host           hostState
 	name, vmDir    string
 	stdin          *os.File
 	stdout, stderr io.Writer
@@ -38,7 +40,7 @@ func Run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	if !instanceName.MatchString(args[1]) {
 		return errors.New("invalid devvm instance name")
 	}
-	c := commands{name: args[1], vmDir: args[3], stdin: stdin, stdout: stdout, stderr: stderr}
+	c := commands{host: installedHost, name: args[1], vmDir: args[3], stdin: stdin, stdout: stdout, stderr: stderr}
 	switch args[0] {
 	case "ssh-config":
 		return c.sshConfig(ctx, args[4:])
@@ -107,7 +109,7 @@ func (c commands) stageGuestHelper(ctx context.Context, stdout io.Writer, stage 
 	}()
 	binary := dir + "/devvm-guest"
 	// Only copy the host-installed distribution binary, not checkout files or stdin.
-	push := c.incus(ctx, "file", "push", "--mode", "0700", "--uid", "0", "--gid", "0", "--", installedDir+"/devvm-guest", c.name+binary)
+	push := c.incus(ctx, "file", "push", "--mode", "0700", "--uid", "0", "--gid", "0", "--", filepath.Join(c.host.files.Dir, "devvm-guest"), c.name+binary)
 	push.Stdin, push.Stdout = nil, io.Discard
 	if err := push.Run(); err != nil {
 		return fmt.Errorf("stage installed devvm-guest; reinstall SafeClaude if the host binary is missing: %w", err)

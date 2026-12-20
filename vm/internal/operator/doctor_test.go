@@ -166,7 +166,7 @@ func TestRestoreHook(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hooks := "{ argv[]=/usr/local/lib/devvm/" + tt.command + " ; ignore_errors=no }"
-			if got := hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
+			if got := installedHost.hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
 				t.Errorf("hasRestoreHook = %v, want %v", got, tt.want)
 			}
 		})
