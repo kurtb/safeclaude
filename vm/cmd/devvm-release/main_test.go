@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -25,8 +26,24 @@ var (
 	archiveDigest = strings.Repeat("b", 64)
 )
 
+func TestInstallerMain(t *testing.T) {
+	// Exercise the process exit boundary with invalid input only.
+	if os.Getenv("TEST_RELEASE_MAIN") == "1" {
+		os.Args = []string{"devvm-release"}
+		main()
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInstallerMain$")
+	cmd.Env = append(os.Environ(), "TEST_RELEASE_MAIN=1")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || string(out) != "invalid SafeClaude release installer arguments\n" {
+		t.Fatalf("invalid invocation: %v, output %q", err, out)
+	}
+}
+
 func TestRunRejectsInvalidArguments(t *testing.T) {
-	// Every case must fail validation: a valid one would install a release.
+	r := newReleaseRig(t)
+	i := r.installer(t)
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -57,9 +74,9 @@ func TestRunRejectsInvalidArguments(t *testing.T) {
 		{"apply after the release", []string{testTag, testDigest, "__apply"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			err := run(tt.args)
+			err := i.install(tt.args)
 			if err == nil || err.Error() != "invalid SafeClaude release installer arguments" {
-				t.Errorf("run(%q) = %v, want the argument error", tt.args, err)
+				t.Errorf("install(%q) = %v, want the argument error", tt.args, err)
 			}
 		})
 	}
@@ -156,46 +173,83 @@ PATH=/usr/bin:/bin
 } >"$STUB_GH_CALL"
 env >"$STUB_GH_ENV"
 ls >"$STUB_GH_FILES"
-echo "gh: attestation rejected" >&2
+if [ "$STUB_GH_STATUS" != 0 ]; then echo "gh: attestation rejected" >&2; fi
 exit "$STUB_GH_STATUS"
 `
 
 // releaseRig is a stub curl and gh, and the assets a release publishes.
 type releaseRig struct {
-	assets, log, ghCall, ghEnv, ghFiles string
+	bin, assets, log, ghCall, ghEnv, ghFiles string
 }
 
 func newReleaseRig(t *testing.T) *releaseRig {
 	t.Helper()
 	root := t.TempDir()
 	r := &releaseRig{
+		bin:     filepath.Join(root, "bin"),
 		assets:  filepath.Join(root, "assets"),
 		log:     filepath.Join(root, "curl.log"),
 		ghCall:  filepath.Join(root, "gh.call"),
 		ghEnv:   filepath.Join(root, "gh.env"),
 		ghFiles: filepath.Join(root, "gh.files"),
 	}
-	bin := filepath.Join(root, "bin")
-	for _, dir := range []string{bin, r.assets} {
+	for _, dir := range []string{r.bin, r.assets} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for name, script := range map[string]string{"curl": curlStub, "gh": ghStub} {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(r.bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// Only the stubs are on PATH: no real curl, gh or sudo can run.
-	t.Setenv("PATH", bin)
+	t.Setenv("PATH", r.bin)
 	t.Setenv("STUB_ASSETS", r.assets)
 	t.Setenv("STUB_LOG", r.log)
 	t.Setenv("STUB_GH_CALL", r.ghCall)
 	t.Setenv("STUB_GH_ENV", r.ghEnv)
 	t.Setenv("STUB_GH_FILES", r.ghFiles)
-	// The verifier always fails, so no test reaches the host installer.
+	// Only tests using private install paths opt into successful verification.
 	t.Setenv("STUB_GH_STATUS", "1")
 	return r
+}
+
+func (r *releaseRig) installer(t *testing.T) installer {
+	t.Helper()
+	i := hostInstaller()
+	i.rootUID = os.Geteuid()
+	i.path = r.bin
+	i.lockPath = filepath.Join(t.TempDir(), "install.lock")
+	i.stageDir = t.TempDir()
+	i.downloadDir = t.TempDir()
+	return i
+}
+
+func (r *releaseRig) publishRelease(t *testing.T) string {
+	t.Helper()
+	digest, err := checksum(strings.NewReader(archiveData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.publish(t, archive, archiveData)
+	r.publish(t, archive+".sha256", digest+"  "+archive+"\n")
+	r.publish(t, provenance, "{}")
+	return digest
+}
+
+func (r *releaseRig) stub(t *testing.T, name, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(r.bin, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertEmpty(t *testing.T, dir string) {
+	t.Helper()
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Errorf("expected empty directory %s, got %v, %v", dir, files, err)
+	}
 }
 
 // publish adds a release asset.
@@ -306,6 +360,11 @@ func TestSudoCommand(t *testing.T) {
 }
 
 func TestRootBridgeUsesSystemPath(t *testing.T) {
+	i := hostInstaller()
+	if i.rootUID != 0 || i.path != systemPath || i.lockPath != "/run/devvm-release-install.lock" ||
+		i.stageDir != "/var/lib" || i.downloadDir != "/tmp" {
+		t.Fatal("unexpected release installer privileges or paths")
+	}
 	// Root must not resolve mktemp, head or sha256sum through the caller's PATH.
 	if !strings.Contains(rootBridge, "\nexport PATH="+systemPath+"\n") {
 		t.Error("the root bridge does not set the system PATH")
@@ -315,16 +374,6 @@ func TestRootBridgeUsesSystemPath(t *testing.T) {
 			t.Errorf("system PATH entry %q is not absolute", dir)
 		}
 	}
-}
-
-// installWorkDirs returns the download directories now present.
-func installWorkDirs(t *testing.T) []string {
-	t.Helper()
-	dirs, err := filepath.Glob("/tmp/devvm-release-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dirs
 }
 
 func TestInstallReleaseStopsBeforeApplying(t *testing.T) {
@@ -385,8 +434,8 @@ func TestInstallReleaseStopsBeforeApplying(t *testing.T) {
 			for name, data := range tt.assets {
 				r.publish(t, name, data)
 			}
-			before := installWorkDirs(t)
-			err := installRelease(testTag, testCommit, testDigest)
+			i := r.installer(t)
+			err := i.installRelease(testTag, testCommit, testDigest)
 			if err == nil || err.Error() != tt.wantErr {
 				t.Fatalf("installRelease error = %v, want %q", err, tt.wantErr)
 			}
@@ -397,22 +446,15 @@ func TestInstallReleaseStopsBeforeApplying(t *testing.T) {
 			if got := lines(t, r.ghCall) != nil; got != tt.verified {
 				t.Errorf("provenance verifier ran = %t, want %t", got, tt.verified)
 			}
-			if after := installWorkDirs(t); !slices.Equal(after, before) {
-				t.Errorf("download directories = %q, want %q: the failed install left one behind", after, before)
-			}
+			assertEmpty(t, i.downloadDir)
+			assertEmpty(t, filepath.Dir(i.lockPath))
 		})
 	}
 }
 
 func TestInstallReleaseVerifiesProvenance(t *testing.T) {
-	digest, err := checksum(strings.NewReader(archiveData))
-	if err != nil {
-		t.Fatal(err)
-	}
 	r := newReleaseRig(t)
-	r.publish(t, archive, archiveData)
-	r.publish(t, archive+".sha256", digest+"  "+archive+"\n")
-	r.publish(t, provenance, "{}")
+	r.publishRelease(t)
 	// A token would let gh trust an attacker-chosen host or account.
 	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
 		t.Setenv(key, "dummy-token")
@@ -421,7 +463,8 @@ func TestInstallReleaseVerifiesProvenance(t *testing.T) {
 	t.Setenv("GH_PROMPT_DISABLED", "")
 	t.Setenv("DEVVM_TEST_KEPT", "kept")
 
-	if err := installRelease(testTag, testCommit, testDigest); err == nil {
+	i := r.installer(t)
+	if err := i.installRelease(testTag, testCommit, testDigest); err == nil {
 		t.Fatal("installRelease = nil with a failing verifier")
 	}
 	call := lines(t, r.ghCall)
@@ -439,7 +482,7 @@ func TestInstallReleaseVerifiesProvenance(t *testing.T) {
 		t.Errorf("verifier arguments = %q, want %q", args, want)
 	}
 	// The relative archive and bundle names resolve in the download directory.
-	if !strings.HasPrefix(work, "/tmp/devvm-release-") {
+	if !strings.HasPrefix(work, filepath.Join(i.downloadDir, "devvm-release-")) {
 		t.Errorf("verifier ran in %q, want the download directory", work)
 	}
 	if got, want := lines(t, r.ghFiles), []string{archive, archive + ".sha256", provenance}; !slices.Equal(got, want) {
@@ -476,7 +519,134 @@ func TestInstallReleaseVerifiesProvenance(t *testing.T) {
 	}
 }
 
+func TestDownloadFileFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name, failure string
+	}{
+		{"work directory", "create release download directory"},
+		{"missing archive", "open release archive"},
+		{"unreadable archive", "hash release archive"},
+		{"non-seekable archive", "rewind release archive"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newReleaseRig(t)
+			i := r.installer(t)
+			r.publishRelease(t)
+			t.Setenv("STUB_GH_STATUS", "0")
+			downloadDir := i.downloadDir
+			if tt.name == "work directory" {
+				i.downloadDir = filepath.Join(downloadDir, "missing")
+			}
+			i.openFile = func(path string, flags int, mode os.FileMode) (*os.File, error) {
+				if filepath.Base(path) != archive {
+					t.Fatalf("unexpected open: %s", path)
+				}
+				switch tt.name {
+				case "missing archive":
+					return nil, os.ErrNotExist
+				case "unreadable archive":
+					return os.Open(filepath.Dir(path))
+				default:
+					reader, writer, err := os.Pipe()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := writer.WriteString(archiveData); err != nil {
+						t.Fatal(err)
+					}
+					if err := writer.Close(); err != nil {
+						t.Fatal(err)
+					}
+					return reader, nil
+				}
+			}
+			err := i.installRelease(testTag, testCommit, testDigest)
+			if err == nil || !strings.Contains(err.Error(), tt.failure) {
+				t.Fatalf("installRelease = %v, want %q", err, tt.failure)
+			}
+			if verified := lines(t, r.ghCall) != nil; verified != (tt.name == "non-seekable archive") {
+				t.Errorf("provenance verifier ran = %t", verified)
+			}
+			assertEmpty(t, downloadDir)
+		})
+	}
+}
+
+func TestRunRelease(t *testing.T) {
+	for _, tt := range []struct {
+		name, ghStatus, sudoStatus string
+		wantCode                   int
+		wantStderr                 string
+	}{
+		{"verified", "0", "0", 0, ""},
+		{"wrapped verifier status", "7", "0", 7, "gh: attestation rejected\nSafeClaude v1.2.3 archive provenance verification failed (no host changes were made): exit status 7\n"},
+		{"bare sudo status", "0", "21", 21, "sudo: refused\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newReleaseRig(t)
+			i := r.installer(t)
+			i.rootUID = os.Geteuid() + 1
+			digest := r.publishRelease(t)
+			t.Setenv("STUB_GH_STATUS", tt.ghStatus)
+			t.Setenv("STUB_SUDO_STATUS", tt.sudoStatus)
+			t.Setenv("STUB_DIGEST", digest)
+			r.stub(t, "sudo", `
+test "$8" = __apply
+test "$9" = v1.2.3
+test "${10}" = "$STUB_DIGEST"
+/usr/bin/head -c "$6" > "$STUB_ASSETS/verifier"
+/usr/bin/cat > "$STUB_ASSETS/stream"
+if [ "$STUB_SUDO_STATUS" != 0 ]; then echo "sudo: refused" >&2; fi
+exit "$STUB_SUDO_STATUS"
+`)
+			stderr, err := os.CreateTemp(t.TempDir(), "stderr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := os.Stderr
+			os.Stderr = stderr
+			code := i.run([]string{testTag, testCommit, testDigest})
+			os.Stderr = old
+			if err := stderr.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(stderr.Name())
+			if err != nil || code != tt.wantCode || string(got) != tt.wantStderr {
+				t.Fatalf("run = %d, stderr = %q (%v), want %d and %q", code, got, err, tt.wantCode, tt.wantStderr)
+			}
+			assertEmpty(t, i.downloadDir)
+			stream, err := os.ReadFile(filepath.Join(r.assets, "stream"))
+			if tt.ghStatus != "0" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("sudo received unverified archive")
+				}
+				return
+			}
+			if err != nil || string(stream) != archiveData {
+				t.Fatalf("archive after verifier prefix = %q (%v)", stream, err)
+			}
+			prefix, err := os.ReadFile(filepath.Join(r.assets, "verifier"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			self, err := os.ReadFile("/proc/self/exe")
+			if err != nil || !bytes.Equal(prefix, self) {
+				t.Fatalf("verifier prefix differs from running executable: %v", err)
+			}
+		})
+	}
+}
+
 func TestClean(t *testing.T) {
+	t.Run("cleanup failure preserves the install error", func(t *testing.T) {
+		want := errors.New("install failed")
+		err := want
+		clean(&err, filepath.Join(t.TempDir(), "invalid\x00path"))
+		var pathErr *os.PathError
+		if !errors.Is(err, want) || !errors.As(err, &pathErr) {
+			t.Fatalf("clean = %v, want install and cleanup errors", err)
+		}
+	})
 	t.Run("removes the directory and keeps the error", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "work")
 		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {

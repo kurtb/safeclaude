@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -31,33 +32,64 @@ var (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	os.Exit(Run(os.Args[1:]))
+}
+
+// Run verifies and installs a release. Args excludes the program name.
+func Run(args []string) int {
+	return hostInstaller().run(args)
+}
+
+// Only hostInstaller supplies the privilege boundary and host paths. None
+// of these settings come from the caller's environment or release assets.
+type installer struct {
+	rootUID                               int
+	path, lockPath, stageDir, downloadDir string
+	openFile                              func(string, int, os.FileMode) (*os.File, error)
+	flock                                 func(int, int) error
+}
+
+func hostInstaller() installer {
+	return installer{
+		rootUID:     0,
+		path:        systemPath,
+		lockPath:    "/run/devvm-release-install.lock",
+		stageDir:    "/var/lib",
+		downloadDir: "/tmp",
+		openFile:    os.OpenFile,
+		flock:       syscall.Flock,
+	}
+}
+
+func (i installer) run(args []string) int {
+	if err := i.install(args); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
 			// A bare child exit already printed its own diagnostics.
 			if err != error(exit) {
 				fmt.Fprintln(os.Stderr, err)
 			}
-			os.Exit(exit.ExitCode())
+			return exit.ExitCode()
 		}
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
-func run(args []string) error {
+func (i installer) install(args []string) error {
 	switch {
 	case len(args) == 3 && args[0] == "__apply" && tagPattern.MatchString(args[1]) && digestPattern.MatchString(args[2]):
-		return apply(args[1], args[2], os.Stdin)
+		return i.apply(args[1], args[2], os.Stdin)
 	case len(args) == 3 && tagPattern.MatchString(args[0]) && commitPattern.MatchString(args[1]) && digestPattern.MatchString(args[2]):
-		return installRelease(args[0], args[1], args[2])
+		return i.installRelease(args[0], args[1], args[2])
 	default:
 		return errors.New("invalid SafeClaude release installer arguments")
 	}
 }
 
-func installRelease(tag, commit, verifierDigest string) (err error) {
-	work, err := os.MkdirTemp("/tmp", "devvm-release-")
+func (i installer) installRelease(tag, commit, verifierDigest string) (err error) {
+	work, err := os.MkdirTemp(i.downloadDir, "devvm-release-")
 	if err != nil {
 		return fmt.Errorf("create release download directory: %w", err)
 	}
@@ -68,7 +100,7 @@ func installRelease(tag, commit, verifierDigest string) (err error) {
 			return err
 		}
 	}
-	file, err := os.Open(filepath.Join(work, archive))
+	file, err := i.openFile(filepath.Join(work, archive), os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("open release archive: %w", err)
 	}
@@ -101,10 +133,10 @@ func installRelease(tag, commit, verifierDigest string) (err error) {
 	}
 	fmt.Printf("Verified the %s archive checksum and build provenance. Installing host packages, devvm and systemd firewall services.\n", tag)
 	fmt.Println("The host installer configures the signed Zabbly stable APT source for Incus if needed.")
-	if os.Geteuid() == 0 {
-		err = apply(tag, got, file)
+	if os.Geteuid() == i.rootUID {
+		err = i.apply(tag, got, file)
 	} else {
-		err = applyWithSudo(tag, got, verifierDigest, file)
+		err = i.applyWithSudo(tag, got, verifierDigest, file)
 	}
 	if err != nil {
 		return err

@@ -28,8 +28,8 @@ chmod 0700 verifier
 ./verifier "${@:3}"
 `
 
-func applyWithSudo(tag, archiveDigest, verifierDigest string, archiveFile io.Reader) (err error) {
-	self, err := os.Open("/proc/self/exe")
+func (i installer) applyWithSudo(tag, archiveDigest, verifierDigest string, archiveFile io.Reader) (err error) {
+	self, err := i.openFile("/proc/self/exe", os.O_RDONLY, 0)
 	if err != nil {
 		return fmt.Errorf("open running release verifier: %w", err)
 	}
@@ -51,20 +51,20 @@ func sudoCommand(self io.Reader, size int64, archiveFile io.Reader, verifierDige
 	return cmd
 }
 
-func apply(tag, digest string, input io.Reader) (err error) {
-	if os.Geteuid() != 0 {
+func (i installer) apply(tag, digest string, input io.Reader) (err error) {
+	if os.Geteuid() != i.rootUID {
 		return errors.New("applying a release requires root")
 	}
-	if err := os.Setenv("PATH", systemPath); err != nil {
+	if err := os.Setenv("PATH", i.path); err != nil {
 		return fmt.Errorf("set system path: %w", err)
 	}
-	lock, err := os.OpenFile("/run/devvm-release-install.lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := i.openFile(i.lockPath, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return fmt.Errorf("open release install lock: %w", err)
 	}
 	defer closeFile(&err, lock)
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		err := i.flock(int(lock.Fd()), syscall.LOCK_EX)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
@@ -91,12 +91,12 @@ func apply(tag, digest string, input io.Reader) (err error) {
 		}
 	}
 
-	stage, err := os.MkdirTemp("/var/lib", "devvm-install.")
+	stage, err := os.MkdirTemp(i.stageDir, "devvm-install.")
 	if err != nil {
 		return fmt.Errorf("create root release staging directory: %w", err)
 	}
 	defer clean(&err, stage)
-	file, err := os.OpenFile(filepath.Join(stage, archive), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := i.openFile(filepath.Join(stage, archive), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("create staged release archive: %w", err)
 	}
@@ -117,6 +117,15 @@ func apply(tag, digest string, input io.Reader) (err error) {
 			return err
 		}
 	}
+	return rememberVersion(lock, tag)
+}
+
+type versionFile interface {
+	io.WriterAt
+	Truncate(int64) error
+}
+
+func rememberVersion(lock versionFile, tag string) error {
 	if _, err := lock.WriteAt([]byte(tag+"\n"), 0); err != nil {
 		return fmt.Errorf("remember installed release version: %w", err)
 	}
