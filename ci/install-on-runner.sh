@@ -167,6 +167,13 @@ LAUNCHER
   done
   install_release
   check_cli_binary "upgrade from the legacy layout"
-  sudo ./devvm/install-host.sh --skip-packages
-  check_cli_binary "release reinstall"
+  # Keep the runner's Python dependencies intact while making the previous
+  # installer's python3-apt preflight unusable for the current release.
+  sudo unshare --mount --propagation private bash -eu <<'REINSTALL'
+mount --bind /usr/bin/false /usr/bin/python3
+if /usr/bin/python3 -IB -c 'import apt'; then exit 1; fi
+./devvm/install-host.sh --check
+./devvm/install-host.sh --skip-packages
+REINSTALL
+  check_cli_binary "release reinstall without Python"
 fi
