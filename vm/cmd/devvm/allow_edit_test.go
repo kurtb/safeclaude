@@ -611,3 +611,30 @@ func TestUpdateAllowlistRefusesInvalidHost(t *testing.T) {
 		}
 	}
 }
+
+func TestUnterminated(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		name, contents string
+		want           bool
+	}{
+		{"empty", "", false},
+		{"ends in a newline", "old.example\n", false},
+		{"last entry has no newline", "one.example\ntwo.example", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "allowlist.local")
+			writeFile(t, file, tt.contents, 0o644)
+			if got := unterminated(file); got != tt.want {
+				t.Errorf("unterminated(%q) = %t, want %t", tt.contents, got, tt.want)
+			}
+		})
+	}
+	if unterminated(filepath.Join(dir, "missing")) {
+		t.Error("a list that does not exist yet needs no separator")
+	}
+	// A directory fails to read for every user, like a root-only list does for the operator.
+	if !unterminated(dir) {
+		t.Error("a list that cannot be read must get a separator: its last entry may lack a newline")
+	}
+}

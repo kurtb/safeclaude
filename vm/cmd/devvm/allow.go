@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -95,10 +96,15 @@ func updateAllowlist(file, host string, remove bool) int {
 	return commandStatus(sudo("chmod", "0644", file).Run(), "sudo")
 }
 
-// unterminated reports whether file has content that does not end in a newline.
+// unterminated reports whether file may hold content that does not end in a
+// newline. A list only root can read counts: the parser skips a blank line,
+// but a joined entry would allow a name nobody asked for.
 func unterminated(file string) bool {
 	data, err := os.ReadFile(file)
-	return err == nil && len(data) > 0 && data[len(data)-1] != '\n'
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return len(data) > 0 && data[len(data)-1] != '\n'
 }
 
 func allow(args []string, refresh func() int) int {
