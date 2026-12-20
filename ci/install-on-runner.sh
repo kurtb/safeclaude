@@ -36,6 +36,10 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
 test ! -e devvm/drivers
+diff -u <(printf '%s\n' linux-amd64/devvm linux-arm64/devvm) <(find devvm/bin ! -type d -printf '%P\n' | LC_ALL=C sort)
+for arch in amd64 arm64; do
+  cmp "devvm/bin/linux-$arch/devvm" "devvm-release-linux-$arch"
+done
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
@@ -48,7 +52,8 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   ./devvm/install-host.sh --skip-packages 2>"$work/error" || status=$?
   [[ $status == 1 ]]
   grep -Fq 'run as root: sudo ./devvm/install-host.sh' "$work/error"
-  DEVVM_GUEST_BINARY="$bundle/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
+  cp "$bundle/devvm" "$work/devvm-guest"
+  DEVVM_GUEST_BINARY="$work/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
 fi
 
 # python-apt needs a URI with a site to check the package origin.
@@ -80,7 +85,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
     for name in devvm devvm-host-network devvm-guest; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
-      cmp "$bundle/$name" "$installed/$name"
+      cmp "$bundle/devvm" "$installed/$name"
     done
     for name in guest-{setup,tools,cloud-tools,personal}.sh gh-auth-setup; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
@@ -89,7 +94,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     for name in host-egress.sh host-firewall.sh; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       test ! -L "$installed/$name"
-      cmp "$bundle/devvm-host-network" "$installed/$name"
+      cmp "$bundle/devvm" "$installed/$name"
     done
     systemctl show -p ExecStart --value devvm-firewall.service |
       grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
@@ -97,7 +102,12 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       systemctl show -p "$name" --value nftables.service |
         grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
     done
+    test ! -e "$installed/allowlist.py"
     test ! -e "$installed/devvm-list"
+    for name in clean stats host-vscode-settings host-proxy-usage; do
+      test ! -e "$installed/lib/$name.py"
+      test ! -e "devvm/lib/$name.py"
+    done
     for name in linux-incus incus-editor darwin-lima windows-wsl2; do
       test ! -e "$installed/drivers/$name.sh"
     done
@@ -126,7 +136,7 @@ LAUNCHER
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}
   # Inert stand-ins: upgrade must remove the drivers/list and replace both hooks.
   sudo install -d -m 0755 "$installed/drivers"
-  for name in drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh devvm-list host-egress.sh host-firewall.sh; do
+  for name in drivers/{linux-incus,incus-editor,darwin-lima,windows-wsl2}.sh devvm-list host-egress.sh host-firewall.sh lib/{clean,stats,host-vscode-settings}.py; do
     sudo install -m 0755 /usr/bin/false "$installed/$name"
   done
   install_release

@@ -7,21 +7,16 @@ filesystem mounted into the guest).
 
 ## Runtime and test design
 
-**Today:** One CLI does not mean one executable. The [packager](../ci/package-vm.sh)
-builds three runtime binaries per Linux architecture and a separate release verifier.
+The [packager](../ci/package-vm.sh) builds one Go executable per Linux
+architecture. The verifier asset and installed command names use the same
+bytes. The bootstrap authenticates the download before executing it.
 
 | Component | Where it runs and what it does |
 |---|---|
-| `devvm` | Host CLI and Incus lifecycle. Installing on the host requires root (e.g. via sudo). Some operations, including `clean` and `stats`, still call Python. |
+| `devvm` | Host CLI, Incus lifecycle and local project inventory. Installing on the host requires root (e.g. via sudo). |
 | `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
 | `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
 | `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
-
-**Proposed:** Build one Go `devvm` executable per supported architecture for
-first-party runtime commands. Preserve command names, flags, output, exit status,
-existing VM identities and upgrades. Keep external dependencies such as Incus
-and HAProxy; the binary is not a substitute for their services or configuration.
-Keep the verified bootstrap independent of any previously installed runtime.
 
 Sharing code does not share authority:
 
@@ -39,11 +34,9 @@ Sharing code does not share authority:
 | Does the installed command work on a real host and guest? | Prefer Bash. Run the CLI on a disposable host and use `incus exec` for guest assertions, such as checking the login identity. Check both allowed and denied traffic against real enforcement. |
 | Is a release safe to publish? | Keep simple build and verification recipes in Bash. Use Go for substantial decisions such as parsing scan results. Test that an invalid result blocks publication, not the order of shell commands. |
 
-The target is **100% Go statement coverage of runtime code by unit tests**.
+Both native installer jobs require **100% Go statement coverage of runtime code by unit tests**.
 From `vm/`, run `CGO_ENABLED=0 go run ./test/coverage` to list uncovered
-blocks and check the exact target. Both native installer jobs use
-`-want-uncovered` for the current gap. If coverage improves, CI requires
-lowering that count in the same PR. Any increase fails the check.
+blocks. A single uncovered statement fails the check.
 The report counts each statement once across the commands and their
 first-party dependencies, including packages without tests. The
 [exclusion list](test/coverage/main.go) names the three standalone CI
@@ -58,9 +51,7 @@ for proving parity, not a claim that every case is covered today. Paths are
 relative to `vm/` except for repository-level `ci/`. “Operator” means a trusted
 host user with Incus access, not an untrusted guest.
 
-**Known gaps:** Go statement coverage does not measure the Python implementations
-of `clean` and `stats` or prove that two live projects are isolated. Run the
-Python regressions and the separate two-VM check for those outcomes.
+Run the separate two-VM check to verify isolation between live projects.
 
 | Entry point | Caller and inputs | Outcome to preserve and test owner |
 |---|---|---|
@@ -68,22 +59,22 @@ Python regressions and the separate two-VM check for those outcomes.
 | No command, `up`, `shell` | Operator; directory or `--name`, Git origin, terminal | Same VM identity, sanitized clone URL, shell without implicit start, terminal handoff: `internal/lifecycle`, `ci/test-devvm-cli.sh` |
 | `stop`, `rm`, `snapshot`, `restore` | Operator; project and snapshot label where applicable | Correct target, status and restored disk state: `internal/lifecycle`, `test/incus-integration.sh` |
 | `upgrade`, `rebuild-image` | Operator; existing VM or private image, guest payload | Repeatable setup, clean image and distinct clones: `internal/lifecycle`, `test/incus-integration.sh` |
-| `list`, `stats`, `clean` | Operator; Incus inventory, optional `clean --yes` | VM filtering, resource totals and preview before deletion: `ci/test-devvm-list.sh`, `test/{stats,clean}-test.py` |
+| `list`, `stats`, `clean` | Operator; Incus inventory, optional `clean --yes` | VM filtering, resource totals and preview before deletion: `cmd/devvm`, `internal/inventory`, `test/incus-integration.sh` |
 | `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
 | `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
 | `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
 | `install.sh`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject bad provenance before mutation; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
-| `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `cmd/devvm-guest`, `test/incus-integration.sh` |
+| `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `internal/guest`, `test/incus-integration.sh` |
 | Guest `editor-setup`, `doctor`, `check-login-tools` | Guest root for editor setup and staged diagnostics; public key and domains. Login checks run as dev | Local SSH transport, DNS/TLS errors and tool visibility: `internal/guestdoctor`, `test/editor-test.sh`, `test/guest-tools-live.sh` |
-| Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `cmd/devvm-guest`, `test/guest-tools-live.sh` |
-| Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `cmd/devvm-guest` |
+| Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `internal/guest`, `test/guest-tools-live.sh` |
+| Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `internal/guest` |
 
 **Shell exceptions:** A stock host must authenticate the verifier before
 running it; preserve the [bootstrap and sudo handoff](../README.md#install).
 Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable
-and the generated [guest adapters](cmd/devvm-guest/aliases.go) usable by explicit
+and the generated [guest adapters](internal/guest/aliases.go) usable by explicit
 interpreter callers. Check forwarding and status in `ci/test-devvm-cli.sh` and
-`cmd/devvm-guest`. Adapters must not duplicate product logic.
+`internal/guest`. Adapters must not duplicate product logic.
 
 Keep CLI parity and live checks independent of the harness language. Before
 retiring any check, show that its replacement catches the same failures,
@@ -339,17 +330,17 @@ downloads is on `allowlist.conf`, which also carries the two hosts mise itself
 needs (`mise-versions.jdx.dev`, `tuf-repo-cdn.sigstore.dev`).
 The [personal setup guide](PERSONAL.md) covers optional dotfiles, gstack and guest-local authentication.
 
-The Go guest entry point in `cmd/devvm-guest` builds a standalone Linux binary.
+The unified executable enters guest mode when installed as `devvm-guest`.
 It recognizes the five legacy names by executable basename. Guest setup installs
 only the helper and its `gh-auth-setup` symlink, not a host login. The release
 and host runtime retain standalone shell adapters for explicit interpreter
-calls. After changing the Go alias table, run `go generate ./cmd/devvm-guest`
+calls. After changing the Go alias table, run `go generate ./internal/guest`
 from `vm/` and commit the updated adapters.
 To run the offline personal and login parity tests against it, run from `vm/`:
 
 ```sh
 scratch=$(mktemp -d)
-CGO_ENABLED=0 go build -o "$scratch/devvm-guest" ./cmd/devvm-guest
+CGO_ENABLED=0 go build -o "$scratch/devvm-guest" ./cmd/devvm
 DEVVM_GUEST_BINARY="$scratch/devvm-guest" python3 -B test/guest-personal-test.py
 rm -r "$scratch"
 ```

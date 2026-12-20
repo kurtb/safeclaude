@@ -32,6 +32,12 @@ if [[ $mode == container ]]; then
   devvm allow --refresh
   incus init images:ubuntu/24.04/cloud "$name" --network devvmbr0 -c boot.autostart=false
 fi
+assert_guest_binary() {
+  local host guest
+  host=$(sha256sum /usr/local/lib/devvm/devvm)
+  guest=$(incus exec "$name" -T -- sha256sum /usr/local/bin/devvm-guest)
+  [[ ${host%% *} == "${guest%% *}" ]]
+}
 devvm up </dev/null
 case "$mode" in
   vm) type=virtual-machine ;;
@@ -85,11 +91,13 @@ if [[ $mode == vm ]]; then
   }
   incus exec "$name" -- test ! -e /usr/local/bin/devvm-guest
   devvm upgrade
+  assert_guest_binary
   assert_setup_clean "$name"
   incus exec "$name" -- test -x /usr/local/bin/devvm-guest
   incus exec "$name" -- test -x /usr/local/bin/gh-auth-setup
   [[ $(incus exec "$name" -T -- readlink /usr/local/bin/gh-auth-setup) == /usr/local/bin/devvm-guest ]]
   devvm upgrade
+  assert_guest_binary
   assert_setup_clean "$name"
   incus exec "$name" -T -- bash -se <<'GUEST'
 # The bridge can cache answers, but a guest must not reuse a cached alias.

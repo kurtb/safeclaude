@@ -16,16 +16,18 @@ git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-      go build -trimpath -buildvcs=false -mod=readonly -o "bin/linux-$arch/" \
-        ./cmd/devvm ./cmd/devvm-host-network ./cmd/devvm-guest
-    GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
       go build -trimpath -buildvcs=false -mod=readonly -ldflags="-s -w" \
-        -o "$dest/devvm-release-linux-$arch" ./cmd/devvm-release
+        -o "bin/linux-$arch/devvm" ./cmd/devvm
+    cp "bin/linux-$arch/devvm" "$dest/devvm-release-linux-$arch"
   done
 )
 mtime=$(git -C "$repo" show -s --format=%ct "$commit")
 tar --sort=name --mtime="@$mtime" --owner=0 --group=0 --numeric-owner \
   -C "$stage" -czf "$dest/devvm.tar.gz" devvm
+# Check the actual archive and both public verifier downloads before signing.
+for arch in amd64 arm64; do
+  tar -xOzf "$dest/devvm.tar.gz" "devvm/bin/linux-$arch/devvm" | cmp - "$dest/devvm-release-linux-$arch"
+done
 cp "$stage/devvm/install.sh" "$dest/install.sh"
 chmod 0755 "$dest/install.sh"
 (cd "$dest" && sha256sum devvm.tar.gz > devvm.tar.gz.sha256)

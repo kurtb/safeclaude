@@ -32,7 +32,7 @@ for name in devvm-host-network host-firewall.sh host-egress.sh; do
   mv -fT "$candidate" "$DEST/$name"
 done
 trap - EXIT
-install -o root -g root -m 0644 "$SRC/allowlist.py" "$DEST/allowlist.py"
+rm -f "$DEST/allowlist.py"
 install -o root -g root -m 0644 "$SRC/allowlist.conf"       "$DEST/allowlist.conf"
 install -o root -g root -m 0644 "$SRC/proxy/haproxy.cfg"    "$DEST/haproxy.cfg"
 install -o root -g root -m 0644 "$SRC/proxy/bogons.lst"     "$DEST/bogons.lst"

@@ -12,10 +12,7 @@ command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run t
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 "/usr/bin/python3" -B "$vm/test/install-host-test.py"
-python3 -B "$vm/test/clean-test.py"
-python3 -B "$vm/test/stats-test.py"
-python3 -B "$vm/test/host-proxy-usage-test.py"
-GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/guestdoctor ./internal/operator
+GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/hostnet ./internal/guestdoctor ./internal/operator ./internal/inventory
 "$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '
@@ -36,15 +33,16 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
 fi
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
-cp -R "$vm"/{lib,host} "$runtime/"
+cp -R "$vm/host" "$runtime/"
 (
   cd "$vm"
   export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
   go test -c -mod=readonly -o "$runtime/operator.test" ./internal/operator
-  go build -mod=readonly -o "$runtime/" ./cmd/...
+  go build -mod=readonly -o "$runtime/devvm" ./cmd/devvm
+  cp "$runtime/devvm" "$runtime/devvm-guest"
 )
 bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
-sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'
+sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" <<'ISOLATED'
 vm=$1 cli=$2
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -55,16 +53,16 @@ for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
 network=/usr/local/lib/devvm/devvm-host-network
-install -m 0755 "$3" "$network"
+install -m 0755 "$cli" "$network"
 for alias in host-egress.sh host-firewall.sh; do
-  install -m 0755 "$3" "/usr/local/lib/devvm/$alias"
+  install -m 0755 "$cli" "/usr/local/lib/devvm/$alias"
 done
-install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
+install -m 0644 "$vm"/allowlist.conf "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
 # The mount hides /etc/alternatives/awk on hosts that use it.
 ln -s "$awk_bin" "$scratch/bin/awk"
-"$vm/test/release-install-test.sh" "$4"
+"$vm/test/release-install-test.sh" "$cli"
 cat >"$scratch/bin/incus" <<'INCUS'
 #!/bin/sh
 case "$1 $2" in
@@ -221,9 +219,9 @@ dns_must_fail() {
 mv "$base" /run/missing-base
 dns_must_fail 'install-host.sh'
 mv /run/missing-base "$base"
-chmod 0666 /usr/local/lib/devvm/allowlist.py
+chmod 0666 /usr/local/lib/devvm/allowlist.conf
 dns_must_fail 'install-host.sh'
-chmod 0644 /usr/local/lib/devvm/allowlist.py
+chmod 0644 /usr/local/lib/devvm/allowlist.conf
 DEVVM_DNS_UPSTREAM=256.0.0.1 dns_must_fail 'UPSTREAM'
 for list in "$base" "$extra"; do
   cp "$list" /run/original-list
@@ -265,7 +263,7 @@ EGRESS
 DEVVM_TEST_CLI="$cli" "${cli%/*}/operator.test" -test.run '^TestDriverNamespace$' -test.timeout 2m
 ISOLATED
 if [[ ${1-} == --rig ]]; then
-  sudo "$vm/test/egress-test.sh" --down "$runtime/devvm-host-network"
+  sudo "$vm/test/egress-test.sh" --down "$runtime/devvm"
 else
   echo "SKIP systemd egress rig (run with --rig on a disposable host)"
 fi

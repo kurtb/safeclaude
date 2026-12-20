@@ -1,14 +1,12 @@
 package operator
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestDoctorReportsChecksBeforeNetworkFailure(t *testing.T) {
@@ -29,6 +27,7 @@ echo custom-bridge
 exit 1
 `, 0o700)
 	put(t, filepath.Join(bin, "ss"), `#!/bin/sh
+echo 'short line'
 echo 'LISTEN 0 1024 10.63.0.1:3129 0.0.0.0:*'
 echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 `, 0o700)
@@ -101,13 +100,11 @@ func TestVSCodeSettings(t *testing.T) {
 				}
 				put(t, path, data, 0600)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
 			var out, stderr strings.Builder
-			c := commands{vmDir: "../..", stdout: &out, stderr: &stderr}
-			c.checkVSCode(ctx)
-			if ctx.Err() != nil || strings.Contains(out.String()+stderr.String(), "FAIL") {
-				t.Fatalf("expected advisory only: %v, stdout=%q stderr=%q", ctx.Err(), out.String(), stderr.String())
+			c := commands{stdout: &out, stderr: &stderr}
+			c.checkVSCode()
+			if stderr.Len() != 0 || strings.Contains(out.String(), "FAIL") {
+				t.Fatalf("expected advisory only: stdout=%q stderr=%q", out.String(), stderr.String())
 			}
 			for _, want := range append(tc.want, tc.status+"  host VS Code Remote-SSH defaults (advisory") {
 				if !strings.Contains(out.String(), want) {

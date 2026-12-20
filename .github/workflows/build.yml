@@ -35,14 +35,17 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go test ./...
           go vet ./...
-      - name: Report offline runtime coverage
+      - name: Require 100% offline runtime coverage
         working-directory: vm
         env:
           CGO_ENABLED: '0'
           GOPROXY: 'off'
           GOWORK: 'off'
           GOTOOLCHAIN: local
-        run: go run ./test/coverage -want-uncovered=510
+        run: |
+          set -eo pipefail
+          go run ./test/coverage | tee "$RUNNER_TEMP/coverage"
+          grep -E '^(github.com/|Runtime:|Excluded test tool:)' "$RUNNER_TEMP/coverage" >> "$GITHUB_STEP_SUMMARY"
       - name: Build and install release bundle
         run: |
           ci/install-on-runner.sh --check-cli-upgrade

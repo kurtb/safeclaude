@@ -152,9 +152,10 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 
 func TestRuntimeInstall(t *testing.T) {
 	legacy := []string{
-		runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
+		runtimeDir + "/allowlist.py", runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
 		runtimeDir + "/drivers/darwin-lima.sh", runtimeDir + "/drivers/windows-wsl2.sh",
 		runtimeDir + "/lib/doctor.sh", runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
+		runtimeDir + "/lib/host-proxy-usage.py", runtimeDir + "/lib/clean.py", runtimeDir + "/lib/stats.py", runtimeDir + "/lib/host-vscode-settings.py",
 	}
 	for _, scenario := range []string{"fresh", "shell upgrade", "unchanged service"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -162,9 +163,7 @@ func TestRuntimeInstall(t *testing.T) {
 			if err := os.MkdirAll(f.path("/etc/systemd/system"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"devvm", "devvm-host-network", "devvm-guest"} {
-				f.create(filepath.Join(f.binDir, name), name+" fixture\n", 0o755)
-			}
+			f.create(filepath.Join(f.binDir, "devvm"), "devvm fixture\n", 0o755)
 			const launcherData = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
 			if scenario != "fresh" {
 				f.create(f.path(launcher), launcherData, 0o755)
@@ -203,14 +202,14 @@ func TestRuntimeInstall(t *testing.T) {
 			if err := f.installRuntime(); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
-				want, err := os.ReadFile(filepath.Join(f.binDir, "devvm-host-network"))
+			for _, name := range runtimeNames {
+				want, err := os.ReadFile(filepath.Join(f.binDir, "devvm"))
 				if err != nil {
 					t.Fatal(err)
 				}
 				got, err := os.ReadFile(f.path(runtimeDir + "/" + name))
 				if err != nil || !bytes.Equal(got, want) {
-					t.Errorf("installed %s does not match the network binary: %q, %v", name, got, err)
+					t.Errorf("installed %s does not match the devvm binary: %q, %v", name, got, err)
 				}
 			}
 			for _, name := range []string{launcher, runtimeDir + "/devvm", runtimeDir + "/devvm-host-network", runtimeDir + "/devvm-guest", runtimeDir + "/host-egress.sh", runtimeDir + "/host-firewall.sh"} {
@@ -293,18 +292,18 @@ func TestRuntimeRefusesUnsafeInstall(t *testing.T) {
 func TestReinstallFromRuntimeDirectory(t *testing.T) {
 	f := newFixture(t)
 	f.binDir = f.path(runtimeDir)
-	for _, name := range binaries {
+	for _, name := range runtimeNames {
 		f.create(filepath.Join(f.binDir, name), name, 0o755)
 	}
-	if err := f.checkBinaries(); err != nil {
+	if err := f.checkBinary(); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.installRuntime(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range binaries {
+	for _, name := range runtimeNames {
 		data, err := os.ReadFile(filepath.Join(f.binDir, name))
-		if err != nil || string(data) != name {
+		if err != nil || string(data) != "devvm" {
 			t.Errorf("reinstalled %s = %q, err = %v", name, data, err)
 		}
 	}
@@ -323,10 +322,8 @@ func TestIncompleteRuntimeStopsBeforePackageChanges(t *testing.T) {
 			for _, mode := range []string{"", "--skip-packages"} {
 				f := newFixture(t)
 				f.uid = 0
-				f.create(filepath.Join(f.binDir, "devvm"), "cli", 0o755)
 				if tt.perm != 0 {
-					f.create(filepath.Join(f.binDir, "devvm-host-network"), "helper", tt.perm)
-					f.create(filepath.Join(f.binDir, "devvm-guest"), "guest", 0o755)
+					f.create(filepath.Join(f.binDir, "devvm"), "cli", tt.perm)
 				}
 				args := []string{f.src, "./install-host.sh"}
 				if mode != "" {

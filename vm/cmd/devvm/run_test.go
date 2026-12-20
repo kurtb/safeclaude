@@ -1,7 +1,8 @@
 package main
 
 import (
-	"bytes"
+	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -248,87 +249,164 @@ func TestRunAllowOnUnsupportedHostSavesButCannotApply(t *testing.T) {
 	}
 }
 
-func TestRunExecFailure(t *testing.T) {
+func TestListExecFailure(t *testing.T) {
 	dir := hostWithout(t, map[string]string{"incus": "#!/bin/sh\nexit 99\n"})
 	original := replaceProcess
 	t.Cleanup(func() { replaceProcess = original })
-	for _, tt := range []struct {
-		args []string
-		path string
-		argv []string
-	}{
-		{[]string{"list"}, filepath.Join(dir, "bin", "incus"), []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}},
-		{[]string{"clean", "--yes"}, "/usr/bin/python3", []string{"python3", "-IB", filepath.Join(dir, "lib", "clean.py"), "--yes"}},
-		{[]string{"stats"}, "/usr/bin/python3", []string{"python3", "-IB", filepath.Join(dir, "lib", "stats.py")}},
-	} {
-		t.Run(tt.args[0], func(t *testing.T) {
-			replaceProcess = func(path string, argv, env []string) error {
-				if path != tt.path || !slices.Equal(argv, tt.argv) || !slices.Equal(env, os.Environ()) {
-					t.Errorf("unexpected exec path, arguments or environment for %q", tt.args)
-				}
-				return os.ErrPermission
-			}
-			status, stdout, stderr := capture(t, func() int {
-				return run(dir, tt.args, "linux", filepath.Join(dir, "version"))
-			})
-			if status != 126 || stdout != "" || stderr != "devvm "+tt.args[0]+": "+os.ErrPermission.Error()+"\n" {
-				t.Errorf("exec failure returned %d, stdout %q, stderr %q", status, stdout, stderr)
-			}
-		})
+	replaceProcess = func(path string, argv, env []string) error {
+		want := []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}
+		if path != filepath.Join(dir, "bin", "incus") || !slices.Equal(argv, want) || !slices.Equal(env, os.Environ()) {
+			t.Error("unexpected list exec path, arguments or environment")
+		}
+		return os.ErrPermission
+	}
+	status, stdout, stderr := capture(t, func() int {
+		return run(dir, []string{"list"}, "linux", filepath.Join(dir, "version"))
+	})
+	if status != 126 || stdout != "" || stderr != "devvm list: "+os.ErrPermission.Error()+"\n" {
+		t.Errorf("exec failure returned %d, stdout %q, stderr %q", status, stdout, stderr)
 	}
 }
 
-// TestRunReplacesProcess covers the commands that hand the process to another
-// program. The child is this test binary, so a stub receives the exec.
-func TestRunReplacesProcess(t *testing.T) {
+func TestListReplacesProcess(t *testing.T) {
 	if dir := os.Getenv("DEVVM_TEST_EXEC_DIR"); dir != "" {
-		args := os.Args[slices.Index(os.Args, "--")+1:]
-		os.Exit(run(dir, args, "linux", filepath.Join(dir, "version")))
+		os.Exit(run(dir, []string{"list"}, "linux", filepath.Join(dir, "version")))
 	}
-	const incusStub = "#!/bin/sh\necho \"incus $*\"\nexit 5\n"
-	const script = "import sys\nprint(sys.argv[0].rsplit('/', 1)[1], sys.argv[1:], sys.flags.isolated, sys.dont_write_bytecode)\nsys.exit(7)\n"
+	dir := hostWithout(t, map[string]string{"incus": "#!/bin/sh\necho \"incus $*\"\nexit 5\n"})
+	cmd := exec.Command(os.Args[0], "-test.run=^TestListReplacesProcess$")
+	cmd.Env = append(os.Environ(), "DEVVM_TEST_EXEC_DIR="+dir)
+	output, err := cmd.CombinedOutput()
+	if cmd.ProcessState.ExitCode() != 5 || string(output) != "incus list devvm- type=virtual-machine -c ns --format compact\n" {
+		t.Fatalf("list returned %v with output %q", err, output)
+	}
+}
+
+func TestEntry(t *testing.T) {
+	originalArgs, originalExit := os.Args, exitProcess
+	t.Cleanup(func() { os.Args, exitProcess = originalArgs, originalExit })
+	os.Args = []string{"devvm", "--help"}
+	status, stdout, stderr := capture(t, func() int {
+		code := -1
+		exitProcess = func(status int) { code = status }
+		main()
+		return code
+	})
+	if status != 0 || stdout != help || stderr != "" {
+		t.Fatalf("main returned %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+	status, _, stderr = capture(t, func() int { return entry("", os.ErrNotExist) })
+	if status != 1 || !strings.HasPrefix(stderr, "devvm: locate runtime directory: ") {
+		t.Fatalf("missing executable returned %d, stderr %q", status, stderr)
+	}
+}
+
+func TestMissingWorkingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	status, _, stderr := capture(t, func() int { return run(dir, []string{"stop"}, "linux", "") })
+	if status != 1 || !strings.HasPrefix(stderr, "devvm: determine working directory: ") {
+		t.Fatalf("missing working directory returned %d, stderr %q", status, stderr)
+	}
+}
+
+func TestUpHandsSanitizedOriginToEnsureThenShell(t *testing.T) {
+	dir := hostWithout(t, map[string]string{"git": "#!/bin/sh\necho https://user:sample@example.invalid/owner/repo.git\n"})
+	original := runLifecycle
+	t.Cleanup(func() { runLifecycle = original })
+	var stages [][]string
+	runLifecycle = func(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+		if stdin != os.Stdin || stdout != os.Stdout || stderr != os.Stderr {
+			t.Error("lost standard streams")
+		}
+		stages = append(stages, args)
+		return nil
+	}
+	status, stdout, stderr := capture(t, func() int { return run(dir, []string{"--name", "example"}, "linux", "") })
+	name := projectName(dir, "example")
+	if status != 0 || stdout != "" || !strings.Contains(stderr, "removed credentials") || strings.Contains(stderr, "sample") ||
+		len(stages) != 2 || !slices.Equal(stages[0], []string{"ensure", name, "https://example.invalid/owner/repo.git", dir}) ||
+		!slices.Equal(stages[1], []string{"shell", name, "", dir}) {
+		t.Fatalf("up returned %d, stdout %q, stderr %q, stages %q", status, stdout, stderr, stages)
+	}
+}
+
+func TestInterruptDuringPull(t *testing.T) {
+	dir := hostWithout(t, map[string]string{"incus": `#!/bin/sh
+case "$*" in
+    *" test -f /source "*) exit 0 ;;
+    *" cat -- /source") printf partial; kill -INT "$PPID"; exec /bin/sleep 5 ;;
+esac
+exit 99
+`})
+	t.Setenv("DEVVM_CP_MAX", "100")
+	status, _, stderr := capture(t, func() int {
+		return run(dir, []string{"cp", "pull", "/source", "destination"}, "linux", "")
+	})
+	files, err := os.ReadDir(dir)
+	if status != 130 || err != nil || len(files) != 1 || files[0].Name() != "bin" {
+		t.Fatalf("interrupted pull returned %d, stderr %q, files %v, err %v", status, stderr, files, err)
+	}
+}
+
+func TestInventoryDispatch(t *testing.T) {
+	const stub = `#!/bin/sh
+bridge='{"name":"dvmp-deadbeef","type":"bridge","project":"work","managed":true,"config":{"user.devvm.owner":"devvm-demo-deadbeef"},"used_by":[]}'
+case "$*" in
+  "project get-current local:") echo work ;;
+  "query local:/1.0") echo '{"environment":{"server_clustered":false}}' ;;
+  "query local:/1.0/networks?"*) echo "[$bridge]" ;;
+  "query local:/1.0/instances?"*) echo '[]' ;;
+  "query local:/1.0/networks/dvmp-deadbeef?project=work") echo "$bridge" ;;
+  "network delete local:dvmp-deadbeef --project work") echo removed >deleted ;;
+  *) exit 99 ;;
+esac
+`
 	for _, tt := range []struct {
-		name       string
-		args       []string
-		python     bool // the command runs a script with the system Python
-		want       int
-		wantStdout string
+		args   []string
+		want   string
+		delete bool
 	}{
-		{
-			name: "list", args: []string{"list"},
-			want: 5, wantStdout: "incus list devvm- type=virtual-machine -c ns --format compact\n",
-		},
-		{name: "clean preview", args: []string{"clean"}, python: true, want: 7, wantStdout: "clean.py [] 1 True\n"},
-		{name: "clean confirmed", args: []string{"clean", "--yes"}, python: true, want: 7, wantStdout: "clean.py ['--yes'] 1 True\n"},
-		{name: "stats", args: []string{"stats"}, python: true, want: 7, wantStdout: "stats.py [] 1 True\n"},
+		{[]string{"clean"}, "Preview only.", false},
+		{[]string{"clean", "--yes"}, "bridge dvmp-deadbeef", true},
+		{[]string{"stats"}, "SafeClaude VM usage: local:work", false},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if _, err := os.Stat("/usr/bin/python3"); tt.python && err != nil {
-				t.Skipf("no /usr/bin/python3 to run the script: %v", err)
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			dir := hostWithout(t, map[string]string{"incus": stub})
+			status, stdout, stderr := capture(t, func() int { return run(dir, tt.args, "linux", "") })
+			if status != 0 || !strings.Contains(stdout, tt.want) || stderr != "" {
+				t.Fatalf("inventory returned %d, stdout %q, stderr %q", status, stdout, stderr)
 			}
-			dir := t.TempDir()
-			bin, lib := filepath.Join(dir, "bin"), filepath.Join(dir, "lib")
-			for _, sub := range []string{bin, lib} {
-				if err := os.Mkdir(sub, 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			writeFile(t, filepath.Join(bin, "incus"), incusStub, 0o755)
-			for _, name := range []string{"clean.py", "stats.py"} {
-				writeFile(t, filepath.Join(lib, name), script, 0o644)
-			}
-			cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestRunReplacesProcess$", "--"}, tt.args...)...)
-			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "DEVVM_TEST_EXEC_DIR="+dir, "PATH="+bin)
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
-				t.Fatal(err)
-			}
-			if got := cmd.ProcessState.ExitCode(); got != tt.want || stdout.String() != tt.wantStdout || stderr.Len() != 0 {
-				t.Errorf("devvm %q = (%d, %q, %q), want (%d, %q, %q)",
-					tt.args, got, stdout.String(), stderr.String(), tt.want, tt.wantStdout, "")
+			_, err := os.Stat("deleted")
+			if tt.delete && err != nil || !tt.delete && !os.IsNotExist(err) {
+				t.Fatalf("delete expected %t, marker error %v", tt.delete, err)
 			}
 		})
+	}
+	dir := hostWithout(t, map[string]string{"incus": "#!/bin/sh\nexit 88\n"})
+	status, _, stderr := capture(t, func() int { return run(dir, []string{"stats"}, "linux", "") })
+	if status != 1 || !strings.HasPrefix(stderr, "devvm stats: ") {
+		t.Fatalf("incus failure returned %d, stderr %q", status, stderr)
+	}
+}
+
+func TestNetworkAliasesRejectUnknownOperations(t *testing.T) {
+	for _, name := range []string{"devvm-host-network", "host-egress.sh", "host-firewall.sh"} {
+		if got := dispatch("/usr/local/lib/devvm/"+name, []string{"help"}); got != 2 {
+			t.Errorf("%s help status %d, want usage error", name, got)
+		}
+	}
+}
+
+func TestGuestAndReleaseDispatch(t *testing.T) {
+	if got := dispatch("/usr/local/bin/devvm-guest", []string{"--help"}); got != 0 {
+		t.Errorf("guest help exit %d", got)
+	}
+	for _, name := range []string{"devvm-release", "devvm-release-linux-amd64", "devvm-release-linux-arm64", "verifier"} {
+		if got := dispatch(name, nil); got != 1 {
+			t.Errorf("%s exit %d, want invalid release arguments", name, got)
+		}
 	}
 }
