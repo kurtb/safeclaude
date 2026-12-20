@@ -52,6 +52,10 @@ for proving parity, not a claim that every case is covered today. Paths are
 relative to `vm/` except for repository-level `ci/`. “Operator” means a trusted
 host user with Incus access, not an untrusted guest.
 
+**Known gaps:** Go statement coverage does not measure the Python implementations
+of `clean` and `stats` or prove that two live projects are isolated. Run the
+Python regressions and the separate two-VM check for those outcomes.
+
 | Entry point | Caller and inputs | Outcome to preserve and test owner |
 |---|---|---|
 | `devvm help`, `-h`, `--help`, argument parsing | Host user; flags and project name | Usage, invalid arguments and exit codes: `cmd/devvm`, `ci/test-devvm-cli.sh` |
