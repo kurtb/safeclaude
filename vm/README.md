@@ -39,10 +39,15 @@ Sharing code does not share authority:
 | Does the installed command work on a real host and guest? | Prefer Bash. Run the CLI on a disposable host and use `incus exec` for guest assertions, such as checking the login identity. Check both allowed and denied traffic against real enforcement. |
 | Is a release safe to publish? | Keep simple build and verification recipes in Bash. Use Go for substantial decisions such as parsing scan results. Test that an invalid result blocks publication, not the order of shell commands. |
 
-The target is **100% Go statement coverage of runtime code by unit tests**,
-not a measured result or current CI threshold. From `vm/`, use
-`go test -cover ./cmd/... ./internal/...` to inspect per-package coverage.
-Report uncovered paths; do not count stubs as proof of isolation. Keep the
+The target is **100% Go statement coverage of runtime code by unit tests**.
+From `vm/`, run `CGO_ENABLED=0 go run ./test/coverage` to list uncovered
+blocks and check the exact target. Both native installer jobs use
+`-max-uncovered` for the current allowance. Lower it as gaps close.
+The report counts each statement once across the commands and their
+first-party dependencies, including packages without tests. The
+[exclusion list](test/coverage/main.go) names the three standalone CI
+tools. The check fails if the list omits a file outside the runtime or
+names a file linked into a shipped command. Keep the
 [live checks](#validation-status) even when unit coverage reaches the target.
 
 ### Command parity checklist

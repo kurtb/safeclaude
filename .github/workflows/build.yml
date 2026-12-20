@@ -35,6 +35,14 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go test ./...
           go vet ./...
+      - name: Report offline runtime coverage
+        working-directory: vm
+        env:
+          CGO_ENABLED: '0'
+          GOPROXY: 'off'
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+        run: go run ./test/coverage -max-uncovered=513
       - name: Build and install release bundle
         run: |
           ci/install-on-runner.sh --check-cli-upgrade
