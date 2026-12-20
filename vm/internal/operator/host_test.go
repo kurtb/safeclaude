@@ -61,6 +61,11 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 		proxyRun: t.TempDir(),
 		nftRun:   t.TempDir(),
 	}
+	for _, dir := range []string{host.files.Dir, host.files.Etc} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	live := t.TempDir()
 	vmDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())

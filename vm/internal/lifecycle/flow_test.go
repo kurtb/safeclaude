@@ -85,6 +85,11 @@ func testHostWithIncus(t *testing.T, override string) (d driver, state string, c
 	writeFile(t, filepath.Join(filepath.Dir(path), "sudo"), "#!/bin/sh\nexec \"$@\"\n", 0o755)
 
 	host := HostFiles{Dir: t.TempDir(), Etc: t.TempDir(), Owner: uint32(os.Getuid())}
+	for _, dir := range []string{host.Dir, host.Etc} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeFile(t, filepath.Join(host.Dir, "allowlist.conf"), "base.test\n", 0o644)
 	writeFile(t, filepath.Join(host.Dir, "devvm-host-network"),
 		"#!/bin/sh\necho \"egress $*\" >> \"$INCUS_TEST_LOG\"\ntest ! -e \"$INCUS_TEST_STATE/fail-egress\"\n", 0o755)
@@ -211,11 +216,16 @@ func TestDNSConfig(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d, _, _, _ := testHost(t)
+			d, _, calls, _ := testHost(t)
+			writeFile(t, filepath.Join(filepath.Dir(d.cli.Path()), "sudo"),
+				"#!/bin/sh\necho sudo >> \"$INCUS_TEST_LOG\"\nexit 1\n", 0o755)
 			if tt.prepare != nil {
 				tt.prepare(t, &d.host)
 			}
 			got, err := d.host.DNSConfig(t.Context(), io.Discard)
+			if log := calls(); log != "" {
+				t.Errorf("unexpected command during direct DNS read: %s", log)
+			}
 			if tt.failure != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.failure) || got != "" {
 					t.Fatalf("DNSConfig() = %q, %v; want error %q and no config", got, err, tt.failure)

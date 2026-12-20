@@ -125,8 +125,10 @@ and that the guest cannot choose where a connection really goes.
 
 Run `devvm stats` from any directory on the host to see per-VM and total [CPU and RAM allocations and usage](README.md#vm-resource-usage) for the current local Incus project.
 
-If a release install is interrupted or the network helper is missing, rerun the
-verified installer before starting guests. Release installs require root-owned
+If a release install is interrupted or the network helper is missing, rerun
+`sudo ./devvm/install-host.sh` from the same verified bundle before starting
+guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each
+existing project's checkout. Release installs require root-owned
 policy files, not symlinks or group/world-writable files. If the firewall unit
 rejects the saved policy, keep guests stopped, fix the permissions on
 `/etc/devvm`, and run `sudo /usr/local/lib/devvm/devvm-host-network firewall`

@@ -24,6 +24,28 @@ func TestDNSAndProxyUseSameDomains(t *testing.T) {
 	}
 }
 
+func TestDNSPolicyDirectories(t *testing.T) {
+	r := newRig(t)
+	for _, dir := range []string{r.installDir, r.etcDir} {
+		chmod(t, dir, 0o775)
+		r.stderr.Reset()
+		if status := r.run([]string{"dns", "1.1.1.1"}); status != 1 || r.stdout.Len() != 0 || !strings.Contains(r.stderr.String(), dir+" must be root-owned") {
+			t.Errorf("status %d, output %q, error %q", status, r.stdout, r.stderr)
+		}
+		chmod(t, dir, 0o755)
+	}
+	if err := os.Remove(r.etcDir); err != nil {
+		t.Fatal(err)
+	}
+	r.stderr.Reset()
+	if status := r.run([]string{"dns", "1.1.1.1"}); status != 0 || !strings.Contains(r.stdout.String(), "server=/a.example/1.1.1.1") {
+		t.Errorf("base-only DNS status %d, output %q, error %q", status, r.stdout, r.stderr)
+	}
+	if _, err := os.Stat(r.etcDir); !os.IsNotExist(err) {
+		t.Errorf("rendering created local policy directory: %v", err)
+	}
+}
+
 func TestDNSRefusesIncompletePolicy(t *testing.T) {
 	for _, tt := range []struct{ name, upstream, data, want string }{
 		{"ipv6", "::1", "a.test", "UPSTREAM"},

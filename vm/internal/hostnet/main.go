@@ -52,7 +52,10 @@ func (h host) run(args []string) int {
 		if dns {
 			result, err = DNSConfig(h.installDir, h.etcDir, uint32(h.rootUID), args[1])
 		} else {
-			result, err = proxyUsage(filepath.Join(h.runDir, "devvm-proxy-applied"), args[1])
+			applied := filepath.Join(h.runDir, "devvm-proxy-applied")
+			if err = h.trusted(applied); err == nil {
+				result, err = proxyUsage(applied, args[1])
+			}
 		}
 		if err == nil {
 			fmt.Fprintln(h.stdout, result)

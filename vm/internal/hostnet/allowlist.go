@@ -27,6 +27,15 @@ func DNSConfig(dir, etc string, owner uint32, upstream string) (string, error) {
 	if addr, err := netip.ParseAddr(upstream); err != nil || !addr.Is4() {
 		return "", errors.New("DEVVM_DNS_UPSTREAM must be an IPv4 address")
 	}
+	// A fresh host may have no local policy yet. Rendering DNS must not
+	// create directories, even when the installed helper runs under sudo.
+	h := host{rootUID: int(owner)}
+	if err := h.trusted(dir); err != nil {
+		return "", fmt.Errorf("missing or unsafe installed allowlist files; run install-host.sh: %w", err)
+	}
+	if err := h.trusted(etc); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("check installed allowlist extras: %w", err)
+	}
 	names, err := domains(dir, etc, owner, nil)
 	if err != nil {
 		return "", err

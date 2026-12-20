@@ -206,7 +206,14 @@ func TestQueryUsageSocketErrors(t *testing.T) {
 
 func TestUsageDispatch(t *testing.T) {
 	r := newRig(t)
+	applied := filepath.Join(r.runDir, "devvm-proxy-applied")
+	mkdir(t, applied, 0o755)
 	if status := r.run([]string{"usage", "10.63.0.1/24"}); status != 1 || !strings.Contains(r.stderr.String(), filepath.Join(r.runDir, "devvm-proxy-applied", "haproxy.cfg")) {
+		t.Errorf("status %d, error %q", status, r.stderr)
+	}
+	r.stderr.Reset()
+	chmod(t, applied, 0o775)
+	if status := r.run([]string{"usage", "10.63.0.1/24"}); status != 1 || !strings.Contains(r.stderr.String(), "group/world-writable") {
 		t.Errorf("status %d, error %q", status, r.stderr)
 	}
 }
