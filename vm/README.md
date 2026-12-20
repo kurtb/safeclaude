@@ -5,24 +5,43 @@ Docker/minikube and a **host-enforced, default-deny egress allowlist**. One VM
 per project (`devvm-<basename>-<hash>`), walk-up-and-boot, **clone-only** (no host
 filesystem mounted into the guest).
 
-## Why not one tool everywhere
+## Runtime and test design
 
-The VM substrate is OS-specific — no single manager spans Linux/Mac/Windows. So
-`devvm` is a **neutral contract + per-OS driver backends**, sharing everything
-that can be shared.
+**Today:** One CLI does not mean one executable. The [packager](../ci/package-vm.sh)
+builds three runtime binaries per Linux architecture and a separate release verifier.
 
-| Shared (all OS) | Per-OS driver |
+| Component | Where it runs and what it does |
 |---|---|
-| `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
-| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | |
-| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | |
-| `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
-| `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
-| `cmd/devvm/` — CLI, OS detection and dispatch | |
+| `devvm` | Host CLI and Incus lifecycle. Host installation requires the appropriate privileges. Some operations, including `clean` and `stats`, still call Python. |
+| `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
+| `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
+| `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
 
-```
-devvm help
-```
+**Proposed:** Build one Go `devvm` executable per supported architecture for
+first-party runtime commands. Preserve command names, flags, output, exit status,
+existing VM identities and upgrades. Keep external dependencies such as Incus
+and HAProxy; the binary is not a substitute for their services or configuration.
+Keep the verified bootstrap independent of any previously installed runtime.
+
+Sharing code does not share authority. Host administration still requires
+host privileges and trusted, root-owned files. An alias or mode flag may select
+an operation, never authorize it. Stage only the required executable in the VM,
+not host credentials, sockets or filesystem mounts. Guest root must have no
+control over host policy. Keep guest logins and credentials inside the VM.
+
+### Which tests belong where?
+
+| Question | Test |
+|---|---|
+| How does a command respond when Incus fails? | Go unit test. Stub Incus and other external processes, supply output and exit status, then check diagnostics, return status and cleanup without a live VM. |
+| Does the installed command work on a real host and guest? | Prefer Bash. Run the CLI on a disposable host and use `incus exec` for guest assertions, such as checking the login identity. Check both allowed and denied traffic against real enforcement. |
+| Is a release safe to publish? | Keep simple build and verification recipes in Bash. Use Go for substantial decisions such as parsing scan results. Test that an invalid result blocks publication, not the order of shell commands. |
+
+The target is **100% Go statement coverage of runtime code by unit tests**,
+not a measured result or current CI threshold. From `vm/`, use
+`go test -cover ./cmd/... ./internal/...` to inspect per-package coverage.
+Report uncovered paths; do not count stubs as proof of isolation. Keep the
+[live checks](#validation-status) even when unit coverage reaches the target.
 
 ### Unsupported hosts
 
