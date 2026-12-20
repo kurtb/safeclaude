@@ -137,16 +137,11 @@ func (d driver) rebuildImage(ctx context.Context) error {
 	}
 	defer payload.Close()
 	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return fmt.Errorf("name image builder: %w", err)
-	}
+	// Since Go 1.24 crypto/rand.Read always fills the buffer or terminates.
+	rand.Read(random[:])
 	nonce := hex.EncodeToString(random[:])
 	d.name = "dvmbase-build-" + nonce + "-" + nonce[:8]
-	net, err := projectBridge(d.name)
-	if err != nil {
-		return err
-	}
-	return d.buildOnBridge(ctx, net, pool, old, payload)
+	return d.buildOnBridge(ctx, pool, old, payload)
 }
 
 // An interruptError is the cancellation cause of an operation stopped by a signal.
@@ -184,7 +179,11 @@ func operationContext(parent context.Context, operation string) (context.Context
 	}
 }
 
-func (d driver) buildOnBridge(ctx context.Context, net, pool, old string, payload *os.File) error {
+func (d driver) buildOnBridge(ctx context.Context, pool, old string, payload *os.File) error {
+	net, err := projectBridge(d.name)
+	if err != nil {
+		return err
+	}
 	if err := d.ensureLegacyNetwork(ctx); err != nil {
 		return err
 	}
