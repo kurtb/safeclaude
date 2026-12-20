@@ -33,47 +33,67 @@ type guest struct {
 }
 
 func main() {
-	args := guestArgs(os.Args)
-	ctx := context.Background()
-	stop := func() {}
+	g := &guest{in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
+	os.Exit(run(context.Background(), os.Args, g))
+}
+
+// run dispatches argv and returns the process exit status.
+func run(ctx context.Context, argv []string, g *guest) int {
+	args := guestArgs(argv)
 	if len(args) > 0 {
-		switch args[0] {
-		case "install-claude", "update-claude":
-			// su forwards an interrupt as SIGTERM. Treat both as the
-			// same cancellation (exit 130) in these internal helpers.
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		case "setup", "tools", "cloud-tools", "personal":
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+		if signals := cancelSignals(args[0]); len(signals) > 0 {
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, signals...)
+			defer stop()
 		}
 	}
-	g := &guest{in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
 	err := g.dispatch(ctx, args)
-	interrupted := ctx.Err() != nil
-	stop()
+	return g.exitStatus(err, ctx.Err() != nil)
+}
+
+// cancelSignals returns the signals that cancel a subcommand's context. Other
+// subcommands keep the default disposition and die with the signal.
+func cancelSignals(command string) []os.Signal {
+	switch command {
+	case "install-claude", "update-claude":
+		// su forwards an interrupt as SIGTERM. Treat both as the
+		// same cancellation (exit 130) in these internal helpers.
+		return []os.Signal{os.Interrupt, syscall.SIGTERM}
+	case "setup", "tools", "cloud-tools", "personal":
+		return []os.Signal{os.Interrupt}
+	}
+	return nil
+}
+
+// exitStatus prints err unless its diagnostics were already shown, and maps it
+// to a status: 130 for an interrupt, 2 for usage, a child's own status when it
+// failed, and 1 otherwise.
+func (g *guest) exitStatus(err error, interrupted bool) int {
 	if interrupted || errors.Is(err, errLoginInterrupted) {
 		if err != nil {
 			fmt.Fprintln(g.errOut, err)
 		}
-		os.Exit(128 + int(syscall.SIGINT))
+		return 128 + int(syscall.SIGINT)
 	}
-	if err != nil {
-		if errors.Is(err, guestdoctor.ErrChecksFailed) {
-			os.Exit(1)
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, guestdoctor.ErrChecksFailed) {
+		return 1
+	}
+	fmt.Fprintln(g.errOut, err)
+	var usage usageError
+	var child *exec.ExitError
+	switch {
+	case errors.As(err, &usage):
+		return 2
+	case errors.As(err, &child):
+		if status, ok := child.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return 128 + int(status.Signal())
 		}
-		fmt.Fprintln(g.errOut, err)
-		var usage usageError
-		var child *exec.ExitError
-		switch {
-		case errors.As(err, &usage):
-			os.Exit(2)
-		case errors.As(err, &child):
-			if status, ok := child.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-				os.Exit(128 + int(status.Signal()))
-			}
-			os.Exit(child.ExitCode())
-		default:
-			os.Exit(1)
-		}
+		return child.ExitCode()
+	default:
+		return 1
 	}
 }
 
