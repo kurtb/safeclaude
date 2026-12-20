@@ -21,7 +21,7 @@ except ImportError:
 
 
 ZABBLY_REPOSITORY = "https://pkgs.zabbly.com/incus/stable/"
-ZABBLY_KEY = "4EFC590696CB15B87C73A3AD82CC8797C838DCFD"  # As pinned in install-packages.sh.
+ZABBLY_KEY = "4EFC590696CB15B87C73A3AD82CC8797C838DCFD"  # As pinned in internal/hostinstall/packages.go.
 DISTRO_KEYRINGS = {"Ubuntu": "/usr/share/keyrings/ubuntu-archive-keyring.gpg",
                    "Debian": "/usr/share/keyrings/debian-archive-keyring.gpg"}
 KEYRING_PACKAGES = {"Ubuntu": "ubuntu-keyring", "Debian": "debian-archive-keyring"}

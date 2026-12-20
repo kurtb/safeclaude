@@ -214,12 +214,12 @@ func (vm instance) checkDevices(net string) (string, error) {
 }
 
 func (d driver) applyEgress() error {
-	const egress = installed + "/host-egress.sh"
+	const egress = installed + "/devvm-host-network"
 	const executeAccess = 1 // X_OK
 	if syscall.Access(egress, executeAccess) != nil {
 		return errors.New("host egress not installed; from a trusted safeclaude checkout run sudo ./vm/install-host.sh")
 	}
-	return d.command(nil, d.stdout, d.stderr, "sudo", egress)
+	return d.command(nil, d.stdout, d.stderr, "sudo", egress, "apply")
 }
 
 func (d driver) prepare(create bool) (string, error) {

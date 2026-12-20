@@ -14,15 +14,15 @@ import (
 )
 
 const (
-	runtimeDir = "/usr/local/lib/devvm"
-	launcher   = "/usr/local/bin/devvm"
-	proxyUnit  = "/etc/systemd/system/devvm-proxy.service"
-	squidConf  = "/etc/squid/conf.d/devvm.conf"
+	runtimeDir     = "/usr/local/lib/devvm"
+	launcher       = "/usr/local/bin/devvm"
+	launcherTarget = "../lib/devvm/devvm"
+	legacyLauncher = "#!/bin/sh\nexec /usr/local/lib/devvm/devvm.sh \"$@\"\n"
+	proxyUnit      = "/etc/systemd/system/devvm-proxy.service"
+	squidConf      = "/etc/squid/conf.d/devvm.conf"
 )
 
 var binaries = []string{"devvm-host-network", "devvm-guest", "devvm"}
-
-var networkShims = []string{"host-egress.sh", "host-firewall.sh"}
 
 type asset struct {
 	source, dest, mode string
@@ -43,8 +43,6 @@ var runtimeAssets = []asset{
 	{"guest-cloud-tools.sh", "guest-cloud-tools.sh", "0755"},
 	{"guest-personal.sh", "guest-personal.sh", "0755"},
 	{"gh-auth-setup", "gh-auth-setup", "0755"},
-	{"drivers/darwin-lima.sh", "drivers/darwin-lima.sh", "0755"},
-	{"drivers/windows-wsl2.sh", "drivers/windows-wsl2.sh", "0755"},
 	{"lib/host-vscode-settings.py", "lib/host-vscode-settings.py", "0644"},
 	{"lib/clean.py", "lib/clean.py", "0644"},
 	{"lib/stats.py", "lib/stats.py", "0644"},
@@ -52,8 +50,9 @@ var runtimeAssets = []asset{
 }
 
 func (i *installer) installRuntime() error {
-	dirs := []string{runtimeDir, runtimeDir + "/drivers", runtimeDir + "/lib", runtimeDir + "/host"}
-	for _, dir := range append([]string{"/usr/local", "/usr/local/bin", "/usr/local/lib"}, dirs...) {
+	dirs := []string{runtimeDir, runtimeDir + "/lib", runtimeDir + "/host"}
+	checkDirs := append([]string{"/usr/local", "/usr/local/bin", "/usr/local/lib"}, dirs...)
+	for _, dir := range append(checkDirs, runtimeDir+"/drivers") {
 		if err := checkDir(i.path(dir), uint32(i.uid)); err != nil {
 			return err
 		}
@@ -63,24 +62,8 @@ func (i *installer) installRuntime() error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("check egress rig marker: %w", err)
 	}
-	launcherSource := filepath.Join(i.src, "host/devvm")
-	if err := checkLauncher(launcherSource, i.path(launcher)); err != nil {
+	if err := checkLauncher(i.path(launcher)); err != nil {
 		return err
-	}
-	for _, name := range binaries {
-		path := filepath.Join(i.binDir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			return fmt.Errorf("check installer binary %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-			return fmt.Errorf("installer binary is not an executable file: %s", path)
-		}
-	}
-	for _, name := range networkShims {
-		if _, err := os.Stat(filepath.Join(i.src, "host", name)); err != nil {
-			return fmt.Errorf("check host network shim %s: %w", name, err)
-		}
 	}
 	if err := i.checkHAProxy(); err != nil {
 		return err
@@ -95,8 +78,9 @@ func (i *installer) installRuntime() error {
 			return err
 		}
 	}
-	for _, name := range networkShims {
-		if err := i.installFile(filepath.Join(i.src, "host", name), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
+	// Keep old systemd units and drivers usable across daemon-reload.
+	for _, name := range []string{"host-egress.sh", "host-firewall.sh"} {
+		if err := i.installFile(filepath.Join(i.binDir, "devvm-host-network"), i.path(filepath.Join(runtimeDir, name)), "0755"); err != nil {
 			return err
 		}
 	}
@@ -110,11 +94,14 @@ func (i *installer) installRuntime() error {
 	if err := i.installServices(); err != nil {
 		return err
 	}
-	if err := i.installFile(launcherSource, i.path(launcher), "0755"); err != nil {
+	if err := publish(i.path(launcher), func(staged string) error {
+		return os.Symlink(launcherTarget, staged)
+	}); err != nil {
 		return err
 	}
 	for _, name := range []string{
 		"devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
+		"drivers/darwin-lima.sh", "drivers/windows-wsl2.sh",
 		"lib/doctor.sh", "lib/guest-doctor.sh", "lib/guest-editor-setup.sh",
 	} {
 		if err := removeFile(i.path(filepath.Join(runtimeDir, name))); err != nil {
@@ -139,7 +126,7 @@ func checkDir(path string, uid uint32) error {
 	return nil
 }
 
-func checkLauncher(src, dest string) error {
+func checkLauncher(dest string) error {
 	info, err := os.Lstat(dest)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -147,12 +134,21 @@ func checkLauncher(src, dest string) error {
 	if err != nil {
 		return fmt.Errorf("check existing devvm launcher: %w", err)
 	}
-	if info.Mode().IsRegular() {
-		same, err := sameFileContent(src, dest)
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(dest)
 		if err != nil {
-			return err
+			return fmt.Errorf("read devvm link: %w", err)
 		}
-		if same {
+		if target == launcherTarget {
+			return nil
+		}
+	case info.Mode().IsRegular() && info.Size() == int64(len(legacyLauncher)):
+		data, err := os.ReadFile(dest)
+		if err != nil {
+			return fmt.Errorf("read previous launcher: %w", err)
+		}
+		if string(data) == legacyLauncher {
 			return nil
 		}
 	}

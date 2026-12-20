@@ -5,7 +5,7 @@ Before=incus.service devvm-proxy.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/lib/devvm/host-firewall.sh --restore
+ExecStart=/usr/local/lib/devvm/devvm-host-network firewall --restore
 RemainAfterExit=yes
 
 [Install]

@@ -1,7 +1,7 @@
 # devvm quickstart (Linux + Incus) — a learning runbook
 
 Stand up one project VM with host-enforced egress, verify the boundary, then run
-Claude inside it. Runs on a **Linux host with KVM** (not inside a container).
+Claude inside it. Runs on a **Linux host with KVM** (not inside a container or WSL2). See [unsupported hosts](README.md#unsupported-hosts).
 Each step says *what* and *why*; run them yourself and read the output.
 
 > Status: experimental. Read the known limitations in [`README.md`](README.md)
@@ -39,7 +39,7 @@ sudo usermod -aG incus-admin "$USER"
 
 For the first install, follow [Verify a release](../README.md#verify-a-release) to download and authenticate `install.sh` before running it. Releases after v1.3.0 need Git and GitHub CLI 2.72.0 or later, but no GitHub account or sign-in.
 
-Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
+Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. Bash authenticates the native verifier before starting it. Go verifies the archive before requesting sudo; the sudo bridge runs only a digest-checked copy of the verifier in root-owned staging. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
 
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
@@ -47,9 +47,11 @@ Installation executes scripts from the distribution directory as root. Use a che
 
 Release installs ship the Go host and guest binaries without requiring Go on the host. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
-Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
+Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. In a checkout this runs the system Python preflight directly, without Go or sudo. A release uses its bundled CLI; if binaries are missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
-If an upgrade is interrupted, reinstall the verified bundle instead of copying the launcher or individual binaries by hand.
+The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
+
+**Rolling back to v1.4.0:** Its installer refuses all launcher symlinks. Have the verified older bundle ready first. Check that `readlink /usr/local/bin/devvm` prints exactly `../lib/devvm/devvm`. Only then run `sudo unlink /usr/local/bin/devvm` and reinstall the older bundle. The command will be unavailable until installation completes.
 
 ## Phase 2 — boot a project VM
 
@@ -127,8 +129,8 @@ If a release install is interrupted or the network helper is missing, rerun the
 verified installer before starting guests. Release installs require root-owned
 policy files, not symlinks or group/world-writable files. If the firewall unit
 rejects the saved policy, keep guests stopped, fix the permissions on
-`/etc/devvm`, and run `sudo /usr/local/lib/devvm/host-firewall.sh` to regenerate
-the policy before retrying the firewall service and Incus.
+`/etc/devvm`, and run `sudo /usr/local/lib/devvm/devvm-host-network firewall`
+to regenerate the policy before retrying the firewall service and Incus.
 
 ### Proxy connection limits
 
@@ -172,8 +174,13 @@ driver both refuse root), with `docker` access and passwordless `sudo`.
 
 `devvm upgrade` installs the base tools: git, `gh`, Docker and Claude Code. Claude Code installs and updates as `dev` under `~/.local/bin`. If the installer download fails, fix the connection and rerun `devvm upgrade`; the guest will not run a partial download.
 It also installs `/usr/local/bin/devvm-guest`. If that path is missing in an older VM,
-exit and run `devvm upgrade` from the project's host checkout. Run the optional
-toolbox as `dev` inside the guest (idempotent; re-run any time):
+exit and run `devvm upgrade` from the project's host checkout. The
+`guest-setup.sh`, `guest-tools.sh`, `guest-cloud-tools.sh`, `guest-personal.sh`
+and `gh-auth-setup` files in the distribution still work inside the guest,
+including with an explicit `sh` or `bash`. They require the installed guest
+binary; copying a script alone does not bootstrap a VM.
+
+Run the optional toolbox as `dev` inside the guest (idempotent; re-run any time):
 
 ```bash
 /usr/local/bin/devvm-guest tools          # everything

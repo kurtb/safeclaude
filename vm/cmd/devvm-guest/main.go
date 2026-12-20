@@ -34,10 +34,7 @@ type guest struct {
 }
 
 func main() {
-	args := os.Args[1:]
-	if filepath.Base(os.Args[0]) == "gh-auth-setup" {
-		args = append([]string{"gh-auth-setup"}, args...)
-	}
+	args := guestArgs(os.Args)
 	ctx := context.Background()
 	stop := func() {}
 	if len(args) > 0 {

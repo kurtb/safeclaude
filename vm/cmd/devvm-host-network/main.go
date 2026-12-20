@@ -18,7 +18,21 @@ type host struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:]))
+	// Old units and drivers may still invoke the installed compatibility copies.
+	// Use the executable itself rather than a caller-controlled argv[0].
+	path, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "resolve network command:", err)
+		os.Exit(1)
+	}
+	args := os.Args[1:]
+	switch filepath.Base(path) {
+	case "host-egress.sh":
+		args = append([]string{"apply"}, args...)
+	case "host-firewall.sh":
+		args = append([]string{"firewall"}, args...)
+	}
+	os.Exit(run(args))
 }
 
 func run(args []string) int {

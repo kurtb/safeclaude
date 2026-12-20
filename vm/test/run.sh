@@ -11,12 +11,11 @@ done < <(find "$vm" -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$vm/test/host-packages-test.py"
+"/usr/bin/python3" -B "$vm/test/install-host-test.py"
 python3 -B "$vm/test/clean-test.py"
 python3 -B "$vm/test/stats-test.py"
-python3 -B "$vm/test/host-vscode-settings-test.py"
 python3 -B "$vm/test/host-proxy-usage-test.py"
-"$vm/test/guest-doctor-test.sh"
-"$vm/test/editor-cp-test.sh"
+GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/guestdoctor ./internal/operator
 "$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '
@@ -40,7 +39,9 @@ trap 'rm -rf -- "$runtime"' EXIT
 cp -R "$vm"/{lib,host} "$runtime/"
 (
   cd "$vm"
-  GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go build -mod=readonly -o "$runtime/" ./cmd/...
+  export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
+  go test -c -mod=readonly -o "$runtime/operator.test" ./internal/operator
+  go build -mod=readonly -o "$runtime/" ./cmd/...
 )
 bash "$vm/../ci/test-devvm-cli.sh" "$runtime/devvm" "$runtime/devvm-guest"
 sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$vm" "$runtime/devvm" "$runtime/devvm-host-network" "$runtime/devvm-release" <<'ISOLATED'
@@ -53,7 +54,11 @@ nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
 cp "$scratch"/{passwd,group,resolv.conf} /etc
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
-install -m 0755 "$vm"/host/host-{egress,firewall}.sh "$3" /usr/local/lib/devvm/
+network=/usr/local/lib/devvm/devvm-host-network
+install -m 0755 "$3" "$network"
+for alias in host-egress.sh host-firewall.sh; do
+  install -m 0755 "$3" "/usr/local/lib/devvm/$alias"
+done
 install -m 0644 "$vm"/allowlist.{conf,py} "$vm"/proxy/{haproxy.cfg,bogons.lst} /usr/local/lib/devvm/
 install -m 0644 "$vm"/proxy/devvm-proxy.service /etc/systemd/system/
 export PATH="$scratch/bin:$PATH"
@@ -95,8 +100,13 @@ if [[ -e /proc/sys/net/ipv6 ]]; then
   ip netns exec source-test sysctl -qw net.ipv6.conf.client.disable_ipv6=1
 fi
 ip -n source-test link set client up
-egress=/usr/local/lib/devvm/host-egress.sh
-"$egress"
+/usr/local/lib/devvm/host-egress.sh
+for alias in host-egress.sh host-firewall.sh; do
+  status=0
+  "/usr/local/lib/devvm/$alias" apply 2>/run/alias-error || status=$?
+  [[ $status == 2 ]]
+  grep -Fq 'usage: devvm-host-network' /run/alias-error
+done
 "$cli" allow "https://VM-CI.EXAMPLE/path"
 [[ $(stat -c '%u:%g:%a' "$extra") == 0:0:644 ]]
 grep -Fx "$host" "$extra" >/dev/null
@@ -106,13 +116,17 @@ grep -F 'table inet devvm' /run/test-rules >/dev/null
 cp /run/test-rules /run/first-policy
 rm /run/test-rules
 chown 65534:65534 /etc/devvm/firewall.nft
-if /usr/local/lib/devvm/host-firewall.sh --restore >/run/restore-error 2>&1; then
+if "$network" firewall --restore >/run/restore-error 2>&1; then
   echo 'firewall restore accepted a non-root-owned policy' >&2
   exit 1
 fi
 grep -Fq 'firewall.nft must be root-owned' /run/restore-error
 test ! -e /run/test-rules
 chown 0:0 /etc/devvm/firewall.nft
+"$network" firewall --restore
+cmp /run/first-policy /run/test-rules
+rm /run/test-rules
+# Units loaded before daemon-reload still use the old path.
 /usr/local/lib/devvm/host-firewall.sh --restore
 cmp /run/first-policy /run/test-rules
 grep -Fx 'test readback of -s list table bridge devvm' /run/devvm-firewall-applied/bridge
@@ -223,7 +237,7 @@ grep -Fxc 'server=/mixed.test/1.1.1.1' /run/test-dns | grep -Fx 1
 sed -n 's|^server=/\([^/]*\)/.*|\1|p' /run/test-dns | cmp - "$live"
 cp "$live" /run/good-domains
 apply_must_fail() {
-  if /usr/local/lib/devvm/host-egress.sh > /run/error 2>&1; then exit 1; fi
+  if "$network" apply > /run/error 2>&1; then exit 1; fi
   grep -Fi "$1" /run/error
   cmp /run/good-domains "$live"
   cmp /run/good-proxy /etc/devvm/haproxy.cfg
@@ -240,7 +254,15 @@ mv /run/extras "$extra"
 mv /run/good-base "$base"
 echo invalid-directive >> /usr/local/lib/devvm/haproxy.cfg
 apply_must_fail 'generated proxy config is invalid'
-"$vm/test/driver-test.sh" "$vm" "$scratch/bin" "$cli"
+install -m 0755 "$vm/test/testdata/incus" "$scratch/bin/incus"
+# Both the legacy wrapper and direct invocation reach this installed command.
+cat > /usr/local/lib/devvm/devvm-host-network <<'EGRESS'
+#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = apply ] || exit 2
+echo 'apply installed egress' >> /run/incus-calls
+test ! -f /run/fail-apply
+EGRESS
+DEVVM_TEST_CLI="$cli" "${cli%/*}/operator.test" -test.run '^TestDriverNamespace$' -test.timeout 2m
 ISOLATED
 if [[ ${1-} == --rig ]]; then
   sudo "$vm/test/egress-test.sh" --down "$runtime/devvm-host-network"

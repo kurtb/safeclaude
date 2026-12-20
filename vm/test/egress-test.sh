@@ -110,7 +110,7 @@ if g dig +tcp +tries=1 +time=3 @1.1.1.1 allowed.test A >/dev/null 2>&1; then bad
 echo "Allowlist changes reach the running proxy"
 # The rig's apply, as `devvm allow` would run it.
 apply() { DEVVM_NET="${RIG_NET:-devvmrig0}" DEVVM_SUBNET="${RIG_SUBNET:-10.99.0.0/24}" DEVVM_PROXY_IP="$PROXY_IP" \
-  DEVVM_PROXY_DNS=127.0.0.1:5399 /usr/local/lib/devvm/host-egress.sh >/dev/null 2>&1; }
+  DEVVM_PROXY_DNS=127.0.0.1:5399 /usr/local/lib/devvm/devvm-host-network apply >/dev/null 2>&1; }
 started() { systemctl show -p ActiveEnterTimestampMonotonic --value devvm-proxy.service; }
 # hpid: a guest connection that stays open (TLS handshake done, then idle).
 t0="$(started)"; apply
@@ -123,7 +123,7 @@ sed -i '/^example\.org$/d' /etc/devvm/allowlist.local; apply; sleep 2
 if [ "$(started)" != "$t0" ]; then ok "removing a host restarts the proxy"; else bad "removing a host" "proxy was not restarted"; fi
 if kill -0 "$hpid" 2>/dev/null; then bad "removing a host cuts open connections" "the connection is still open"; kill "$hpid" 2>/dev/null; else ok "removing a host cuts open connections"; fi
 expect "the proxy works after the restart"                     200 https://allowed.test/
-if DEVVM_NET=x DEVVM_PROXY_DNS=127.0.0.1:5399 bash -c 'rm -f /usr/local/lib/devvm/.egress-rig; /usr/local/lib/devvm/host-egress.sh' >/dev/null 2>&1; then bad "DEVVM_PROXY_DNS outside the rig" "accepted"; else ok "DEVVM_PROXY_DNS is refused outside the rig"; fi
+if DEVVM_NET=x DEVVM_PROXY_DNS=127.0.0.1:5399 bash -c 'rm -f /usr/local/lib/devvm/.egress-rig; /usr/local/lib/devvm/devvm-host-network apply' >/dev/null 2>&1; then bad "DEVVM_PROXY_DNS outside the rig" "accepted"; else ok "DEVVM_PROXY_DNS is refused outside the rig"; fi
 touch /usr/local/lib/devvm/.egress-rig
 
 echo "One project cannot take every proxy connection"
