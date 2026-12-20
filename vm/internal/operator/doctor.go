@@ -60,7 +60,7 @@ func (c commands) doctor(ctx context.Context) error {
 	for _, file := range []string{"haproxy.cfg", "bogons", "allowed-domains"} {
 		check(file+" matches the last successful proxy apply", filesEqual(filepath.Join(c.host.files.Etc, file), filepath.Join(c.host.proxyRun, file)))
 	}
-	c.checkVSCode(ctx)
+	c.checkVSCode()
 
 	net, err := output(c.incus(ctx, "config", "device", "get", c.name, "eth0", "network"))
 	if err != nil {
@@ -158,37 +158,6 @@ func (h hostState) proxyConfigMatches() bool {
 		"@BOGONS@", filepath.Join(h.files.Etc, "bogons"),
 	)
 	return string(applied) == policy.Replace(string(template))
-}
-
-func (c commands) checkVSCode(ctx context.Context) {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		base = filepath.Join(os.Getenv("HOME"), ".config")
-	}
-	var dirs []string
-	for _, app := range []string{"Code", "Code - Insiders", "devvm-vscode"} {
-		dir := filepath.Join(base, app, "User")
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			dirs = append(dirs, dir)
-		}
-	}
-	if len(dirs) == 0 {
-		fmt.Fprintln(c.stdout, "SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)")
-		return
-	}
-	cmd := c.command(ctx, "/usr/bin/python3", append([]string{"-IB", filepath.Join(c.vmDir, "lib", "host-vscode-settings.py")}, dirs...)...)
-	report, err := combinedOutput(cmd)
-	if err == nil {
-		fmt.Fprintln(c.stdout, "INFO  host VS Code Remote-SSH defaults (advisory): a host profile sets them; guest settings can override them")
-	} else {
-		fmt.Fprintln(c.stdout, "WARN  host VS Code Remote-SSH defaults (advisory): no host profile sets them")
-	}
-	fmt.Fprintln(c.stdout, report)
-	fmt.Fprintln(c.stdout, `      Applies only to Remote-SSH. Code in the guest can override these defaults; doctor does not read guest settings.
-      Host-side protection: connect from a separate VS Code instance with no signed-in accounts,
-      decline sign-in prompts while connected and close forwarded ports you did not start.
-      Doctor cannot tell which profile a connection uses or which accounts are signed in.
-      See QUICKSTART.md, "VS Code settings for devvm hosts".`)
 }
 
 // checkIsolation prints why the instance fails the device and raw-config check.

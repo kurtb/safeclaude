@@ -26,6 +26,7 @@ for path in sys.argv[3:]:
 
 	// Every answer of a healthy host; one TEST_* variable breaks one check.
 	doctorIncus = `#!/bin/sh
+if [ "$*" = "${TEST_FAIL_COMMAND-}" ]; then exit 17; fi
 case "$*" in
   "config device get $TEST_VM eth0 network") echo "${TEST_NET}" ;;
   "list $TEST_VM --format json")
@@ -67,6 +68,7 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_CHECKOUT", "")
 	t.Setenv("DEVVM_DNS_UPSTREAM", "")
+	t.Setenv("TEST_FAIL_COMMAND", "")
 	t.Setenv("TEST_VM", doctorVM)
 	t.Setenv("TEST_NET", doctorNet)
 	t.Setenv("TEST_DNS", doctorDNS)
@@ -144,6 +146,47 @@ func TestDoctorFindsDrift(t *testing.T) {
 		skipsVM  bool // doctor must stop before running anything in the guest
 		wantPass string
 	}{
+		{
+			name: "network query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "config device get "+doctorVM+" eth0 network")
+			},
+			want:    "FAIL  could not read the network for " + doctorVM + ": exit status 17",
+			skipsVM: true,
+		},
+		{
+			name: "instance query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "list "+doctorVM+" --format json")
+			},
+			want:    "could not read the effective config of " + doctorVM,
+			skipsVM: true,
+		},
+		{
+			name: "dnsmasq query failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "network get "+doctorNet+" raw.dnsmasq")
+			},
+			want:    "FAIL  could not read raw.dnsmasq on " + doctorNet + ": exit status 17",
+			skipsVM: true,
+		},
+		{
+			name: "guest CLI probe failed",
+			drift: func(t *testing.T, _ *commands) {
+				t.Setenv("TEST_FAIL_COMMAND", "exec -T "+doctorVM+" -- test -x /usr/local/bin/devvm-guest")
+			},
+			want:    "check guest CLI: exit status 17\nFAIL  guest smoke test",
+			skipsVM: true,
+		},
+		{
+			name: "proxy configuration missing",
+			drift: func(t *testing.T, c *commands) {
+				if err := os.Remove(filepath.Join(c.host.files.Etc, "haproxy.cfg")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "FAIL  by-name proxy policy matches the installed template",
+		},
 		{
 			name: "checkout allowlist differs from the installed one",
 			drift: func(t *testing.T, c *commands) {
@@ -301,9 +344,9 @@ func TestLegacyBridgeFirewall(t *testing.T) {
 }
 
 func TestProxyUsageReport(t *testing.T) {
-	c, stdout, _ := healthyHost(t)
-	c.reportProxyUsage(t.Context(), doctorNet)
-	if want := "unavailable (no stats socket; after a host upgrade, run devvm allow --refresh)"; !strings.Contains(stdout.String(), want) {
-		t.Errorf("missing %q in %q", want, stdout)
-	}
+	// Keep the Unix socket name short even with a long TMPDIR.
+	t.Chdir(t.TempDir())
+	host := installedHost
+	host.proxyRun = "proxy"
+	testProxyUsage(t, host)
 }

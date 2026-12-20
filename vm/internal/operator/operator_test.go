@@ -1,0 +1,63 @@
+package operator
+
+import (
+	"errors"
+	"io"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestRunErrors(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing arguments", nil, "expected an operator verb, instance name and VM directory"},
+		{"bad instance", []string{"doctor", "../devvm-demo", "", "."}, "invalid devvm instance name"},
+		{"unknown command", []string{"other", doctorVM, "", "."}, "unknown operator command: other"},
+		{"doctor options", []string{"doctor", doctorVM, "", ".", "--bad"}, "usage: devvm doctor [--name NAME]"},
+		{"missing Incus", []string{"doctor", doctorVM, "", "."}, "incus not installed"},
+		{"ssh options", []string{"ssh-config", doctorVM, "", ".", "--bad"}, "usage: devvm ssh-config [--name NAME]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Run(t.Context(), tc.args, nil, io.Discard, io.Discard)
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("Run(%q) = %v, want %q", tc.args, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestGuestHelperFailures(t *testing.T) {
+	bin := mockPath(t)
+	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
+case "$*" in
+    *'-- test -x /usr/local/bin/devvm-guest') exit 1 ;;
+    *'-- mkdir -m 0700 -- '*) exit "$TEST_MKDIR" ;;
+    'file push '*) exit 0 ;;
+    *'/devvm-guest doctor') exit 19 ;;
+    *'-- rm -rf -- '*) exit 20 ;;
+    *) exit 99 ;;
+esac
+`, 0o700)
+	for _, tc := range []struct {
+		name, mkdir, want string
+		exit              int
+	}{
+		{"create", "18", "create private guest helper directory: exit status 18", 18},
+		{"run and cleanup", "0", "exit status 19\nremove temporary guest helper: exit status 20", 19},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TEST_MKDIR", tc.mkdir)
+			c := commands{host: installedHost, name: doctorVM}
+			err := c.guestStage(t.Context(), io.Discard, "doctor")
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.exit || err.Error() != tc.want {
+				t.Errorf("guestStage() = %v, want %q with status %d", err, tc.want, tc.exit)
+			}
+		})
+	}
+}
