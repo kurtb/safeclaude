@@ -38,7 +38,7 @@ func (h host) run(args []string) int {
 	dns := len(args) == 2 && args[0] == "dns"
 	usage := len(args) == 2 && args[0] == "usage"
 	if !apply && !firewall && !restore && !dns && !usage {
-		fmt.Fprintln(h.stderr, "usage: devvm-host-network apply | firewall [--restore]")
+		fmt.Fprintln(h.stderr, "usage: devvm-host-network apply | firewall [--restore] | dns UPSTREAM | usage BRIDGE_CIDR")
 		return 2
 	}
 	if os.Geteuid() != h.rootUID {

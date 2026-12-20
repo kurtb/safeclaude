@@ -445,7 +445,7 @@ func TestWriteAtomic(t *testing.T) {
 }
 
 func TestRunUsage(t *testing.T) {
-	const usage = "usage: devvm-host-network apply | firewall [--restore]\n"
+	const usage = "usage: devvm-host-network apply | firewall [--restore] | dns UPSTREAM | usage BRIDGE_CIDR\n"
 	for _, tt := range []struct {
 		name string
 		args []string
