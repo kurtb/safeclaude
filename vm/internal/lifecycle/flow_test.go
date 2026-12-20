@@ -659,6 +659,42 @@ func TestRestoreFailures(t *testing.T) {
 	}
 }
 
+func TestInterruptDuringRebuildDNS(t *testing.T) {
+	for _, step := range []string{"dnsmasq", "private extras"} {
+		t.Run(step, func(t *testing.T) {
+			d, _, calls, stderr := testHost(t)
+			t.Setenv("INCUS_TEST_REMOTE", "local")
+			switch step {
+			case "dnsmasq":
+				checkService = func(ctx context.Context) error {
+					if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+						t.Fatal(err)
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}
+			case "private extras":
+				if os.Geteuid() == 0 {
+					t.Skip("root can read a mode-000 file")
+				}
+				writeFile(t, filepath.Join(d.host.Etc, "allowlist.local"), "private.test", 0)
+				writeFile(t, filepath.Join(filepath.Dir(d.cli.Path()), "sudo"),
+					"#!/bin/sh\nkill -INT \"$PPID\"\nexec sleep 5\n", 0o755)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			err := d.rebuildImage(ctx)
+			var interrupted interruptError
+			if !errors.As(err, &interrupted) || interrupted.ExitCode() != 130 {
+				t.Fatalf("rebuild = %v, want SIGINT status 130", err)
+			}
+			if stderr.Len() != 0 || index(calls(), "network create ") >= 0 {
+				t.Errorf("unexpected diagnostics or network changes: %s\n%s", stderr, calls())
+			}
+		})
+	}
+}
+
 func TestInterruptDuringAgentProbe(t *testing.T) {
 	for _, verb := range []string{"restore", "rebuild-image"} {
 		t.Run(verb, func(t *testing.T) {

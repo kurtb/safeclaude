@@ -40,6 +40,9 @@ func (h HostFiles) DNSConfig(ctx context.Context, stderr io.Writer) (string, err
 	cmd := exec.CommandContext(ctx, "sudo", filepath.Join(h.Dir, "devvm-host-network"), "dns", upstream)
 	cmd.Stdout, cmd.Stderr = &raw, stderr
 	if err := cmd.Run(); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return "", cause
+		}
 		return "", fmt.Errorf("render allowlist DNS config: %w", err)
 	}
 	return strings.TrimRight(raw.String(), "\n"), nil
@@ -58,6 +61,9 @@ func (d driver) checkDNSMasq(ctx context.Context) error {
 		return cause
 	}
 	if err := checkService(ctx); err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
 		fmt.Fprintln(d.stderr, err)
 		return ErrDNSMasq
 	}
