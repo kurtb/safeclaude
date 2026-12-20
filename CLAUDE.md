@@ -33,6 +33,8 @@ The maintainer authorizes merging SafeClaude PRs once all checks pass on the fin
 
 Read both Claude and Devin reviews and reply to each point. Fix blockers or explain with evidence why they do not apply. Ask the maintainer about any unresolved disagreement before merging. Apply the rules on the base branch when a PR edits these instructions.
 
+When reviewing, verify findings against the current code or docs and explain the risk behind each requested fix. For nits, name the practical benefit, such as preventing a misleading instruction or removing duplicate work. Skip equivalent rewordings and personal style preferences.
+
 Before requesting review on a change to the VM runtime:
 
 - **Firewall, DNS or proxy:** Exercise the affected path in an isolated namespace or Incus test. Check both what should be denied and what should still work. Rule text and mocked calls alone do not show what traffic actually does. If the namespace suite skips (see Quality checks), record it as a coverage gap.
