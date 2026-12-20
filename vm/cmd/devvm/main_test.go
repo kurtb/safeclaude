@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 )
 
@@ -80,6 +82,43 @@ func TestUnsupportedHost(t *testing.T) {
 	}
 }
 
+func TestListLaunchErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name               string
+		lookupErr, execErr error
+		status             int
+		stderr             string
+	}{
+		{"lookup denied", os.ErrPermission, nil, 126, "devvm list: permission denied\n"},
+		{"removed after lookup", nil, syscall.ENOENT, 127, "devvm list: no such file or directory\n"},
+		{"execution denied", nil, syscall.EACCES, 126, "devvm list: permission denied\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const incus = "/stub/bin/incus"
+			lookup := func(name string) (string, error) {
+				if name != "incus" {
+					t.Fatalf("unexpected executable %q", name)
+				}
+				if tt.lookupErr != nil {
+					return "", tt.lookupErr
+				}
+				return incus, nil
+			}
+			replace := func(path string, argv []string) error {
+				want := []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}
+				if tt.lookupErr != nil || path != incus || !slices.Equal(argv, want) {
+					t.Fatalf("unexpected exec(%q, %q)", path, argv)
+				}
+				return tt.execErr
+			}
+			var stderr bytes.Buffer
+			if got := listInstances(lookup, replace, &stderr); got != tt.status || stderr.String() != tt.stderr {
+				t.Fatalf("got (%d, %q), want (%d, %q)", got, stderr.String(), tt.status, tt.stderr)
+			}
+		})
+	}
+}
+
 func TestListRejectsMissingOrRelativeIncus(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -87,18 +126,69 @@ func TestListRejectsMissingOrRelativeIncus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
-		name string
-		path string
-		want int
+		name, path string
+		status     int
+		stderr     string
 	}{
-		{"missing", filepath.Join(dir, "absent"), 1},
-		{"current directory", ".", 126},
+		{"missing", filepath.Join(dir, "absent"), 1, "incus not installed\n"},
+		{"current directory", ".", 126, "devvm list: exec: \"incus\": cannot run executable found relative to current directory; use an absolute Incus directory in PATH\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("PATH", tt.path)
 			t.Setenv("GODEBUG", "execerrdot=1")
-			if got := listInstances(); got != tt.want {
-				t.Errorf("listInstances() = %d, want %d", got, tt.want)
+			replace := func(path string, argv []string) error {
+				t.Fatalf("unexpected exec(%q, %q)", path, argv)
+				return nil
+			}
+			var stderr bytes.Buffer
+			if got := listInstances(exec.LookPath, replace, &stderr); got != tt.status || stderr.String() != tt.stderr {
+				t.Fatalf("got (%d, %q), want (%d, %q)", got, stderr.String(), tt.status, tt.stderr)
+			}
+		})
+	}
+}
+
+func TestListInstances(t *testing.T) {
+	childArgs := []string{"-test.run=^TestListInstances$", "--", "list-child"}
+	if slices.Equal(os.Args[1:], childArgs) {
+		// Exec resets caught signals to default but preserves inherited ignores.
+		signal.Notify(make(chan os.Signal, 1), os.Interrupt)
+		// Successful exec replaces this child. Exit on failure instead of running the parent test.
+		os.Exit(run(".", []string{"list"}, "linux", "version"))
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name, script   string
+		stdout, stderr string
+		status         int
+	}{
+		{"running VM", `printf 'NAME STATUS\ndevvm-app RUNNING\n'`, "NAME STATUS\ndevvm-app RUNNING\n", "", 0},
+		{"empty", "exit 0", "", "", 0},
+		{"malformed output passes through", `printf 'not a table\377'; echo warning >&2`, "not a table\xff", "warning\n", 0},
+		{"daemon unavailable", "echo 'could not reach Incus' >&2; exit 42", "", "could not reach Incus\n", 42},
+		{"interrupted", "printf partial; kill -INT $$", "partial", "", -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "incus"), []byte("#!/bin/sh\n"+tt.script+"\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), exe, childArgs...)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + dir}
+			var out, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &stderr
+			if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+				t.Fatal(err)
+			}
+			if code := cmd.ProcessState.ExitCode(); code != tt.status || out.String() != tt.stdout || stderr.String() != tt.stderr {
+				t.Fatalf("got (%d, %q, %q), want (%d, %q, %q)", code, out.String(), stderr.String(), tt.status, tt.stdout, tt.stderr)
+			}
+			if tt.status == -1 && cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
+				t.Fatalf("expected SIGINT, got %v", cmd.ProcessState)
 			}
 		})
 	}

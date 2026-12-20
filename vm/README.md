@@ -5,24 +5,84 @@ Docker/minikube and a **host-enforced, default-deny egress allowlist**. One VM
 per project (`devvm-<basename>-<hash>`), walk-up-and-boot, **clone-only** (no host
 filesystem mounted into the guest).
 
-## Why not one tool everywhere
+## Runtime and test design
 
-The VM substrate is OS-specific — no single manager spans Linux/Mac/Windows. So
-`devvm` is a **neutral contract + per-OS driver backends**, sharing everything
-that can be shared.
+**Today:** One CLI does not mean one executable. The [packager](../ci/package-vm.sh)
+builds three runtime binaries per Linux architecture and a separate release verifier.
 
-| Shared (all OS) | Per-OS driver |
+| Component | Where it runs and what it does |
 |---|---|
-| `allowlist.conf` — egress allowlist (domain names) | `internal/lifecycle/` — Incus driver |
-| `devvm-guest setup` — base guest setup for `devvm upgrade` and `devvm rebuild-image` | `internal/incus/` — Incus CLI client, instance state and isolation check |
-| `test/` — local rig + boundary tests for the egress stack (no Incus needed) | |
-| `devvm-guest tools` — optional dev toolbox + agent CLIs, run by hand as `dev` | |
-| `cmd/devvm-host-network/` + `proxy/haproxy.cfg` — by-name proxy + nftables (DNS is the driver's) | |
-| `cmd/devvm/` — CLI, OS detection and dispatch | |
+| `devvm` | Host CLI and Incus lifecycle. Installing on the host requires root (e.g. via sudo). Some operations, including `clean` and `stats`, still call Python. |
+| `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
+| `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
+| `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
 
-```
-devvm help
-```
+**Proposed:** Build one Go `devvm` executable per supported architecture for
+first-party runtime commands. Preserve command names, flags, output, exit status,
+existing VM identities and upgrades. Keep external dependencies such as Incus
+and HAProxy; the binary is not a substitute for their services or configuration.
+Keep the verified bootstrap independent of any previously installed runtime.
+
+Sharing code does not share authority:
+
+- Host administration still requires host privileges and trusted, root-owned
+  files. An alias or mode flag may select an operation, never authorize it.
+- Stage only the required executable in the VM, not host credentials, sockets
+  or filesystem mounts. Keep guest logins and credentials inside the VM.
+- Guest root must have no control over host policy.
+
+### Which tests belong where?
+
+| Question | Test |
+|---|---|
+| How does a command respond when Incus fails? | Go unit test. Stub Incus and other external processes, supply output and exit status, then check diagnostics, return status and cleanup without a live VM. |
+| Does the installed command work on a real host and guest? | Prefer Bash. Run the CLI on a disposable host and use `incus exec` for guest assertions, such as checking the login identity. Check both allowed and denied traffic against real enforcement. |
+| Is a release safe to publish? | Keep simple build and verification recipes in Bash. Use Go for substantial decisions such as parsing scan results. Test that an invalid result blocks publication, not the order of shell commands. |
+
+The target is **100% Go statement coverage of runtime code by unit tests**,
+not a measured result or current CI threshold. From `vm/`, use
+`go test -cover ./cmd/... ./internal/...` to inspect per-package coverage.
+Report uncovered paths; do not count stubs as proof of isolation. Keep the
+[live checks](#validation-status) even when unit coverage reaches the target.
+
+### Command parity checklist
+
+Use this map when changing dispatch. The last column names the suite responsible
+for proving parity, not a claim that every case is covered today. Paths are
+relative to `vm/` except for repository-level `ci/`. “Operator” means a trusted
+host user with Incus access, not an untrusted guest.
+
+**Known gaps:** Go statement coverage does not measure the Python implementations
+of `clean` and `stats` or prove that two live projects are isolated. Run the
+Python regressions and the separate two-VM check for those outcomes.
+
+| Entry point | Caller and inputs | Outcome to preserve and test owner |
+|---|---|---|
+| `devvm help`, `-h`, `--help`, argument parsing | Host user; flags and project name | Usage, invalid arguments and exit codes: `cmd/devvm`, `ci/test-devvm-cli.sh` |
+| No command, `up`, `shell` | Operator; directory or `--name`, Git origin, terminal | Same VM identity, sanitized clone URL, shell without implicit start, terminal handoff: `internal/lifecycle`, `ci/test-devvm-cli.sh` |
+| `stop`, `rm`, `snapshot`, `restore` | Operator; project and snapshot label where applicable | Correct target, status and restored disk state: `internal/lifecycle`, `test/incus-integration.sh` |
+| `upgrade`, `rebuild-image` | Operator; existing VM or private image, guest payload | Repeatable setup, clean image and distinct clones: `internal/lifecycle`, `test/incus-integration.sh` |
+| `list`, `stats`, `clean` | Operator; Incus inventory, optional `clean --yes` | VM filtering, resource totals and preview before deletion: `ci/test-devvm-list.sh`, `test/{stats,clean}-test.py` |
+| `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
+| `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
+| `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
+| `install.sh`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject bad provenance before mutation; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
+| `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `cmd/devvm-guest`, `test/incus-integration.sh` |
+| Guest `editor-setup`, `doctor`, `check-login-tools` | Guest root for editor setup and staged diagnostics; public key and domains. Login checks run as dev | Local SSH transport, DNS/TLS errors and tool visibility: `internal/guestdoctor`, `test/editor-test.sh`, `test/guest-tools-live.sh` |
+| Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `cmd/devvm-guest`, `test/guest-tools-live.sh` |
+| Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `cmd/devvm-guest` |
+
+**Shell exceptions:** A stock host must authenticate the verifier before
+running it; preserve the [bootstrap and sudo handoff](../README.md#install).
+Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable
+and the generated [guest adapters](cmd/devvm-guest/aliases.go) usable by explicit
+interpreter callers. Check forwarding and status in `ci/test-devvm-cli.sh` and
+`cmd/devvm-guest`. Adapters must not duplicate product logic.
+
+Keep CLI parity and live checks independent of the harness language. Before
+retiring any check, show that its replacement catches the same failures,
+including interrupted copies, guest login and tool ownership, and isolation
+between two running projects (`test/project-isolation.sh`).
 
 ### Unsupported hosts
 
