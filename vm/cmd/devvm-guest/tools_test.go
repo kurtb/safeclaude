@@ -439,6 +439,7 @@ func TestToolboxBase(t *testing.T) {
 			wantSudo: 2,
 			wantURLs: []string{release, release + ".sha256"},
 		},
+		{name: "Neovim download failed", installed: []string{"hadolint"}, wantErr: "curl: exit status 22", wantStatus: 22, wantSudo: 2, wantURLs: []string{neovim}},
 		{
 			name:       "hadolint manifest unavailable",
 			files:      map[string]string{hadolint: payload},
@@ -679,6 +680,9 @@ func TestToolboxMise(t *testing.T) {
 		wantURLs  []string
 		installed bool
 	}{
+		{name: "release lookup failed", wantErr: "curl: exit status 1", wantURLs: download[:1]},
+		{name: "artifact unavailable", files: map[string]string{"effective": good["effective"]}, wantErr: "curl: exit status 22", wantURLs: download[:2]},
+		{name: "manifest unavailable", files: map[string]string{"effective": good["effective"], artifact: payload}, wantErr: "curl: exit status 22", wantURLs: download},
 		{name: "verified install", files: good, wantURLs: download, installed: true},
 		{
 			name:     "checksum mismatch",
@@ -801,6 +805,7 @@ func TestToolboxAgents(t *testing.T) {
 			wantURLs:  []string{codexURL},
 			wantCodex: true,
 		},
+		{name: "cursor download failed", installed: []string{"codex", "gemini"}, wantErr: "curl: exit status 22", wantURLs: []string{cursorURL}},
 		{
 			name:          "cursor installer fails",
 			installed:     []string{"codex", "gemini"},

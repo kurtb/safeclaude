@@ -272,3 +272,65 @@ func TestCloudToolsInstallsGoogleCloudWhenOneToolIsMissing(t *testing.T) {
 		})
 	}
 }
+
+func TestCloudStagingErrors(t *testing.T) {
+	g := cloudGuest(t, "amd64")
+	release := pinCloudProgram(t, "amd64")
+	tmp := t.TempDir()
+	local := filepath.Join(g.home, ".local")
+	if err := g.installCloudTools(t.Context(), "amd64", local, release); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("staging without .local = %v", err)
+	}
+	put(t, filepath.Join(local, "bin"), "existing", 0600)
+	if err := g.cloudTools(t.Context()); err == nil || !strings.Contains(err.Error(), ".local/bin") {
+		t.Errorf("bin directory conflict = %v", err)
+	}
+	makeDir(t, filepath.Join(tmp, "google.list"))
+	if err := g.installGoogleCloud(t.Context(), "amd64", tmp); err == nil || !strings.Contains(err.Error(), "google.list") {
+		t.Errorf("write repository source = %v", err)
+	}
+	if calls := lines(t, filepath.Join(g.home, "sudo")); len(calls) != 2 {
+		t.Errorf("unexpected sudo after source failure: %q", calls)
+	}
+
+	dest := filepath.Join(tmp, "existing")
+	put(t, dest, "previous", 0600)
+	if err := publishExecutable(filepath.Join(tmp, "missing"), dest); !errors.Is(err, os.ErrNotExist) || read(t, dest) != "previous" {
+		t.Errorf("publish missing minikube = %v", err)
+	}
+}
+
+func TestCloudExtractionFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, tar, block, want string
+	}{
+		{"Pulumi extraction", "pulumi", "exit 19", "", "tar: exit status 19"},
+		{"Pulumi install directory", "pulumi", "exit 0", ".local/opt", ".local/opt"},
+		{"Pulumi archive lacks program", "pulumi", "exit 0", "", "rename"},
+		{"Helm extraction", "helm", "exit 21", "", "tar: exit status 21"},
+		{"minikube cache", "minikube", "exit 0", ".minikube/cache", ".minikube/cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := cloudGuest(t, "amd64")
+			pinCloudProgram(t, "amd64")
+			for _, tool := range []string{"gcloud", "kubectl", "pulumi", "helm", "minikube"} {
+				if tool != tc.tool {
+					stub(t, g, tool, "exit 0")
+				}
+			}
+			stub(t, g, "tar", tc.tar)
+			if tc.block != "" {
+				put(t, filepath.Join(g.home, tc.block), "existing", 0600)
+			}
+			if err := g.cloudTools(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("cloudTools = %v, want %q", err, tc.want)
+			}
+			if paths, err := filepath.Glob(filepath.Join(g.home, ".local/.devvm-cloud.*")); err != nil || len(paths) > 0 {
+				t.Errorf("staging files remain: %v, %v", paths, err)
+			}
+			if calls := lines(t, filepath.Join(g.home, "versions")); len(calls) > 0 {
+				t.Errorf("version checks ran after failure: %v", calls)
+			}
+		})
+	}
+}

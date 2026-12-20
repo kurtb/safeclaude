@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -19,6 +20,10 @@ var sshdConfig []byte
 var editorPublicKey = regexp.MustCompile(`^ssh-ed25519 [A-Za-z0-9+/]{68}$`)
 
 func (g *guest) editorSetup(ctx context.Context, publicKey string) error {
+	return g.editorSetupAt(ctx, "/", publicKey)
+}
+
+func (g *guest) editorSetupAt(ctx context.Context, root, publicKey string) error {
 	if g.euid != 0 {
 		return errors.New("run editor setup as root in the VM")
 	}
@@ -31,10 +36,10 @@ func (g *guest) editorSetup(ctx context.Context, publicKey string) error {
 	// Stdout is reserved for the host's public key, not installation logs.
 	setup := *g
 	setup.out = g.errOut
-	if err := setup.configureEditor(ctx, publicKey); err != nil {
+	if err := setup.configureEditor(ctx, root, publicKey); err != nil {
 		return err
 	}
-	key, err := g.output(ctx, "ssh-keygen", "-y", "-f", editorHostKey)
+	key, err := g.output(ctx, "ssh-keygen", "-y", "-f", filepath.Join(root, editorHostKey))
 	if err != nil {
 		return err
 	}
@@ -46,7 +51,7 @@ func (g *guest) editorSetup(ctx context.Context, publicKey string) error {
 	return err
 }
 
-func (g *guest) configureEditor(ctx context.Context, publicKey string) error {
+func (g *guest) configureEditor(ctx context.Context, root, publicKey string) error {
 	// Mask network SSH before the package post-install can start a listener.
 	for _, unit := range []string{"ssh.socket", "ssh.service"} {
 		if g.quiet(ctx, "systemctl", "is-active", "--quiet", unit) {
@@ -56,7 +61,8 @@ func (g *guest) configureEditor(ctx context.Context, publicKey string) error {
 	if err := g.run(ctx, "systemctl", "mask", "ssh.socket", "ssh.service"); err != nil {
 		return err
 	}
-	if !executable("/usr/sbin/sshd") {
+	sshd := filepath.Join(root, "usr/sbin/sshd")
+	if !executable(sshd) {
 		apt := g.withEnv(noninteractive)
 		if err := apt.run(ctx, "apt-get", "update"); err != nil {
 			return err
@@ -65,25 +71,27 @@ func (g *guest) configureEditor(ctx context.Context, publicKey string) error {
 			return err
 		}
 	}
-	if info, err := os.Stat(editorHostKey); errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
-		if err := g.run(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", editorHostKey); err != nil {
+	hostKey := filepath.Join(root, editorHostKey)
+	if info, err := os.Stat(hostKey); errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+		if err := g.run(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostKey); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	}
-	const tmpfiles = "/etc/tmpfiles.d/devvm-sshd.conf"
+	tmpfiles := filepath.Join(root, "etc/tmpfiles.d/devvm-sshd.conf")
 	if err := os.WriteFile(tmpfiles, []byte("d /run/sshd 0755 root root -\n"), 0644); err != nil {
 		return err
 	}
 	if err := g.run(ctx, "systemd-tmpfiles", "--create", tmpfiles); err != nil {
 		return err
 	}
-	if err := writeMode("/etc/ssh/devvm_authorized_keys", []byte(publicKey+"\n"), 0644); err != nil {
+	if err := writeMode(filepath.Join(root, "etc/ssh/devvm_authorized_keys"), []byte(publicKey+"\n"), 0644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(editorConfig, sshdConfig, 0644); err != nil {
+	config := filepath.Join(root, editorConfig)
+	if err := os.WriteFile(config, sshdConfig, 0644); err != nil {
 		return err
 	}
-	return g.run(ctx, "/usr/sbin/sshd", "-t", "-f", editorConfig)
+	return g.run(ctx, sshd, "-t", "-f", config)
 }

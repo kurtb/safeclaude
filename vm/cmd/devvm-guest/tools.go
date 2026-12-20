@@ -26,7 +26,11 @@ type toolbox struct {
 	gnuArch, altArch, fnmArch, miseArch string
 }
 
-func (g *guest) tools(ctx context.Context, groups []string) (retErr error) {
+func (g *guest) tools(ctx context.Context, groups []string) error {
+	return g.toolsForArch(ctx, groups, runtime.GOARCH)
+}
+
+func (g *guest) toolsForArch(ctx context.Context, groups []string, arch string) (retErr error) {
 	if g.euid == 0 {
 		return errors.New("run as dev, not root (it uses sudo where needed): devvm-guest tools")
 	}
@@ -54,13 +58,13 @@ func (g *guest) tools(ctx context.Context, groups []string) (retErr error) {
 		bun:   filepath.Join(g.home, ".bun"),
 		npm:   filepath.Join(g.home, ".npm-global"),
 	}
-	switch runtime.GOARCH {
+	switch arch {
 	case "amd64":
 		t.gnuArch, t.altArch, t.fnmArch, t.miseArch = "x86_64", "x86_64", "linux", "x64"
 	case "arm64":
 		t.gnuArch, t.altArch, t.fnmArch, t.miseArch = "aarch64", "arm64", "arm64", "arm64"
 	default:
-		return fmt.Errorf("unsupported architecture: %s", runtime.GOARCH)
+		return fmt.Errorf("unsupported architecture: %s", arch)
 	}
 
 	for _, dir := range []string{t.bin, filepath.Dir(t.rc)} {
@@ -225,6 +229,10 @@ func (t *toolbox) base(ctx context.Context) error {
 	if err := os.MkdirAll(t.opt, 0755); err != nil {
 		return err
 	}
+	return t.unpackNeovim(ctx, name)
+}
+
+func (t *toolbox) unpackNeovim(ctx context.Context, name string) error {
 	dest := filepath.Join(t.opt, name)
 	if err := os.RemoveAll(dest); err != nil {
 		return err

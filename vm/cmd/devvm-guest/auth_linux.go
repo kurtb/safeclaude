@@ -123,8 +123,15 @@ func (g *guest) promptToken(attr syscall.Termios) (token string, retErr error) {
 }
 
 func termios(file *os.File, op uintptr, attr *syscall.Termios) error {
-	for {
+	return retryInterrupted(func() syscall.Errno {
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), op, uintptr(unsafe.Pointer(attr)))
+		return errno
+	})
+}
+
+func retryInterrupted(call func() syscall.Errno) error {
+	for {
+		errno := call()
 		if errno == syscall.EINTR {
 			continue
 		}

@@ -454,3 +454,90 @@ func TestAuthInterruptedPromptExitsWith130(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestAuthGHDisappearsAfterCheck(t *testing.T) {
+	g, _, stderr := sampleGuest(t)
+	g = hostTools(t, g, "rm")
+	stub(t, g, "gh", `test "$2" = token
+rm "$0"
+exit 1`)
+	setStdin(t, g, "placeholder\n")
+	if err := g.auth(t.Context()); !errors.Is(err, exec.ErrNotFound) || stderr.Len() != 0 {
+		t.Errorf("auth = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestGuestTokenInputErrors(t *testing.T) {
+	g, _, stderr := sampleGuest(t)
+	g = g.withEnv("GH_TOKEN=placeholder")
+	in, err := os.Open(g.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.in = in
+	token, err := g.guestToken()
+	if err := in.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if token != "" || !errors.Is(err, syscall.EISDIR) || !strings.Contains(err.Error(), "read token from guest stdin") {
+		t.Errorf("read directory = %q, %v", token, err)
+	}
+	if token, err := g.guestToken(); token != "" || !errors.Is(err, syscall.EBADF) || !strings.Contains(err.Error(), "check guest terminal") {
+		t.Errorf("closed input = %q, %v", token, err)
+	}
+	if token, err := g.promptToken(syscall.Termios{}); token != "" || !errors.Is(err, syscall.EBADF) || !strings.Contains(err.Error(), "disable terminal echo") || stderr.Len() != 0 {
+		t.Errorf("prompt without echo control = %q, %v, stderr = %q", token, err, stderr)
+	}
+}
+
+// disconnectOnPrompt closes the input synchronously, after hiding echo but before reading.
+type disconnectOnPrompt struct {
+	in       *os.File
+	closeErr error
+}
+
+func (w *disconnectOnPrompt) Write(p []byte) (int, error) {
+	if w.in != nil {
+		w.closeErr = w.in.Close()
+		w.in = nil
+	}
+	return len(p), nil
+}
+
+func TestGuestTokenTerminalDisconnect(t *testing.T) {
+	_, slave := openPTY(t)
+	g, _, _ := sampleGuest(t)
+	in, err := os.OpenFile(slave.Name(), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &disconnectOnPrompt{in: in}
+	g.in, g.errOut = in, w
+	token, err := g.guestToken()
+	if w.in != nil {
+		if closeErr := in.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatalf("prompt missing: %v", err)
+	}
+	if w.closeErr != nil {
+		t.Fatal(w.closeErr)
+	}
+	if token != "" || !errors.Is(err, os.ErrClosed) || !errors.Is(err, syscall.EBADF) {
+		t.Errorf("disconnect = %q, %v, want both read and restore errors", token, err)
+	}
+}
+
+func TestRetryInterrupted(t *testing.T) {
+	calls := 0
+	err := retryInterrupted(func() syscall.Errno {
+		calls++
+		if calls == 1 {
+			return syscall.EINTR
+		}
+		return syscall.EIO
+	})
+	if !errors.Is(err, syscall.EIO) || calls != 2 {
+		t.Errorf("retry = %v after %d calls", err, calls)
+	}
+}

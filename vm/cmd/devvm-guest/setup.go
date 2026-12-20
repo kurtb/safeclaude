@@ -19,16 +19,20 @@ var workspaceProfile []byte
 const noninteractive = "DEBIAN_FRONTEND=noninteractive"
 
 func (g *guest) setup(ctx context.Context) error {
+	return g.setupAt(ctx, "/", os.Executable)
+}
+
+func (g *guest) setupAt(ctx context.Context, root string, executable func() (string, error)) error {
 	if g.euid != 0 {
 		return errors.New("run as root (in the VM): sudo devvm-guest setup")
 	}
 	if g.quiet(ctx, "systemctl", "is-active", "--quiet", "systemd-resolved.service") {
 		g.step("Guest DNS cache")
-		if err := os.MkdirAll("/etc/systemd/resolved.conf.d", 0755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, "etc/systemd/resolved.conf.d"), 0755); err != nil {
 			return err
 		}
 		// Resolve the original name via bridge DNS, not a cached off-list CNAME.
-		if err := os.WriteFile("/etc/systemd/resolved.conf.d/60-devvm-no-cache.conf", []byte("[Resolve]\nCache=no\n"), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "etc/systemd/resolved.conf.d/60-devvm-no-cache.conf"), []byte("[Resolve]\nCache=no\n"), 0644); err != nil {
 			return err
 		}
 		if err := g.run(ctx, "systemctl", "restart", "systemd-resolved.service"); err != nil {
@@ -46,7 +50,7 @@ func (g *guest) setup(ctx context.Context) error {
 	}
 
 	g.step("Guest-local GitHub login helper (not a login)")
-	self, err := os.Executable()
+	self, err := executable()
 	if err != nil {
 		return fmt.Errorf("locate guest setup binary: %w", err)
 	}
@@ -63,7 +67,7 @@ func (g *guest) setup(ctx context.Context) error {
 	if g.lookup("docker") != "" {
 		version, _ := g.output(ctx, "docker", "--version")
 		fmt.Fprintf(g.out, "already installed: %s\n", version)
-	} else if err := g.installDocker(ctx); err != nil {
+	} else if err := g.installDocker(ctx, root); err != nil {
 		return err
 	}
 
@@ -76,13 +80,13 @@ func (g *guest) setup(ctx context.Context) error {
 	if err := g.run(ctx, "usermod", "-aG", "docker", "dev"); err != nil {
 		return err
 	}
-	if err := writeMode("/etc/sudoers.d/dev", []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0440); err != nil {
+	if err := writeMode(filepath.Join(root, "etc/sudoers.d/dev"), []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0440); err != nil {
 		return err
 	}
 	if err := g.run(ctx, "install", "-d", "-o", "dev", "-g", "dev", "-m", "0755", "/home/dev/workspace"); err != nil {
 		return err
 	}
-	if err := writeMode("/etc/profile.d/devvm-workspace.sh", workspaceProfile, 0644); err != nil {
+	if err := writeMode(filepath.Join(root, "etc/profile.d/devvm-workspace.sh"), workspaceProfile, 0644); err != nil {
 		return err
 	}
 
@@ -119,10 +123,10 @@ func ubuntuCodename(data string) (string, error) {
 	return suite, nil
 }
 
-func (g *guest) installDocker(ctx context.Context) (retErr error) {
+func (g *guest) installDocker(ctx context.Context, root string) (retErr error) {
 	const repo = "https://download.docker.com/linux/ubuntu"
-	const keyring = "/etc/apt/keyrings/docker.asc"
-	data, err := os.ReadFile("/etc/os-release")
+	keyring := filepath.Join(root, "etc/apt/keyrings/docker.asc")
+	data, err := os.ReadFile(filepath.Join(root, "etc/os-release"))
 	if err != nil {
 		return err
 	}
@@ -153,7 +157,7 @@ func (g *guest) installDocker(ctx context.Context) (retErr error) {
 		return err
 	}
 	source := fmt.Sprintf("deb [arch=%s signed-by=%s] %s %s stable\n", arch, keyring, repo, suite)
-	if err := os.WriteFile("/etc/apt/sources.list.d/docker.list", []byte(source), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "etc/apt/sources.list.d/docker.list"), []byte(source), 0644); err != nil {
 		return err
 	}
 	if err := g.run(ctx, "apt-get", "-o", "APT::Update::Error-Mode=any", "update"); err != nil {

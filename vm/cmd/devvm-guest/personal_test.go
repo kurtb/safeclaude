@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -674,5 +675,49 @@ func TestInstallGstackInterruptStopsBrowser(t *testing.T) {
 	}
 	if files, err := os.ReadDir(tmp); err != nil || len(files) != 0 {
 		t.Errorf("temporary files remain: %v, %v", files, err)
+	}
+}
+
+func TestCheckoutLocalFailures(t *testing.T) {
+	g, _, _ := sampleGuest(t)
+	const repo = "https://example.invalid/repo"
+	stub(t, g, "git", `
+case "$*" in
+    check-ref-format*) exit 0 ;;
+    *"config --get remote.origin.url") echo https://example.invalid/repo ;;
+    *"rev-parse HEAD") exit 19 ;;
+    *"rev-parse --verify"*) echo commit ;;
+    *) exit 23 ;;
+esac`)
+	link := filepath.Join(g.home, "parent")
+	if err := os.Symlink("absent", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.checkout(t.Context(), filepath.Join(link, "repo"), repo, ""); !errors.Is(err, os.ErrExist) {
+		t.Errorf("create parent over dangling symlink = %v", err)
+	}
+	file := filepath.Join(g.home, "file")
+	put(t, file, "original", 0600)
+	if err := g.checkout(t.Context(), filepath.Join(file, "repo"), repo, ""); !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("inspect checkout = %v", err)
+	}
+	dir := filepath.Join(g.home, "checkout")
+	makeDir(t, filepath.Join(dir, ".git"))
+	if err := g.checkout(t.Context(), dir, repo, "main"); err == nil || !strings.Contains(err.Error(), "git: exit status 19") {
+		t.Errorf("unreadable HEAD = %v", err)
+	}
+}
+
+func TestGstackNeedsSmokeDirectory(t *testing.T) {
+	g, _, _ := sampleGuest(t)
+	dir := gstackCheckout(t, g)
+	g = g.withEnv("FAIL=")
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("TMPDIR", missing)
+	if err := g.installGstack(t.Context(), dir); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+		t.Errorf("installGstack = %v", err)
+	}
+	if calls := read(t, filepath.Join(g.home, "calls")); strings.Contains(calls, "browse goto") {
+		t.Errorf("launched browser without a state directory: %s", calls)
 	}
 }

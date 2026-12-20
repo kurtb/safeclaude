@@ -33,7 +33,7 @@ var cloudReleases = map[string]cloudRelease{
 	},
 }
 
-func (g *guest) cloudTools(ctx context.Context) (retErr error) {
+func (g *guest) cloudTools(ctx context.Context) error {
 	if g.euid == 0 {
 		return errors.New("run this inside the VM as dev after guest setup")
 	}
@@ -54,6 +54,10 @@ func (g *guest) cloudTools(ctx context.Context) (retErr error) {
 	if err := os.MkdirAll(bin, 0755); err != nil {
 		return err
 	}
+	return g.installCloudTools(ctx, arch, local, release)
+}
+
+func (g *guest) installCloudTools(ctx context.Context, arch, local string, release cloudRelease) (retErr error) {
 	tmp, err := os.MkdirTemp(local, ".devvm-cloud.")
 	if err != nil {
 		return err
@@ -130,10 +134,14 @@ func (g *guest) installMinikube(ctx context.Context, release cloudRelease, arch,
 	if err := g.fetchVerified(ctx, url, path, release.minikubeSHA); err != nil {
 		return err
 	}
+	return publishExecutable(path, filepath.Join(local, "bin/minikube"))
+}
+
+func publishExecutable(path, dest string) error {
 	if err := os.Chmod(path, 0755); err != nil {
 		return err
 	}
-	return os.Rename(path, filepath.Join(local, "bin/minikube"))
+	return os.Rename(path, dest)
 }
 
 // reportCloudVersions fails when an installed tool cannot run.

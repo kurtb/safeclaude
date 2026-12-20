@@ -151,6 +151,7 @@ func TestGuestSanitizeImageRefusesUnexpectedEntries(t *testing.T) {
 		dir, file string
 		wantCalls string
 	}{
+		{name: "Docker data parent is a file", file: "var/lib", wantCalls: "systemctl\n"},
 		{name: "Docker key is a directory", dir: "etc/docker/key.json/nested", wantCalls: "systemctl\n"},
 		{name: "host key is a directory", dir: "etc/ssh/ssh_host_ed25519_key/nested", wantCalls: "systemctl\n"},
 		{name: "shell history is a directory", dir: "home/dev/.bash_history/nested", wantCalls: "systemctl\n"},
