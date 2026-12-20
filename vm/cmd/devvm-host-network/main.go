@@ -15,6 +15,8 @@ import (
 type host struct {
 	installDir, etcDir, runDir, proxyUnit string
 	stdout, stderr                        io.Writer
+	rootUID                               int    // uid that must run the command and own trusted files; 0 outside tests
+	python                                string // interpreter that runs allowlist.py; /usr/bin/python3 outside tests
 }
 
 func main() {
@@ -43,7 +45,12 @@ func run(args []string) int {
 		proxyUnit:  "/etc/systemd/system/devvm-proxy.service",
 		stdout:     os.Stdout,
 		stderr:     os.Stderr,
+		python:     "/usr/bin/python3",
 	}
+	return h.run(args)
+}
+
+func (h host) run(args []string) int {
 	apply := len(args) == 1 && args[0] == "apply"
 	firewall := len(args) == 1 && args[0] == "firewall"
 	restore := len(args) == 2 && args[0] == "firewall" && args[1] == "--restore"
@@ -51,7 +58,7 @@ func run(args []string) int {
 		fmt.Fprintln(h.stderr, "usage: devvm-host-network apply | firewall [--restore]")
 		return 2
 	}
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != h.rootUID {
 		fmt.Fprintln(h.stderr, "devvm-host-network must run as root")
 		return 1
 	}
@@ -78,23 +85,24 @@ func command(stdout, stderr io.Writer, name string, args ...string) error {
 	return cmd.Run()
 }
 
-func trusted(path string) error {
+func (h host) trusted(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if info.Sys().(*syscall.Stat_t).Uid != 0 || info.Mode().Perm()&0o022 != 0 ||
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(h.rootUID) || info.Mode().Perm()&0o022 != 0 ||
 		(!info.IsDir() && !info.Mode().IsRegular()) {
 		return fmt.Errorf("%s must be root-owned, not group/world-writable, and not a symlink", path)
 	}
 	return nil
 }
 
-func trustedDir(dir string) error {
+func (h host) trustedDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return trusted(dir)
+	return h.trusted(dir)
 }
 
 func lock(path string) (*os.File, error) {

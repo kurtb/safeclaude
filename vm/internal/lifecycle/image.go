@@ -27,8 +27,8 @@ type image struct {
 	Properties        map[string]string
 }
 
-func (d driver) localBaseImage() (*image, error) {
-	out, err := d.output("image", "list", "local:", baseAlias, "--format", "json")
+func (d driver) localBaseImage(ctx context.Context) (*image, error) {
+	out, err := d.output(ctx, "image", "list", "local:", baseAlias, "--format", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -61,11 +61,11 @@ func (im *image) baseFingerprint() string {
 }
 
 func fitsBaseDisk(ctx context.Context, disk string) bool {
-	if strings.HasSuffix(disk, "kB") {
-		disk = strings.TrimSuffix(disk, "kB") + "KB"
+	if size, ok := strings.CutSuffix(disk, "kB"); ok {
+		disk = size + "KB"
 	}
-	if strings.HasSuffix(disk, " bytes") {
-		disk = strings.TrimSuffix(disk, " bytes") + "B"
+	if size, ok := strings.CutSuffix(disk, " bytes"); ok {
+		disk = size + "B"
 	}
 	// Match the existing GNU numfmt treatment of SI, IEC and fractional sizes.
 	out, err := exec.CommandContext(ctx, "numfmt", "--from=auto", "--suffix=B", "--", disk).Output()
@@ -83,15 +83,15 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-func (d driver) createIfAbsent(net string) error {
-	if d.probe("info", d.name) {
+func (d driver) createIfAbsent(ctx context.Context, net string) error {
+	if d.probe(ctx, "info", d.name) {
 		return nil
 	}
 	src := ubuntuImage
 	disk := envOr("DEVVM_DISK", "40GiB")
-	remote, err := d.output("remote", "get-default")
-	if err == nil && remote == "local" && fitsBaseDisk(d.ctx, disk) {
-		im, err := d.localBaseImage()
+	remote, err := d.output(ctx, "remote", "get-default")
+	if err == nil && remote == "local" && fitsBaseDisk(ctx, disk) {
+		im, err := d.localBaseImage(ctx)
 		if err != nil {
 			fmt.Fprintln(d.stderr, "Could not read the local base image; using bare Ubuntu.")
 		} else if fingerprint := im.baseFingerprint(); fingerprint != "" {
@@ -100,32 +100,31 @@ func (d driver) createIfAbsent(net string) error {
 	}
 	fmt.Fprintf(d.stdout, "Creating %s (stopped) ...\n", d.name)
 	// Initialize stopped: enforcement is installed and checked before first boot.
-	return d.incus("init", src, d.name, "--vm", "-c", "limits.cpu="+envOr("DEVVM_CPUS", "4"),
+	return d.incus(ctx, "init", src, d.name, "--vm", "-c", "limits.cpu="+envOr("DEVVM_CPUS", "4"),
 		"-c", "limits.memory="+envOr("DEVVM_MEMORY", "8GiB"), "-d", "root,size="+disk,
 		"-c", "boot.autostart=false", "--network", net)
 }
 
-func (d driver) rebuildImage() error {
-	ctx, stop := operationContext(d.ctx, "image build")
+func (d driver) rebuildImage(ctx context.Context) error {
+	ctx, stop := operationContext(ctx, "image build")
 	defer stop()
-	d.ctx = ctx
 
-	remote, err := d.output("remote", "get-default")
+	remote, err := d.output(ctx, "remote", "get-default")
 	if err != nil {
 		return err
 	}
 	if remote != "local" {
 		return errors.New("devvm rebuild-image requires the local Incus remote")
 	}
-	im, err := d.localBaseImage()
+	im, err := d.localBaseImage(ctx)
 	if err != nil {
 		return err
 	}
 	old := im.baseFingerprint()
 	if im != nil && old == "" {
-		return fmt.Errorf("Refusing to replace an unrelated image at %s", baseAlias)
+		return fmt.Errorf("refusing to replace an unrelated image at %s", baseAlias)
 	}
-	pool, err := d.output("profile", "device", "get", "default", "root", "pool")
+	pool, err := d.output(ctx, "profile", "device", "get", "default", "root", "pool")
 	if err != nil {
 		return err
 	}
@@ -147,19 +146,26 @@ func (d driver) rebuildImage() error {
 	if err != nil {
 		return err
 	}
-	return d.buildOnBridge(net, pool, old, payload)
+	return d.buildOnBridge(ctx, net, pool, old, payload)
 }
 
-type interruptedOperation struct {
+// An interruptError is the cancellation cause of an operation stopped by a signal.
+type interruptError struct {
 	operation string
-	signal    syscall.Signal
+	signal    os.Signal
 }
 
-func (e interruptedOperation) Error() string {
+func (e interruptError) Error() string {
 	return e.operation + " interrupted: " + e.signal.String()
 }
 
-func (e interruptedOperation) ExitCode() int { return 128 + int(e.signal) }
+// ExitCode follows the shell convention for a command killed by a signal.
+func (e interruptError) ExitCode() int {
+	if sig, ok := e.signal.(syscall.Signal); ok {
+		return 128 + int(sig)
+	}
+	return 1
+}
 
 func operationContext(parent context.Context, operation string) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(parent)
@@ -168,7 +174,7 @@ func operationContext(parent context.Context, operation string) (context.Context
 	go func() {
 		select {
 		case sig := <-signals:
-			cancel(interruptedOperation{operation, sig.(syscall.Signal)})
+			cancel(interruptError{operation, sig})
 		case <-ctx.Done():
 		}
 	}()
@@ -178,62 +184,61 @@ func operationContext(parent context.Context, operation string) (context.Context
 	}
 }
 
-func (d driver) buildOnBridge(net, pool, old string, payload *os.File) error {
-	if err := d.ensureLegacyNetwork(); err != nil {
+func (d driver) buildOnBridge(ctx context.Context, net, pool, old string, payload *os.File) error {
+	if err := d.ensureLegacyNetwork(ctx); err != nil {
 		return err
 	}
-	raw, err := d.rawDNS()
+	raw, err := d.rawDNS(ctx)
 	if err != nil {
 		return err
 	}
-	return d.withBuilder(net, raw, pool, func() error {
-		return d.provisionAndPublish(net, old, payload)
+	return d.withBuilder(ctx, net, raw, pool, func() error {
+		return d.provisionAndPublish(ctx, net, old, payload)
 	})
 }
 
-func (d driver) withBuilder(net, raw, pool string, build func() error) (result error) {
-	if err := d.createBuilderResource(d.projectNetworkArgs(net, raw)...); err != nil {
+func (d driver) withBuilder(ctx context.Context, net, raw, pool string, build func() error) (result error) {
+	if err := d.createBuilderResource(ctx, d.projectNetworkArgs(net, raw)...); err != nil {
 		return err
 	}
 	var vmCreated bool
 	defer func() {
-		cleanup := d
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), 2*time.Minute)
+		// Clean up even after the build was interrupted.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		cleanup.ctx = ctx
 		if vmCreated {
-			result = errors.Join(result, cleanup.incus("delete", "-f", d.name))
+			result = errors.Join(result, d.incus(ctx, "delete", "-f", d.name))
 		}
-		result = errors.Join(result, cleanup.incus("network", "delete", net))
+		result = errors.Join(result, d.incus(ctx, "network", "delete", net))
 	}()
 
 	// Use the pool, not the default profile: no host devices or cloud-init data.
-	if err := d.createBuilderResource("init", ubuntuImage, d.name, "--vm", "--no-profiles",
+	if err := d.createBuilderResource(ctx, "init", ubuntuImage, d.name, "--vm", "--no-profiles",
 		"--storage", pool, "--network", net, "-d", "root,size="+baseDisk,
 		"-c", "limits.cpu=2", "-c", "limits.memory=3GiB", "-c", "boot.autostart=false"); err != nil {
 		return err
 	}
 	vmCreated = true
-	if cause := context.Cause(d.ctx); cause != nil {
+	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
 	return build()
 }
 
-func (d driver) createBuilderResource(args ...string) error {
-	if cause := context.Cause(d.ctx); cause != nil {
+func (d driver) createBuilderResource(ctx context.Context, args ...string) error {
+	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
 	// Once Incus receives a create request, wait for the result so cleanup knows
 	// what succeeded. Neither a CLI cancellation nor a terminal signal to the
 	// CLI's process group should orphan that operation.
-	return d.protectedIncus(20*time.Minute, args...)
+	return d.protectedIncus(ctx, 20*time.Minute, args...)
 }
 
-func (d driver) protectedIncus(timeout time.Duration, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), timeout)
+func (d driver) protectedIncus(ctx context.Context, timeout time.Duration, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.incusPath, args...)
+	cmd := d.cli.Command(ctx, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stdout, cmd.Stderr = d.stdout, d.stderr
 	if err := cmd.Run(); err != nil {
@@ -242,46 +247,46 @@ func (d driver) protectedIncus(timeout time.Duration, args ...string) error {
 	return nil
 }
 
-func (d driver) provisionAndPublish(net, old string, payload *os.File) error {
-	if _, err := d.checkProjectDevices(net); err != nil {
+func (d driver) provisionAndPublish(ctx context.Context, net, old string, payload *os.File) error {
+	if _, err := d.checkProjectDevices(ctx, net); err != nil {
 		return err
 	}
-	if err := d.applyEgress(); err != nil {
+	if err := d.applyEgress(ctx); err != nil {
 		return err
 	}
-	if err := d.checkDNSMasq(); err != nil {
+	if err := d.checkDNSMasq(ctx); err != nil {
 		return err
 	}
-	if err := d.incus("start", d.name); err != nil {
+	if err := d.incus(ctx, "start", d.name); err != nil {
 		return err
 	}
-	if err := d.waitAgent(); err != nil {
+	if err := d.waitAgent(ctx); err != nil {
 		return err
 	}
-	if err := d.waitCloudInit(); err != nil {
+	if err := d.waitCloudInit(ctx); err != nil {
 		return err
 	}
-	if err := d.installGuestBase(payload); err != nil {
+	if err := d.installGuestBase(ctx, payload); err != nil {
 		return err
 	}
-	if err := d.runGuestLifecycle("sanitize-image"); err != nil {
+	if err := d.runGuestLifecycle(ctx, "sanitize-image"); err != nil {
 		return err
 	}
-	if err := d.incus("stop", d.name, "--timeout", "120"); err != nil {
+	if err := d.incus(ctx, "stop", d.name, "--timeout", "120"); err != nil {
 		return err
 	}
-	return d.publishBaseImage(old)
+	return d.publishBaseImage(ctx, old)
 }
 
-func (d driver) publishBaseImage(old string) error {
+func (d driver) publishBaseImage(ctx context.Context, old string) error {
 	// Keep QCOW2 separate so dir pools don't extract it before each import.
-	cmd := exec.CommandContext(d.ctx, d.incusPath, "publish", d.name, "local:", "--quiet", "--format", "split",
+	cmd := d.cli.Command(ctx, "publish", d.name, "local:", "--quiet", "--format", "split",
 		"--compression", "none", "devvm.base="+baseAlias, "description=SafeClaude Ubuntu 24.04 base")
 	cmd.Stderr = d.stderr
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		if cause := context.Cause(d.ctx); cause != nil {
+		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
 		return fmt.Errorf("incus publish: %w", err)
@@ -292,18 +297,18 @@ func (d driver) publishBaseImage(old string) error {
 		return fmt.Errorf("could not read the published image fingerprint: %s", result)
 	}
 	if old == "" {
-		if err := d.incus("image", "alias", "create", "local:"+baseAlias, fingerprint); err != nil {
+		if err := d.incus(ctx, "image", "alias", "create", "local:"+baseAlias, fingerprint); err != nil {
 			return err
 		}
 	} else {
-		project, err := d.output("project", "get-current", "local:")
+		project, err := d.output(ctx, "project", "get-current", "local:")
 		if err != nil {
 			return err
 		}
 		// Retarget atomically; concurrent replacements are last-writer-wins.
 		payload := `{"target":"` + fingerprint + `"}`
 		query := "local:/1.0/images/aliases/" + baseAlias + "?project=" + url.QueryEscape(project)
-		if err := d.incus("query", "-X", "PATCH", "-d", payload, query); err != nil {
+		if err := d.incus(ctx, "query", "-X", "PATCH", "-d", payload, query); err != nil {
 			return err
 		}
 		fmt.Fprintf(d.stdout, "Previous image retained at %s.\n", old)

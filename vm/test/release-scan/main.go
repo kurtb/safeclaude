@@ -60,7 +60,11 @@ func fromEnv() (*gate, error) {
 		return nil, errors.New("missing or invalid GITHUB_SHA")
 	}
 	g.api = "https://api.devin.ai/v3/organizations/" + org + "/code-scans"
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("default HTTP transport was replaced")
+	}
+	transport := base.Clone()
 	transport.DialContext = (&net.Dialer{Timeout: 15 * time.Second}).DialContext
 	g.client = &http.Client{Transport: transport, Timeout: time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -165,7 +169,8 @@ func (g *gate) request(ctx context.Context, method, path string, payload []byte)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
-	case 408, 429, 500, 502, 503, 504:
+	case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return nil, method == http.MethodGet, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

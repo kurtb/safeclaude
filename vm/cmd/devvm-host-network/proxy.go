@@ -23,7 +23,7 @@ func (h host) apply() error {
 	for _, path := range []string{h.installDir, filepath.Join(h.installDir, "allowlist.py"),
 		filepath.Join(h.installDir, "allowlist.conf"), filepath.Join(h.installDir, "haproxy.cfg"),
 		filepath.Join(h.installDir, "bogons.lst")} {
-		if err := trusted(path); err != nil {
+		if err := h.trusted(path); err != nil {
 			return fmt.Errorf("%w; run install-host.sh", err)
 		}
 	}
@@ -38,7 +38,7 @@ func (h host) apply() error {
 		return err
 	}
 	defer l.Close()
-	if err := trustedDir(h.etcDir); err != nil {
+	if err := h.trustedDir(h.etcDir); err != nil {
 		return err
 	}
 	n, err := networkFromEnv()
@@ -73,7 +73,7 @@ func (h host) apply() error {
 func (h host) prepareProxyFiles(n network) (proxyFiles, error) {
 	lists := []string{filepath.Join(h.installDir, "allowlist.conf")}
 	local := filepath.Join(h.etcDir, "allowlist.local")
-	switch err := trusted(local); {
+	switch err := h.trusted(local); {
 	case err == nil:
 		lists = append(lists, local)
 	case !errors.Is(err, os.ErrNotExist):
@@ -81,7 +81,7 @@ func (h host) prepareProxyFiles(n network) (proxyFiles, error) {
 	}
 	var domains bytes.Buffer
 	args := append([]string{"-IB", filepath.Join(h.installDir, "allowlist.py")}, lists...)
-	if err := command(&domains, h.stderr, "/usr/bin/python3", args...); err != nil {
+	if err := command(&domains, h.stderr, h.python, args...); err != nil {
 		return proxyFiles{}, fmt.Errorf("read effective allowlist: %w", err)
 	}
 	proxy, err := os.ReadFile(filepath.Join(h.installDir, "haproxy.cfg"))
@@ -229,7 +229,7 @@ func (h host) updateProxy(action, applied string, files proxyFiles) error {
 		fmt.Fprintln(h.stdout, "note: proxy (re)started; any open connections from guests were cut")
 	}
 	// Compare future applies with what systemd actually loaded, not /etc/devvm.
-	if err := trustedDir(applied); err != nil {
+	if err := h.trustedDir(applied); err != nil {
 		return err
 	}
 	return files.publish(applied)

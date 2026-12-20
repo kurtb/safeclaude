@@ -44,8 +44,8 @@ func TestUnsupportedHost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "incus"), []byte("#!/bin/sh\n: > called\nexit 99\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	const darwin = "devvm: darwin-lima driver not implemented yet (see comments for the plan).\n"
-	const wsl = "devvm: windows-wsl2 driver not implemented yet (see comments for the plan).\n"
+	const darwin = "devvm: no darwin-lima driver; devvm needs a Linux host with Incus (see vm/README.md).\n"
+	const wsl = "devvm: no windows-wsl2 driver; devvm needs a Linux host with Incus (see vm/README.md).\n"
 	for _, tt := range []struct {
 		name, goos     string
 		args           []string

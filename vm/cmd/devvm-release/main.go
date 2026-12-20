@@ -1,3 +1,4 @@
+// devvm-release verifies a SafeClaude release archive and installs it on the host.
 package main
 
 import (
@@ -33,7 +34,8 @@ func main() {
 	if err := run(os.Args[1:]); err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() > 0 {
-			if err != exit {
+			// A bare child exit already printed its own diagnostics.
+			if err != error(exit) {
 				fmt.Fprintln(os.Stderr, err)
 			}
 			os.Exit(exit.ExitCode())
@@ -80,7 +82,7 @@ func installRelease(tag, commit, verifierDigest string) (err error) {
 		return fmt.Errorf("SafeClaude %s archive checksum verification failed", tag)
 	}
 	if err := fetch(work, tag, provenance); err != nil {
-		return fmt.Errorf("Could not download SafeClaude %s release provenance. Unsigned releases cannot be installed with this script: %w", tag, err)
+		return fmt.Errorf("could not download SafeClaude %s release provenance (unsigned releases cannot be installed with this script): %w", tag, err)
 	}
 	verify := exec.Command("gh", "attestation", "verify", archive, "--hostname", "github.com",
 		"--bundle", provenance, "--repo", repo, "--source-ref", "refs/heads/main",
@@ -92,7 +94,7 @@ func installRelease(tag, commit, verifierDigest string) (err error) {
 		return slices.Contains([]string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"}, key)
 	}), "GH_CONFIG_DIR="+filepath.Join(work, "gh"), "GH_PROMPT_DISABLED=1")
 	if err := verify.Run(); err != nil {
-		return fmt.Errorf("SafeClaude %s archive provenance verification failed. No host changes were made: %w", tag, err)
+		return fmt.Errorf("SafeClaude %s archive provenance verification failed (no host changes were made): %w", tag, err)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("rewind release archive: %w", err)

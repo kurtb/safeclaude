@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,7 @@ import (
 	"github.com/kurtb/safeclaude/vm/internal/devlogin"
 )
 
-func (g *guest) upgrade() error {
+func (g *guest) upgrade(ctx context.Context) error {
 	if g.euid != 0 {
 		return errors.New("guest upgrade requires root")
 	}
@@ -21,7 +22,7 @@ func (g *guest) upgrade() error {
 	probe.in, probe.errOut = nil, io.Discard
 	args := []string{"install", "-y", "--only-upgrade"}
 	for _, pkg := range []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "docker.io"} {
-		status, err := probe.output("dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
+		status, err := probe.output(ctx, "dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
 		if err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == 1 {
@@ -34,18 +35,18 @@ func (g *guest) upgrade() error {
 		}
 	}
 	if len(args) > 3 {
-		if err := g.withEnv(noninteractive).run("apt-get", args...); err != nil {
+		if err := g.withEnv(noninteractive).run(ctx, "apt-get", args...); err != nil {
 			return err
 		}
 	}
-	return g.run("su", devlogin.Args(guestBin, "update-claude")...)
+	return g.run(ctx, "su", devlogin.Args(guestBin, "update-claude")...)
 }
 
-func (g *guest) sanitizeImage(root string) error {
+func (g *guest) sanitizeImage(ctx context.Context, root string) error {
 	if g.euid != 0 {
 		return errors.New("image sanitization requires root")
 	}
-	if err := g.run("systemctl", "stop", "docker.socket", "docker.service", "containerd.service", "systemd-random-seed.service"); err != nil {
+	if err := g.run(ctx, "systemctl", "stop", "docker.socket", "docker.service", "containerd.service", "systemd-random-seed.service"); err != nil {
 		return err
 	}
 	for _, dir := range []string{"var/lib/docker", "var/lib/containerd"} {
@@ -66,19 +67,19 @@ func (g *guest) sanitizeImage(root string) error {
 			return err
 		}
 	}
-	if err := g.run("apt-get", "clean"); err != nil {
+	if err := g.run(ctx, "apt-get", "clean"); err != nil {
 		return err
 	}
 	if err := removeImageEntries(filepath.Join(root, "var/lib/apt/lists"), "", os.RemoveAll); err != nil {
 		return err
 	}
-	if err := g.run("cloud-init", "clean", "--logs", "--seed", "--machine-id"); err != nil {
+	if err := g.run(ctx, "cloud-init", "clean", "--logs", "--seed", "--machine-id"); err != nil {
 		return err
 	}
-	if err := g.run("sync"); err != nil {
+	if err := g.run(ctx, "sync"); err != nil {
 		return err
 	}
-	return g.run("fstrim", "--quiet-unsupported", root)
+	return g.run(ctx, "fstrim", "--quiet-unsupported", root)
 }
 
 func unlinkImageFile(path string) error {

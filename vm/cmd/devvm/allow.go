@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,7 +10,8 @@ import (
 	"strings"
 )
 
-const localAllowlist = "/etc/devvm/allowlist.local"
+// localAllowlist holds the machine-wide extras; tests point it at a temporary file.
+var localAllowlist = "/etc/devvm/allowlist.local"
 
 var exactHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
@@ -23,6 +25,14 @@ func normalizeHost(input string) (host string, legacy, valid bool) {
 	return host, legacy, exactHostname.MatchString(host)
 }
 
+// asciiSpace is what Python's bytes.strip removes; allowlist.py reads lines with it.
+const asciiSpace = " \t\n\v\f\r"
+
+// allowlistEntry returns the name a line contributes, as allowlist.py reads it.
+func allowlistEntry(line string) string {
+	return asciiLower(strings.TrimPrefix(strings.Trim(line, asciiSpace), "cidr:"))
+}
+
 func allowedIn(path, host string) bool {
 	lines, err := os.ReadFile(path)
 	if err != nil {
@@ -31,7 +41,7 @@ func allowedIn(path, host string) bool {
 		return false
 	}
 	for line := range strings.SplitSeq(string(lines), "\n") {
-		if line == host || line == "cidr:"+host {
+		if allowlistEntry(line) == host {
 			return true
 		}
 	}
@@ -48,10 +58,8 @@ func printAllowlist(file, base string) int {
 			fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
 			return 2
 		}
-		for line := range strings.SplitAfterSeq(string(lines), "\n") {
-			if line != "" {
-				fmt.Print("  ", line)
-			}
+		for line := range strings.Lines(string(lines)) {
+			fmt.Println("  " + strings.TrimSuffix(line, "\n"))
 		}
 	}
 	fmt.Printf("base list: %s\n", base)
@@ -65,22 +73,58 @@ func updateAllowlist(file, host string, remove bool) int {
 		return 1
 	}
 	if remove {
-		escaped := strings.ReplaceAll(host, ".", `\.`)
-		cmd := command("sudo", "sed", "-i", "-e", "/^"+escaped+"$/d", "-e", "/^cidr:"+escaped+"$/d", file)
-		return commandStatus(cmd.Run(), "sudo")
+		pattern := "/" + entryPattern(host) + "/d"
+		return commandStatus(sudo("sed", "-i", "-E", "-e", pattern, file).Run(), "sudo")
 	}
-	if status := commandStatus(command("sudo", "install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
+	if status := commandStatus(sudo("install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
 		return status
 	}
-	cmd := command("sudo", "tee", "-a", file)
-	cmd.Stdin, cmd.Stdout = strings.NewReader(host+"\n"), io.Discard
+	entry := host + "\n"
+	if unterminated(file) {
+		// Appending as is would join host to the last entry and allow neither.
+		entry = "\n" + entry
+	}
+	cmd := sudo("tee", "-a", file)
+	cmd.Stdin, cmd.Stdout = strings.NewReader(entry), io.Discard
 	if status := commandStatus(cmd.Run(), "sudo"); status != 0 {
 		return status
 	}
-	if status := commandStatus(command("sudo", "chown", "root:root", file).Run(), "sudo"); status != 0 {
+	if status := commandStatus(sudo("chown", "root:root", file).Run(), "sudo"); status != 0 {
 		return status
 	}
-	return commandStatus(command("sudo", "chmod", "0644", file).Run(), "sudo")
+	return commandStatus(sudo("chmod", "0644", file).Run(), "sudo")
+}
+
+// entryPattern returns a POSIX extended regular expression for every line that
+// allowlistEntry reads as host, or a removed entry would stay allowed. It names
+// each ASCII character itself: sed's [[:space:]] and case-insensitive matching
+// follow the locale, which adds Unicode space and, in Turkish, unpairs I and i.
+func entryPattern(host string) string {
+	// A line holds no newline, and sed would read one as the end of the expression.
+	space := "[" + strings.ReplaceAll(asciiSpace, "\n", "") + "]*"
+	var name strings.Builder
+	for _, c := range []byte(host) {
+		switch {
+		case 'a' <= c && c <= 'z':
+			name.Write([]byte{'[', c, c - 'a' + 'A', ']'})
+		case c == '.':
+			name.WriteString(`\.`)
+		default:
+			name.WriteByte(c)
+		}
+	}
+	return "^" + space + "(cidr:)?" + name.String() + space + "$"
+}
+
+// unterminated reports whether file may hold content that does not end in a
+// newline. A list only root can read counts: the parser skips a blank line,
+// but a joined entry would allow a name nobody asked for.
+func unterminated(file string) bool {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return len(data) > 0 && data[len(data)-1] != '\n'
 }
 
 func allow(args []string, refresh func() int) int {
@@ -126,6 +170,25 @@ func allow(args []string, refresh func() int) int {
 		fmt.Fprintf(os.Stderr, "devvm allow: close base list: %v\n", err)
 		return 1
 	}
+	hosts, ok := allowHosts(args, remove)
+	if !ok {
+		return 1
+	}
+	for _, host := range hosts {
+		if status := changeAllowlist(base, host, remove); status != 0 {
+			return status
+		}
+	}
+	if refresh() != 0 {
+		fmt.Fprintln(os.Stderr, "devvm allow: the list was saved but was NOT fully applied — DNS and the proxy may now")
+		fmt.Fprintln(os.Stderr, "  disagree (it still fails closed). Fix the error above, then run: devvm allow --refresh")
+		return 1
+	}
+	return 0
+}
+
+// allowHosts normalizes every argument before any of them changes the list.
+func allowHosts(args []string, remove bool) ([]string, bool) {
 	hosts := make([]string, 0, len(args))
 	for _, arg := range args {
 		host, legacy, valid := normalizeHost(arg)
@@ -135,36 +198,34 @@ func allow(args []string, refresh func() int) int {
 		// Allow removal of overlong entries written by earlier releases.
 		if !valid || (!remove && len(host) > 253) {
 			fmt.Fprintf(os.Stderr, "devvm allow: not a host name: '%s' (exact names only — no wildcards, IPs or ports)\n", host)
-			return 1
+			return nil, false
 		}
 		hosts = append(hosts, host)
 	}
-	for _, host := range hosts {
-		extraAllowed := allowedIn(localAllowlist, host)
-		baseAllowed := allowedIn(base, host)
-		switch {
-		case remove && extraAllowed:
-			if status := updateAllowlist(localAllowlist, host, true); status != 0 {
-				return status
-			}
-			fmt.Printf("removed: %s\n", host)
-		case remove && baseAllowed:
-			fmt.Fprintf(os.Stderr, "%s is on the base list (vm/allowlist.conf), not an extra — edit that file and re-run install-host.sh\n", host)
-		case remove:
-			fmt.Printf("not in the extras: %s\n", host)
-		case extraAllowed || baseAllowed:
-			fmt.Printf("already allowed: %s\n", host)
-		default:
-			if status := updateAllowlist(localAllowlist, host, false); status != 0 {
-				return status
-			}
-			fmt.Printf("added: %s\n", host)
+	return hosts, true
+}
+
+// changeAllowlist adds host to the extras or removes it, and reports what it did.
+func changeAllowlist(base, host string, remove bool) int {
+	extraAllowed := allowedIn(localAllowlist, host)
+	baseAllowed := allowedIn(base, host)
+	switch {
+	case remove && extraAllowed:
+		if status := updateAllowlist(localAllowlist, host, true); status != 0 {
+			return status
 		}
-	}
-	if refresh() != 0 {
-		fmt.Fprintln(os.Stderr, "devvm allow: the list was saved but was NOT fully applied — DNS and the proxy may now")
-		fmt.Fprintln(os.Stderr, "  disagree (it still fails closed). Fix the error above, then run: devvm allow --refresh")
-		return 1
+		fmt.Printf("removed: %s\n", host)
+	case remove && baseAllowed:
+		fmt.Fprintf(os.Stderr, "%s is on the base list (vm/allowlist.conf), not an extra — edit that file and re-run install-host.sh\n", host)
+	case remove:
+		fmt.Printf("not in the extras: %s\n", host)
+	case extraAllowed || baseAllowed:
+		fmt.Printf("already allowed: %s\n", host)
+	default:
+		if status := updateAllowlist(localAllowlist, host, false); status != 0 {
+			return status
+		}
+		fmt.Printf("added: %s\n", host)
 	}
 	return 0
 }

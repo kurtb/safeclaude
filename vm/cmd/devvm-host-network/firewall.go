@@ -39,13 +39,13 @@ func networkFromEnv() (network, error) {
 		ProxyIP:   envDefault("DEVVM_PROXY_IP", "10.63.0.1"),
 	}
 	if !interfaceName.MatchString(n.Interface) {
-		return network{}, fmt.Errorf("DEVVM_NET must be a bridge name")
+		return network{}, errors.New("DEVVM_NET must be a bridge name")
 	}
 	if prefix, err := netip.ParsePrefix(n.Subnet); err != nil || !prefix.Addr().Is4() {
-		return network{}, fmt.Errorf("DEVVM_SUBNET must be an IPv4 prefix")
+		return network{}, errors.New("DEVVM_SUBNET must be an IPv4 prefix")
 	}
 	if addr, err := netip.ParseAddr(n.ProxyIP); err != nil || !addr.Is4() {
-		return network{}, fmt.Errorf("DEVVM_PROXY_IP must be an IPv4 address")
+		return network{}, errors.New("DEVVM_PROXY_IP must be an IPv4 address")
 	}
 	return n, nil
 }
@@ -112,12 +112,12 @@ func (h host) firewall(restore bool) error {
 		return err
 	}
 	defer l.Close()
-	if err := trustedDir(h.etcDir); err != nil {
+	if err := h.trustedDir(h.etcDir); err != nil {
 		return err
 	}
 	state := filepath.Join(h.etcDir, "firewall.nft")
 	if restore {
-		switch err := trusted(state); {
+		switch err := h.trusted(state); {
 		case err == nil:
 			if err := h.loadFirewall(state); err != nil {
 				return err
@@ -170,7 +170,7 @@ func (h host) loadFirewall(path string) error {
 
 func (h host) snapshotFirewall() error {
 	dir := filepath.Join(h.runDir, "devvm-firewall-applied")
-	if err := trustedDir(dir); err != nil {
+	if err := h.trustedDir(dir); err != nil {
 		return err
 	}
 	for _, family := range []string{"inet", "bridge"} {

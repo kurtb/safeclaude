@@ -26,9 +26,9 @@ func TestClaudeInstall(t *testing.T) {
 			tmp := t.TempDir()
 			t.Setenv("TMPDIR", tmp)
 			stub(t, g, "curl", `
-test "$1 $2 $3 $4 $6 $7" = '-fsSL --retry 3 -o -- https://claude.ai/install.sh'
+test "$1 $2 $3 $4 $5 $6 $7 $8 ${10} ${11}" = '--proto =https --proto-redir =https -fsSL --retry 3 -o -- https://claude.ai/install.sh'
 echo download >>"$HOME/calls"
-cat >"$5" <<'INSTALL'
+cat >"$9" <<'INSTALL'
 set -eu
 echo install >>"$HOME/calls"
 test "$PATH" = "$HOME/bin:/usr/bin:/bin"
@@ -44,7 +44,7 @@ exit "$DOWNLOAD"`)
 				install = "skip"
 			}
 			g = g.withEnv("DOWNLOAD="+strconv.Itoa(tc.download), "INSTALL="+install)
-			err := g.dispatch([]string{"install-claude"})
+			err := g.dispatch(t.Context(), []string{"install-claude"})
 			want := "download\n"
 			if tc.download == 0 {
 				want += "install\n"
@@ -63,11 +63,11 @@ exit "$DOWNLOAD"`)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := g.installClaude(); err != nil || out.String() != "already installed\n" {
+				if err := g.installClaude(t.Context()); err != nil || out.String() != "already installed\n" {
 					t.Fatalf("rerun: %v, %q", err, out)
 				}
 				stub(t, g, "claude", "exit 99")
-				if err := g.dispatch([]string{"update-claude"}); err != nil {
+				if err := g.dispatch(t.Context(), []string{"update-claude"}); err != nil {
 					t.Fatal(err)
 				}
 				want += "update\n"
@@ -86,7 +86,7 @@ func TestClaudeRejectsRoot(t *testing.T) {
 	g, _, _ := sampleGuest(t)
 	g.euid = 0
 	for _, action := range []string{"install-claude", "update-claude"} {
-		if err := g.dispatch([]string{action}); err == nil || !strings.Contains(err.Error(), "unprivileged") {
+		if err := g.dispatch(t.Context(), []string{action}); err == nil || !strings.Contains(err.Error(), "unprivileged") {
 			t.Fatalf("%s: %v", action, err)
 		}
 	}

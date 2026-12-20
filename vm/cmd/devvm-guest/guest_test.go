@@ -80,12 +80,12 @@ func TestSetupStopsOnFailedAPT(t *testing.T) {
 	g, _, _ := sampleGuest(t)
 	stub(t, g, "systemctl", "exit 3")
 	stub(t, g, "apt-get", `test "$DEBIAN_FRONTEND" = noninteractive; test "$*" = update; exit 42`)
-	if err := g.setup(); err == nil || !strings.Contains(err.Error(), "run as root") {
+	if err := g.setup(t.Context()); err == nil || !strings.Contains(err.Error(), "run as root") {
 		t.Fatalf("non-root setup error = %v", err)
 	}
 	g.euid = 0
 	var exit *exec.ExitError
-	if err := g.setup(); !errors.As(err, &exit) || exit.ExitCode() != 42 {
+	if err := g.setup(t.Context()); !errors.As(err, &exit) || exit.ExitCode() != 42 {
 		t.Fatalf("setup error = %v; want child status 42", err)
 	}
 }
@@ -96,11 +96,11 @@ func TestEditorRejectsActiveNetworkSSH(t *testing.T) {
 	stub(t, g, "id", `test "$*" = dev`)
 	stub(t, g, "systemctl", `echo "$*" >> "$HOME/systemctl"; test "$*" = "is-active --quiet ssh.socket"`)
 	key := "ssh-ed25519 " + strings.Repeat("A", 68)
-	err := g.editorSetup(key + "\n")
+	err := g.editorSetup(t.Context(), key+"\n")
 	if err == nil || !strings.Contains(err.Error(), "invalid editor public key") {
 		t.Fatalf("editor setup error = %v; want invalid key", err)
 	}
-	err = g.editorSetup(key)
+	err = g.editorSetup(t.Context(), key)
 	if err == nil || !strings.Contains(err.Error(), "ssh.socket already active") {
 		t.Fatalf("editor setup error = %v; want active-unit rejection", err)
 	}
@@ -129,7 +129,7 @@ func TestToolboxNodeSwitchAndProfile(t *testing.T) {
 			g = g.withEnv("NODE_VERSION="+tc.version, "GIT_USER_NAME=Guest Test", "GIT_USER_EMAIL=test@example.invalid", "GIT_CONFIG_NOSYSTEM=1")
 			put(t, filepath.Join(g.home, ".zshrc"), "# existing\n", 0600)
 			for range 2 {
-				if err := g.tools([]string{"node", "git"}); err != nil {
+				if err := g.tools(t.Context(), []string{"node", "git"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -143,7 +143,7 @@ func TestToolboxNodeSwitchAndProfile(t *testing.T) {
 			if !strings.Contains(stdout.String(), "default node: v24.15.0 (was v24.15.0)") {
 				t.Errorf("missing node version in output: %s", stdout)
 			}
-			if got, err := g.output("git", "config", "--global", "user.email"); err != nil || got != "test@example.invalid" {
+			if got, err := g.output(t.Context(), "git", "config", "--global", "user.email"); err != nil || got != "test@example.invalid" {
 				t.Errorf("guest identity = %q, %v", got, err)
 			}
 		})
@@ -165,7 +165,7 @@ func TestToolboxAgentsUsesNewDefaultNode(t *testing.T) {
 		stub(t, g, name, "exit 0")
 	}
 	g = g.withEnv("PATH="+old+":"+current+":"+g.getenv("PATH"), "NODE_VERSION=24", "DEVVM_KEEP_BYPASS_PROMPT=1")
-	if err := g.tools([]string{"node", "agents"}); err != nil {
+	if err := g.tools(t.Context(), []string{"node", "agents"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(g.home, "gemini-node")); got != "v24.15.0\n" {
@@ -187,7 +187,7 @@ printf 'mock release' > "$2"
 echo "$4" > "$HOME/download"
 `)
 			stub(t, g, "tar", `touch "$HOME/extracted"`)
-			err := g.cloudTools()
+			err := g.cloudTools(t.Context())
 			if err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 				t.Fatalf("cloudTools error = %v; want checksum mismatch", err)
 			}
@@ -211,9 +211,8 @@ func (f outputFunc) Write(data []byte) (int, error) { return f(data) }
 
 func TestCloudInterruptionCleansDownload(t *testing.T) {
 	g, _, _ := sampleGuest(t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	g.ctx = ctx
 	g.out = outputFunc(func(data []byte) (int, error) {
 		if bytes.Contains(data, []byte("download started")) {
 			cancel()
@@ -229,7 +228,7 @@ printf 'partial release' > "$2"
 echo 'download started'
 exec sleep 30
 `)
-	if err := g.cloudTools(); err == nil || ctx.Err() == nil {
+	if err := g.cloudTools(ctx); err == nil || ctx.Err() == nil {
 		t.Fatalf("cloudTools error = %v; cancellation = %v", err, ctx.Err())
 	}
 	if paths, err := filepath.Glob(filepath.Join(g.home, ".local/.devvm-cloud.*")); err != nil || len(paths) != 0 {

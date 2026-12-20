@@ -2,6 +2,7 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,7 @@ import (
 
 var publicKey = regexp.MustCompile(`^ssh-ed25519 [A-Za-z0-9+/]{68}$`)
 
-func (c commands) sshConfig(args []string) (err error) {
+func (c commands) sshConfig(ctx context.Context, args []string) (err error) {
 	if len(args) != 0 {
 		return errors.New("usage: devvm ssh-config [--name NAME]")
 	}
@@ -41,19 +42,19 @@ func (c commands) sshConfig(args []string) (err error) {
 	if err != nil {
 		return fmt.Errorf("lock SSH state: %w", err)
 	}
-	pub, err := c.identity(filepath.Join(state, "identity"))
+	pub, err := c.identity(ctx, filepath.Join(state, "identity"))
 	if err != nil {
 		return err
 	}
 	var keyOutput bytes.Buffer
-	if err := c.guestStage(&keyOutput, "editor-setup", pub); err != nil {
+	if err := c.guestStage(ctx, &keyOutput, "editor-setup", pub); err != nil {
 		return fmt.Errorf("set up guest SSH: %w", err)
 	}
 	hostKey := strings.TrimRight(keyOutput.String(), "\n")
 	if !publicKey.MatchString(hostKey) {
 		return errors.New("invalid guest SSH host key")
 	}
-	check := c.command("ssh-keygen", "-lf", "-")
+	check := c.command(ctx, "ssh-keygen", "-lf", "-")
 	check.Stdin, check.Stdout = strings.NewReader(hostKey+"\n"), io.Discard
 	if err := check.Run(); err != nil {
 		return errors.New("invalid guest SSH host key")
@@ -65,13 +66,13 @@ func (c commands) sshConfig(args []string) (err error) {
 	return err
 }
 
-func (c commands) identity(path string) (string, error) {
+func (c commands) identity(ctx context.Context, path string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("inspect SSH identity: %w", err)
 	}
 	if info == nil || !info.Mode().IsRegular() {
-		keygen := c.command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path)
+		keygen := c.command(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "", "-f", path)
 		keygen.Stdin = nil
 		if err := keygen.Run(); err != nil {
 			return "", fmt.Errorf("generate SSH identity: %w", err)
@@ -102,7 +103,7 @@ func pinHostKey(path, name, key string) error {
 	switch {
 	case err == nil:
 		if strings.TrimRight(string(previous), "\n") != pin {
-			return fmt.Errorf("SSH host key changed for %s. If you verified the VM was replaced, remove '%s' and rerun.", name, path)
+			return fmt.Errorf("SSH host key changed for %s; if you verified the VM was replaced, remove %q and rerun", name, path)
 		}
 		return nil
 	case !errors.Is(err, os.ErrNotExist):
@@ -142,7 +143,7 @@ var (
 
 const copyUsage = "usage: devvm cp push HOST_FILE /GUEST_FILE | devvm cp pull /GUEST_FILE HOST_FILE"
 
-func (c commands) copyFile(args []string) error {
+func (c commands) copyFile(ctx context.Context, args []string) error {
 	if len(args) != 3 {
 		return errors.New(copyUsage)
 	}
@@ -160,37 +161,37 @@ func (c commands) copyFile(args []string) error {
 		return errors.New(copyUsage)
 	}
 	if direction == "push" {
-		return c.push(host, guest)
+		return c.push(ctx, host, guest)
 	}
-	return c.pull(host, guest)
+	return c.pull(ctx, host, guest)
 }
 
-func (c commands) push(host, guest string) error {
+func (c commands) push(ctx context.Context, host, guest string) error {
 	info, err := os.Lstat(host)
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("push requires a regular host file, not a symlink")
 	}
-	if c.guest("test", "!", "-e", guest, "-a", "!", "-L", guest).Run() != nil {
+	if c.guest(ctx, "test", "!", "-e", guest, "-a", "!", "-L", guest).Run() != nil {
 		return errors.New("cannot push: guest destination must be a new file in the running VM")
 	}
-	uid, err := output(c.guest("id", "-u", "dev"))
+	uid, err := output(c.guest(ctx, "id", "-u", "dev"))
 	if err != nil {
 		return fmt.Errorf("read guest dev UID: %w", err)
 	}
-	gid, err := output(c.guest("id", "-g", "dev"))
+	gid, err := output(c.guest(ctx, "id", "-g", "dev"))
 	if err != nil {
 		return fmt.Errorf("read guest dev GID: %w", err)
 	}
 	if !decimal.MatchString(uid) || !decimal.MatchString(gid) {
 		return errors.New("invalid guest dev UID/GID")
 	}
-	if err := c.command("incus", "file", "push", "--mode", "0600", "--uid", uid, "--gid", gid, "--", host, c.name+guest).Run(); err != nil {
+	if err := c.incus(ctx, "file", "push", "--mode", "0600", "--uid", uid, "--gid", gid, "--", host, c.name+guest).Run(); err != nil {
 		return fmt.Errorf("push host file: %w", err)
 	}
 	return nil
 }
 
-func (c commands) pull(host, guest string) (err error) {
+func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	maxText := os.Getenv("DEVVM_CP_MAX")
 	if maxText == "" {
 		maxText = "1073741824"
@@ -208,7 +209,7 @@ func (c commands) pull(host, guest string) (err error) {
 		return fmt.Errorf("inspect pull destination: %w", err)
 	}
 	// The guest can change the path after this advisory check; receive caps the actual stream.
-	if c.guest("test", "-f", guest, "-a", "!", "-L", guest).Run() != nil {
+	if c.guest(ctx, "test", "-f", guest, "-a", "!", "-L", guest).Run() != nil {
 		return errors.New("pull requires a regular guest file, not a directory or symlink")
 	}
 
@@ -227,7 +228,7 @@ func (c commands) pull(host, guest string) (err error) {
 	if err != nil {
 		return fmt.Errorf("create staged pull file: %w", err)
 	}
-	copyErr := c.receive(f, guest, maxBytes)
+	copyErr := c.receive(ctx, f, guest, maxBytes)
 	if copyErr == nil {
 		// Match the explicit chmod in the shell implementation even with a restrictive umask.
 		copyErr = f.Chmod(0o600)
@@ -242,8 +243,8 @@ func (c commands) pull(host, guest string) (err error) {
 	return nil
 }
 
-func (c commands) receive(dst io.Writer, guest string, maxBytes int64) error {
-	cmd := c.guest("cat", "--", guest)
+func (c commands) receive(ctx context.Context, dst io.Writer, guest string, maxBytes int64) error {
+	cmd := c.guest(ctx, "cat", "--", guest)
 	cmd.Stdin, cmd.Stdout = nil, nil
 	stream, err := cmd.StdoutPipe()
 	if err != nil {

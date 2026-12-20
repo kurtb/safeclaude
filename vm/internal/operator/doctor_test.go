@@ -104,8 +104,8 @@ func TestVSCodeSettings(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			var out, stderr strings.Builder
-			c := commands{ctx: ctx, vmDir: "../..", stdout: &out, stderr: &stderr}
-			c.checkVSCode()
+			c := commands{vmDir: "../..", stdout: &out, stderr: &stderr}
+			c.checkVSCode(ctx)
 			if ctx.Err() != nil || strings.Contains(out.String()+stderr.String(), "FAIL") {
 				t.Fatalf("expected advisory only: %v, stdout=%q stderr=%q", ctx.Err(), out.String(), stderr.String())
 			}
@@ -116,32 +116,6 @@ func TestVSCodeSettings(t *testing.T) {
 			}
 			if tc.absent != "" && strings.Contains(out.String(), tc.absent) {
 				t.Errorf("unexpected %q in %q", tc.absent, out.String())
-			}
-		})
-	}
-}
-
-func TestProjectDeviceProblem(t *testing.T) {
-	const (
-		name    = "devvm-demo-12345678"
-		net     = "dvmp-12345678"
-		allowed = `[{"name":"devvm-demo-12345678","expanded_devices":{
-			"eth0":{"type":"nic","network":"dvmp-12345678"},
-			"root":{"type":"disk","path":"/","pool":"default"},
-			"unused":{"type":"none"}},"expanded_config":{}}]`
-	)
-	for _, tc := range []struct{ name, data, want string }{
-		{"managed root and NIC", allowed, ""},
-		{"no instance", "[]", "Expected one managed root disk"},
-		{"unexpected network", strings.Replace(allowed, net, "other", 1), "Expected one managed root disk"},
-		{"unreadable config", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":null`, 1), "Could not read the effective config"},
-		{"extra profile device", strings.Replace(allowed, `"type":"none"`, `"type":"proxy"`, 1), "Expected one managed root disk"},
-		{"raw overrides", strings.Replace(allowed, `"expanded_config":{}`, `"expanded_config":{"raw.qemu":"","raw.apparmor":""}`, 1), "raw.apparmor, raw.qemu"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := projectDeviceProblem([]byte(tc.data), name, net)
-			if tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
-				t.Errorf("problem = %q; want %q", got, tc.want)
 			}
 		})
 	}
@@ -192,7 +166,7 @@ func TestRestoreHook(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hooks := "{ argv[]=/usr/local/lib/devvm/" + tt.command + " ; ignore_errors=no }"
-			if got := hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
+			if got := installedHost.hasRestoreHook(hooks, tt.native, tt.legacy); got != tt.want {
 				t.Errorf("hasRestoreHook = %v, want %v", got, tt.want)
 			}
 		})

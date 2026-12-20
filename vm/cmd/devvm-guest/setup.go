@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -17,11 +18,11 @@ var workspaceProfile []byte
 
 const noninteractive = "DEBIAN_FRONTEND=noninteractive"
 
-func (g *guest) setup() error {
+func (g *guest) setup(ctx context.Context) error {
 	if g.euid != 0 {
 		return errors.New("run as root (in the VM): sudo devvm-guest setup")
 	}
-	if g.quiet("systemctl", "is-active", "--quiet", "systemd-resolved.service") {
+	if g.quiet(ctx, "systemctl", "is-active", "--quiet", "systemd-resolved.service") {
 		g.step("Guest DNS cache")
 		if err := os.MkdirAll("/etc/systemd/resolved.conf.d", 0755); err != nil {
 			return err
@@ -30,17 +31,17 @@ func (g *guest) setup() error {
 		if err := os.WriteFile("/etc/systemd/resolved.conf.d/60-devvm-no-cache.conf", []byte("[Resolve]\nCache=no\n"), 0644); err != nil {
 			return err
 		}
-		if err := g.run("systemctl", "restart", "systemd-resolved.service"); err != nil {
+		if err := g.run(ctx, "systemctl", "restart", "systemd-resolved.service"); err != nil {
 			return err
 		}
 	}
 
 	g.step("Base packages (curl, git, jq, gh)")
 	g = g.withEnv(noninteractive)
-	if err := g.run("apt-get", "update"); err != nil {
+	if err := g.run(ctx, "apt-get", "update"); err != nil {
 		return err
 	}
-	if err := g.run("apt-get", "install", "-y", "ca-certificates", "curl", "git", "jq", "gh"); err != nil {
+	if err := g.run(ctx, "apt-get", "install", "-y", "ca-certificates", "curl", "git", "jq", "gh"); err != nil {
 		return err
 	}
 
@@ -50,35 +51,35 @@ func (g *guest) setup() error {
 		return fmt.Errorf("locate guest setup binary: %w", err)
 	}
 	if self != guestBin {
-		if err := g.run("install", "-T", "-m", "0755", self, guestBin); err != nil {
+		if err := g.run(ctx, "install", "-T", "-m", "0755", self, guestBin); err != nil {
 			return err
 		}
 	}
-	if err := g.run("ln", "-sfnT", guestBin, "/usr/local/bin/gh-auth-setup"); err != nil {
+	if err := g.run(ctx, "ln", "-sfnT", guestBin, "/usr/local/bin/gh-auth-setup"); err != nil {
 		return err
 	}
 
 	g.step("Docker")
 	if g.lookup("docker") != "" {
-		version, _ := g.output("docker", "--version")
+		version, _ := g.output(ctx, "docker", "--version")
 		fmt.Fprintf(g.out, "already installed: %s\n", version)
-	} else if err := g.installDocker(); err != nil {
+	} else if err := g.installDocker(ctx); err != nil {
 		return err
 	}
 
 	g.step("User 'dev' (docker group, passwordless sudo)")
-	if !g.quiet("id", "dev") {
-		if err := g.run("useradd", "-m", "-s", "/bin/bash", "dev"); err != nil {
+	if !g.quiet(ctx, "id", "dev") {
+		if err := g.run(ctx, "useradd", "-m", "-s", "/bin/bash", "dev"); err != nil {
 			return err
 		}
 	}
-	if err := g.run("usermod", "-aG", "docker", "dev"); err != nil {
+	if err := g.run(ctx, "usermod", "-aG", "docker", "dev"); err != nil {
 		return err
 	}
 	if err := writeMode("/etc/sudoers.d/dev", []byte("dev ALL=(ALL) NOPASSWD:ALL\n"), 0440); err != nil {
 		return err
 	}
-	if err := g.run("install", "-d", "-o", "dev", "-g", "dev", "-m", "0755", "/home/dev/workspace"); err != nil {
+	if err := g.run(ctx, "install", "-d", "-o", "dev", "-g", "dev", "-m", "0755", "/home/dev/workspace"); err != nil {
 		return err
 	}
 	if err := writeMode("/etc/profile.d/devvm-workspace.sh", workspaceProfile, 0644); err != nil {
@@ -86,13 +87,13 @@ func (g *guest) setup() error {
 	}
 
 	g.step("Claude Code (for dev)")
-	if err := g.run("su", devlogin.Args(guestBin, "install-claude")...); err != nil {
+	if err := g.run(ctx, "su", devlogin.Args(guestBin, "install-claude")...); err != nil {
 		return err
 	}
 
 	g.step("Done")
-	dockerVersion, _ := g.output("docker", "--version")
-	claudeVersion, _ := g.output("su", devlogin.Args("claude", "--version")...)
+	dockerVersion, _ := g.output(ctx, "docker", "--version")
+	claudeVersion, _ := g.output(ctx, "su", devlogin.Args("claude", "--version")...)
 	fmt.Fprintf(g.out, "docker: %s\nclaude: %s\n", dockerVersion, claudeVersion)
 	fmt.Fprintln(g.out, "Next: exit, re-enter with 'devvm shell' (now logs in as dev), then: gh-auth-setup; claude login")
 	return nil
@@ -118,7 +119,7 @@ func ubuntuCodename(data string) (string, error) {
 	return suite, nil
 }
 
-func (g *guest) installDocker() (retErr error) {
+func (g *guest) installDocker(ctx context.Context) (retErr error) {
 	const repo = "https://download.docker.com/linux/ubuntu"
 	const keyring = "/etc/apt/keyrings/docker.asc"
 	data, err := os.ReadFile("/etc/os-release")
@@ -129,7 +130,7 @@ func (g *guest) installDocker() (retErr error) {
 	if err != nil {
 		return err
 	}
-	arch, err := g.output("dpkg", "--print-architecture")
+	arch, err := g.output(ctx, "dpkg", "--print-architecture")
 	if err != nil {
 		return err
 	}
@@ -142,28 +143,34 @@ func (g *guest) installDocker() (retErr error) {
 	}
 	defer cleanupDir(tmp, &retErr)
 	key := filepath.Join(tmp, "docker.asc")
-	if err := g.fetchHTTPS(repo+"/gpg", key); err != nil {
+	if err := g.fetchHTTPS(ctx, repo+"/gpg", key); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(keyring), 0755); err != nil {
 		return err
 	}
-	if err := g.run("install", "-m", "0644", key, keyring); err != nil {
+	if err := g.run(ctx, "install", "-m", "0644", key, keyring); err != nil {
 		return err
 	}
 	source := fmt.Sprintf("deb [arch=%s signed-by=%s] %s %s stable\n", arch, keyring, repo, suite)
 	if err := os.WriteFile("/etc/apt/sources.list.d/docker.list", []byte(source), 0644); err != nil {
 		return err
 	}
-	if err := g.run("apt-get", "-o", "APT::Update::Error-Mode=any", "update"); err != nil {
+	if err := g.run(ctx, "apt-get", "-o", "APT::Update::Error-Mode=any", "update"); err != nil {
 		return err
 	}
-	return g.run("apt-get", "install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-ce-rootless-extras",
+	return g.run(ctx, "apt-get", "install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-ce-rootless-extras",
 		"docker-buildx-plugin", "docker-compose-plugin", "docker-model-plugin")
 }
 
-func (g *guest) fetchHTTPS(url, path string) error {
-	return g.run("curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL", "--retry", "3", "-o", path, "--", url)
+// curlArgs returns curl options that fail on an HTTP error and refuse any
+// non-HTTPS URL or redirect, followed by the caller's options.
+func curlArgs(options ...string) []string {
+	return append([]string{"--proto", "=https", "--proto-redir", "=https", "-fsSL"}, options...)
+}
+
+func (g *guest) fetchHTTPS(ctx context.Context, url, path string) error {
+	return g.run(ctx, "curl", curlArgs("--retry", "3", "-o", path, "--", url)...)
 }
 
 func writeMode(path string, data []byte, mode os.FileMode) error {
@@ -186,15 +193,15 @@ func (g *guest) claudePath() (string, error) {
 	return filepath.Join(g.home, ".local/bin/claude"), nil
 }
 
-func (g *guest) updateClaude() error {
+func (g *guest) updateClaude(ctx context.Context) error {
 	path, err := g.claudePath()
 	if err != nil {
 		return err
 	}
-	return g.run(path, "update")
+	return g.run(ctx, path, "update")
 }
 
-func (g *guest) installClaude() (retErr error) {
+func (g *guest) installClaude(ctx context.Context) (retErr error) {
 	path, err := g.claudePath()
 	if err != nil {
 		return err
@@ -210,10 +217,10 @@ func (g *guest) installClaude() (retErr error) {
 	}
 	defer cleanupDir(dir, &retErr)
 	installer := filepath.Join(dir, "install.sh")
-	if err := g.run("curl", "-fsSL", "--retry", "3", "-o", installer, "--", "https://claude.ai/install.sh"); err != nil {
+	if err := g.fetchHTTPS(ctx, "https://claude.ai/install.sh", installer); err != nil {
 		return err
 	}
-	if err := g.run("bash", installer); err != nil {
+	if err := g.run(ctx, "bash", installer); err != nil {
 		return err
 	}
 	if !executable(path) {

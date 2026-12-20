@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 const (
@@ -21,9 +23,18 @@ const (
 	baseAlias   = "safeclaude-base-ubuntu-24.04-v1"
 	baseDisk    = "10GiB"
 	legacyNet   = "devvmbr0"
-	installed   = "/usr/local/lib/devvm"
 	python      = "/usr/bin/python3"
 )
+
+// HostFiles locates the files install-host.sh manages and the driver trusts.
+type HostFiles struct {
+	Dir   string // runtime directory holding the allowlist parser and egress command
+	Etc   string // machine configuration holding the allowlist extras
+	Owner uint32 // uid that must own the parser before it runs, possibly under sudo
+}
+
+// Installed is where install-host.sh puts those files, owned by root.
+var Installed = HostFiles{Dir: "/usr/local/lib/devvm", Etc: "/etc/devvm", Owner: 0}
 
 var (
 	projectHash   = regexp.MustCompile(`^[0-9a-f]{8}$`)
@@ -32,8 +43,8 @@ var (
 )
 
 type driver struct {
-	ctx               context.Context
-	incusPath         string
+	cli               incus.Client
+	host              HostFiles
 	name, repo, vmDir string
 	stdin             io.Reader
 	stdout, stderr    io.Writer
@@ -55,49 +66,46 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	} else if len(args) != 4 {
 		return fmt.Errorf("unexpected argument for %s: %s", verb, args[4])
 	}
-	path, err := exec.LookPath("incus")
-	if errors.Is(err, exec.ErrNotFound) {
-		return errors.New("incus not installed")
-	}
+	cli, err := incus.Find()
 	if err != nil {
 		return err
 	}
-	d := driver{ctx: ctx, incusPath: path, name: name, repo: args[2], vmDir: args[3],
+	d := driver{cli: cli, host: Installed, name: name, repo: args[2], vmDir: args[3],
 		stdin: stdin, stdout: stdout, stderr: stderr}
 	switch verb {
 	case "ensure":
-		return d.ensure()
+		return d.ensure(ctx)
 	case "up":
-		if err := d.ensure(); err != nil {
+		if err := d.ensure(ctx); err != nil {
 			return err
 		}
-		return d.shell()
+		return d.shell(ctx)
 	case "shell":
-		return d.shell()
+		return d.shell(ctx)
 	case "stop":
-		return d.incus("stop", name)
+		return d.incus(ctx, "stop", name)
 	case "rm":
-		return d.remove()
+		return d.remove(ctx)
 	case "snapshot":
-		return d.command(nil, stdout, stderr, path, "snapshot", "create", name, label)
+		return d.incus(ctx, "snapshot", "create", name, label)
 	case "restore":
-		return d.restore(label)
+		return d.restore(ctx, label)
 	case "upgrade":
-		return d.upgrade()
+		return d.upgrade(ctx)
 	case "rebuild-image":
-		return d.rebuildImage()
+		return d.rebuildImage(ctx)
 	case "refresh":
-		return d.refresh()
+		return d.refresh(ctx)
 	default:
 		return fmt.Errorf("unknown lifecycle verb: %s", verb)
 	}
 }
 
-func (d driver) command(stdin io.Reader, stdout, stderr io.Writer, path string, args ...string) error {
-	cmd := exec.CommandContext(d.ctx, path, args...)
+func (d driver) command(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, path string, args ...string) error {
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
-		if cause := context.Cause(d.ctx); cause != nil {
+		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
 		// Arguments may include multi-line DNS config or the guest clone URL.
@@ -106,93 +114,88 @@ func (d driver) command(stdin io.Reader, stdout, stderr io.Writer, path string, 
 	return nil
 }
 
-func (d driver) incus(args ...string) error {
-	return d.command(nil, d.stdout, d.stderr, d.incusPath, args...)
+func (d driver) incus(ctx context.Context, args ...string) error {
+	return d.cli.Run(ctx, nil, d.stdout, d.stderr, args...)
 }
 
-func (d driver) probe(args ...string) bool {
-	return d.command(nil, io.Discard, io.Discard, d.incusPath, args...) == nil
+func (d driver) probe(ctx context.Context, args ...string) bool {
+	return d.cli.OK(ctx, args...)
 }
 
-func (d driver) output(args ...string) (string, error) {
-	var out strings.Builder
-	err := d.command(nil, &out, d.stderr, d.incusPath, args...)
-	return strings.TrimRight(out.String(), "\n"), err
+func (d driver) output(ctx context.Context, args ...string) (string, error) {
+	return d.cli.Output(ctx, d.stderr, args...)
 }
 
-func (d driver) running() (bool, error) {
-	info, err := d.output("info", d.name)
-	if err != nil {
-		return false, err
-	}
-	return strings.Contains(strings.ToLower(info), "status: running"), nil
+func (d driver) running(ctx context.Context) (bool, error) {
+	inst, err := d.cli.Instance(ctx, d.stderr, d.name)
+	return inst.Running(), err
 }
 
-func (d driver) waitAgent() error {
+func (d driver) waitAgent(ctx context.Context) error {
 	for range 150 {
-		if d.probe("exec", d.name, "--", "true") {
+		if d.probe(ctx, "exec", d.name, "--", "true") {
 			return nil
 		}
 		select {
-		case <-d.ctx.Done():
-			return context.Cause(d.ctx)
+		case <-ctx.Done():
+			return context.Cause(ctx)
 		case <-time.After(2 * time.Second):
 		}
 	}
-	return errors.New("guest agent not ready after 5 minutes. Check incus list and retry devvm up on the same VM")
+	return errors.New("guest agent not ready after 5 minutes; check incus list and retry devvm up on the same VM")
 }
 
-func (d driver) waitCloudInit() error {
-	if err := d.incus("exec", d.name, "-T", "--", "timeout", "120", "cloud-init", "status", "--wait"); err != nil {
-		return fmt.Errorf("cloud-init did not finish cleanly for %s: %w. Inspect: incus exec %s -- cloud-init status --long", d.name, err, d.name)
+func (d driver) waitCloudInit(ctx context.Context) error {
+	if err := d.incus(ctx, "exec", d.name, "-T", "--", "timeout", "120", "cloud-init", "status", "--wait"); err != nil {
+		return fmt.Errorf("cloud-init did not finish cleanly for %s (inspect: incus exec %s -- cloud-init status --long): %w", d.name, d.name, err)
 	}
 	return nil
 }
 
-func (d driver) start(create bool) (string, error) {
-	base, err := d.prepare(create)
+func (d driver) start(ctx context.Context, create bool) (string, error) {
+	base, err := d.prepare(ctx, create)
 	if err != nil {
 		return "", err
 	}
-	running, err := d.running()
+	running, err := d.running(ctx)
 	if err != nil {
 		return "", err
 	}
 	if !running {
-		if err := d.incus("start", d.name); err != nil {
+		if err := d.incus(ctx, "start", d.name); err != nil {
 			return "", err
 		}
 	}
-	return base, d.waitAgent()
+	return base, d.waitAgent(ctx)
 }
 
-func (d driver) ensure() error {
-	base, err := d.start(true)
+func (d driver) ensure(ctx context.Context) error {
+	base, err := d.start(ctx, true)
 	if err != nil {
 		return err
 	}
 	if base == baseAlias {
-		if err := d.waitCloudInit(); err != nil {
+		if err := d.waitCloudInit(ctx); err != nil {
 			return err
 		}
 	}
-	if !d.hasDevUser() {
+	if !d.hasDevUser(ctx) {
 		fmt.Fprintf(d.stderr, "NOTE: %s is a bare VM (root shell). Exit and run devvm upgrade from this project on the host to install the base setup.\n", d.name)
 	}
-	return d.clone()
+	return d.clone(ctx)
 }
 
-func (d driver) hasDevUser() bool {
-	return d.probe("exec", d.name, "--", "id", "-u", "dev")
+func (d driver) hasDevUser(ctx context.Context) bool {
+	return d.probe(ctx, "exec", d.name, "--", "id", "-u", "dev")
 }
 
 // bareWorkspace preserves the old root clone layout on guests without dev.
 // A missing workspace or unavailable GNU find must not prevent opening a shell.
-func (d driver) bareWorkspace() string {
+func (d driver) bareWorkspace(ctx context.Context) string {
 	const root = "/root/workspace"
-	ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, d.incusPath, "exec", d.name, "-T", "--", "find", "-H", root,
+	cmd := d.cli.Command(ctx, "exec", d.name, "-T", "--", "find", "-H", root,
 		"-mindepth", "1", "-maxdepth", "1", "!", "-name", ".*", "-xtype", "d", "-printf", `%f\0`)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil || cmd.Start() != nil {
@@ -214,71 +217,71 @@ func (d driver) bareWorkspace() string {
 	return root + "/" + name
 }
 
-func (d driver) shell() error {
+func (d driver) shell(ctx context.Context) error {
 	args := []string{"exec", d.name}
-	if d.hasDevUser() {
+	if d.hasDevUser(ctx) {
 		args = append(args, "--", "su", "-", "dev")
 	} else {
-		if cwd := d.bareWorkspace(); cwd != "" {
+		if cwd := d.bareWorkspace(ctx); cwd != "" {
 			args = append(args, "--cwd", cwd)
 		}
 		args = append(args, "--", "bash", "-l")
 	}
-	if err := context.Cause(d.ctx); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	if d.stdin == os.Stdin && d.stdout == os.Stdout && d.stderr == os.Stderr {
-		return syscall.Exec(d.incusPath, append([]string{"incus"}, args...), os.Environ())
+		return syscall.Exec(d.cli.Path(), append([]string{"incus"}, args...), os.Environ())
 	}
-	return d.command(d.stdin, d.stdout, d.stderr, d.incusPath, args...)
+	return d.cli.Run(ctx, d.stdin, d.stdout, d.stderr, args...)
 }
 
-func (d driver) remove() error {
+func (d driver) remove(ctx context.Context) error {
 	net, err := projectBridge(d.name)
 	if err != nil {
 		return err
 	}
-	if d.probe("info", d.name) {
-		if err := d.incus("delete", "-f", d.name); err != nil {
+	if d.probe(ctx, "info", d.name) {
+		if err := d.incus(ctx, "delete", "-f", d.name); err != nil {
 			return err
 		}
 	}
-	if !d.probe("network", "show", net) {
-		return context.Cause(d.ctx)
+	if !d.probe(ctx, "network", "show", net) {
+		return context.Cause(ctx)
 	}
-	owner, err := d.output("network", "get", net, "user.devvm.owner")
+	owner, err := d.output(ctx, "network", "get", net, "user.devvm.owner")
 	if err != nil {
 		return err
 	}
 	if owner != d.name {
 		return fmt.Errorf("leaving bridge %s owned by another project", net)
 	}
-	return d.incus("network", "delete", net)
+	return d.incus(ctx, "network", "delete", net)
 }
 
-func (d driver) restore(label string) error {
-	if err := d.command(nil, io.Discard, d.stderr, d.incusPath, "snapshot", "show", d.name, label); err != nil {
+func (d driver) restore(ctx context.Context, label string) error {
+	if err := d.cli.Run(ctx, nil, io.Discard, d.stderr, "snapshot", "show", d.name, label); err != nil {
 		return err
 	}
-	if _, err := d.prepare(false); err != nil {
+	if _, err := d.prepare(ctx, false); err != nil {
 		return err
 	}
-	if err := d.incus("snapshot", "restore", d.name, label, "--diskonly"); err != nil {
+	if err := d.incus(ctx, "snapshot", "restore", d.name, label, "--diskonly"); err != nil {
 		return err
 	}
-	running, err := d.running()
+	running, err := d.running(ctx)
 	if err != nil || !running {
 		return err
 	}
-	if err := d.waitAgent(); err != nil {
+	if err := d.waitAgent(ctx); err != nil {
 		return err
 	}
-	return d.waitRestoredBoot()
+	return d.waitRestoredBoot(ctx)
 }
 
-func (d driver) waitRestoredBoot() error {
-	state, err := d.output("exec", d.name, "-T", "--", "timeout", "120", "systemctl", "is-system-running", "--wait")
-	if cause := context.Cause(d.ctx); cause != nil {
+func (d driver) waitRestoredBoot(ctx context.Context) error {
+	state, err := d.output(ctx, "exec", d.name, "-T", "--", "timeout", "120", "systemctl", "is-system-running", "--wait")
+	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
 	// systemctl returns a nonzero status for "degraded", which is still booted.
@@ -293,7 +296,7 @@ func (d driver) waitRestoredBoot() error {
 	return fmt.Errorf("guest boot did not finish after restore (state: %s)", state)
 }
 
-func (d driver) clone() error {
+func (d driver) clone(ctx context.Context) error {
 	if d.repo == "" {
 		fmt.Fprintln(d.stdout, "no git origin in $PWD; starting empty workspace")
 		return nil
@@ -313,29 +316,29 @@ func (d driver) clone() error {
 	if base == "." || base == ".." || !repoDirName.MatchString(base) {
 		return fmt.Errorf("refusing odd repo dir name derived from origin: '%s'", base)
 	}
-	if !d.hasDevUser() {
-		return context.Cause(d.ctx)
+	if !d.hasDevUser(ctx) {
+		return context.Cause(ctx)
 	}
-	uid, err := d.output("exec", d.name, "--", "id", "-u", "dev")
+	uid, err := d.output(ctx, "exec", d.name, "--", "id", "-u", "dev")
 	if err != nil {
 		return err
 	}
-	gid, err := d.output("exec", d.name, "--", "id", "-g", "dev")
+	gid, err := d.output(ctx, "exec", d.name, "--", "id", "-g", "dev")
 	if err != nil {
 		return err
 	}
 	dir := "/home/dev/workspace/" + base
-	if d.probe("exec", d.name, "--", "test", "-d", dir+"/.git") {
+	if d.probe(ctx, "exec", d.name, "--", "test", "-d", dir+"/.git") {
 		return nil
 	}
 	fmt.Fprintf(d.stdout, "Cloning into the guest (%s) ...\n", dir)
 	args := []string{"exec", d.name, "--user", uid, "--group", gid, "--env", "HOME=/home/dev", "--cwd", "/home/dev"}
-	err = d.incus(append(args, "--", "mkdir", "-p", "/home/dev/workspace")...)
+	err = d.incus(ctx, append(args, "--", "mkdir", "-p", "/home/dev/workspace")...)
 	if err == nil {
-		err = d.incus(append(args, "--env", "GIT_TERMINAL_PROMPT=0", "--", "git", "clone", "--", repo, dir)...)
+		err = d.incus(ctx, append(args, "--env", "GIT_TERMINAL_PROMPT=0", "--", "git", "clone", "--", repo, dir)...)
 	}
 	if err != nil {
 		fmt.Fprintf(d.stderr, "clone skipped (private repo?). In the VM: gh auth login --with-token && gh auth setup-git && git clone %s\n", repo)
 	}
-	return context.Cause(d.ctx)
+	return context.Cause(ctx)
 }

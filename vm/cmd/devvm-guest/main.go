@@ -25,7 +25,6 @@ func (e usageError) Error() string { return string(e) }
 const guestBin = devlogin.GuestBin
 
 type guest struct {
-	ctx         context.Context
 	in          *os.File
 	out, errOut io.Writer
 	home        string
@@ -34,51 +33,71 @@ type guest struct {
 }
 
 func main() {
-	args := guestArgs(os.Args)
-	ctx := context.Background()
-	stop := func() {}
+	g := &guest{in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
+	os.Exit(run(context.Background(), os.Args, g))
+}
+
+// run dispatches argv and returns the process exit status.
+func run(ctx context.Context, argv []string, g *guest) int {
+	args := guestArgs(argv)
 	if len(args) > 0 {
-		switch args[0] {
-		case "install-claude", "update-claude":
-			// su forwards an interrupt as SIGTERM. Treat both as the
-			// same cancellation (exit 130) in these internal helpers.
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		case "setup", "tools", "cloud-tools", "personal":
-			ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
+		if signals := cancelSignals(args[0]); len(signals) > 0 {
+			var stop context.CancelFunc
+			ctx, stop = signal.NotifyContext(ctx, signals...)
+			defer stop()
 		}
 	}
-	g := &guest{ctx: ctx, in: os.Stdin, out: os.Stdout, errOut: os.Stderr, home: os.Getenv("HOME"), euid: os.Geteuid(), env: os.Environ()}
-	err := g.dispatch(args)
-	interrupted := ctx.Err() != nil
-	stop()
+	err := g.dispatch(ctx, args)
+	return g.exitStatus(err, ctx.Err() != nil)
+}
+
+// cancelSignals returns the signals that cancel a subcommand's context. Other
+// subcommands keep the default disposition and die with the signal.
+func cancelSignals(command string) []os.Signal {
+	switch command {
+	case "install-claude", "update-claude":
+		// su forwards an interrupt as SIGTERM. Treat both as the
+		// same cancellation (exit 130) in these internal helpers.
+		return []os.Signal{os.Interrupt, syscall.SIGTERM}
+	case "setup", "tools", "cloud-tools", "personal":
+		return []os.Signal{os.Interrupt}
+	}
+	return nil
+}
+
+// exitStatus prints err unless its diagnostics were already shown, and maps it
+// to a status: 130 for an interrupt, 2 for usage, a child's own status when it
+// failed, and 1 otherwise.
+func (g *guest) exitStatus(err error, interrupted bool) int {
 	if interrupted || errors.Is(err, errLoginInterrupted) {
 		if err != nil {
 			fmt.Fprintln(g.errOut, err)
 		}
-		os.Exit(128 + int(syscall.SIGINT))
+		return 128 + int(syscall.SIGINT)
 	}
-	if err != nil {
-		if errors.Is(err, guestdoctor.ErrChecksFailed) {
-			os.Exit(1)
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, guestdoctor.ErrChecksFailed) {
+		return 1
+	}
+	fmt.Fprintln(g.errOut, err)
+	var usage usageError
+	var child *exec.ExitError
+	switch {
+	case errors.As(err, &usage):
+		return 2
+	case errors.As(err, &child):
+		if status, ok := child.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return 128 + int(status.Signal())
 		}
-		fmt.Fprintln(g.errOut, err)
-		var usage usageError
-		var child *exec.ExitError
-		switch {
-		case errors.As(err, &usage):
-			os.Exit(2)
-		case errors.As(err, &child):
-			if status, ok := child.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-				os.Exit(128 + int(status.Signal()))
-			}
-			os.Exit(child.ExitCode())
-		default:
-			os.Exit(1)
-		}
+		return child.ExitCode()
+	default:
+		return 1
 	}
 }
 
-func (g *guest) dispatch(args []string) error {
+func (g *guest) dispatch(ctx context.Context, args []string) error {
 	const usage = "usage: devvm-guest {setup | tools [GROUP ...] | cloud-tools | personal GROUP [...] | gh-auth-setup | editor-setup PUBLIC_KEY | doctor [DOMAIN ...]}"
 	if len(args) == 0 {
 		return usageError(usage)
@@ -88,32 +107,32 @@ func (g *guest) dispatch(args []string) error {
 		fmt.Fprintln(g.out, usage)
 		return nil
 	case "setup":
-		return g.setup()
+		return g.setup(ctx)
 	case "install-claude":
-		return g.installClaude()
+		return g.installClaude(ctx)
 	case "update-claude":
-		return g.updateClaude()
+		return g.updateClaude(ctx)
 	case "upgrade":
-		return g.upgrade()
+		return g.upgrade(ctx)
 	case "sanitize-image":
-		return g.sanitizeImage("/")
+		return g.sanitizeImage(ctx, "/")
 	case "tools":
-		return g.tools(args[1:])
+		return g.tools(ctx, args[1:])
 	case "cloud-tools":
-		return g.cloudTools()
+		return g.cloudTools(ctx)
 	case "personal":
-		return g.personal(args[1:])
+		return g.personal(ctx, args[1:])
 	case "gh-auth-setup":
-		return g.auth()
+		return g.auth(ctx)
 	case "editor-setup":
 		if len(args) != 2 {
 			return usageError("usage: devvm-guest editor-setup PUBLIC_KEY")
 		}
-		return g.editorSetup(args[1])
+		return g.editorSetup(ctx, args[1])
 	case "check-login-tools":
 		return guestdoctor.CheckTools(g.errOut)
 	case "doctor":
-		return guestdoctor.Run(g.ctx, args[1:], g.out, g.errOut)
+		return guestdoctor.Run(ctx, args[1:], g.out, g.errOut)
 	default:
 		return usageError(usage)
 	}
@@ -129,8 +148,8 @@ func (g *guest) getenv(key string) string {
 }
 
 func (g *guest) withEnv(changes ...string) *guest {
-	copy := *g
-	copy.env = make([]string, 0, len(g.env)+len(changes))
+	next := *g
+	next.env = make([]string, 0, len(g.env)+len(changes))
 	for _, entry := range g.env {
 		key, _, _ := strings.Cut(entry, "=")
 		keep := true
@@ -142,15 +161,15 @@ func (g *guest) withEnv(changes ...string) *guest {
 			}
 		}
 		if keep {
-			copy.env = append(copy.env, entry)
+			next.env = append(next.env, entry)
 		}
 	}
 	for _, change := range changes {
 		if strings.Contains(change, "=") {
-			copy.env = append(copy.env, change)
+			next.env = append(next.env, change)
 		}
 	}
-	return &copy
+	return &next
 }
 
 func executable(path string) bool {
@@ -176,14 +195,10 @@ func (g *guest) lookup(name string) string {
 	return ""
 }
 
-func (g *guest) command(name string, args ...string) (*exec.Cmd, error) {
+func (g *guest) command(ctx context.Context, name string, args ...string) (*exec.Cmd, error) {
 	path := g.lookup(name)
 	if path == "" {
 		return nil, fmt.Errorf("%s: %w", name, exec.ErrNotFound)
-	}
-	ctx := g.ctx
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
@@ -192,16 +207,16 @@ func (g *guest) command(name string, args ...string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-func (g *guest) run(name string, args ...string) error {
-	cmd, err := g.command(name, args...)
+func (g *guest) run(ctx context.Context, name string, args ...string) error {
+	cmd, err := g.command(ctx, name, args...)
 	if err == nil {
 		err = cmd.Run()
 	}
 	return commandError(name, err)
 }
 
-func (g *guest) output(name string, args ...string) (string, error) {
-	cmd, err := g.command(name, args...)
+func (g *guest) output(ctx context.Context, name string, args ...string) (string, error) {
+	cmd, err := g.command(ctx, name, args...)
 	if err != nil {
 		return "", err
 	}
@@ -210,10 +225,10 @@ func (g *guest) output(name string, args ...string) (string, error) {
 	return strings.TrimRight(string(data), "\n"), commandError(name, err)
 }
 
-func (g *guest) quiet(name string, args ...string) bool {
-	copy := *g
-	copy.out, copy.errOut = io.Discard, io.Discard
-	return copy.run(name, args...) == nil
+func (g *guest) quiet(ctx context.Context, name string, args ...string) bool {
+	silent := *g
+	silent.out, silent.errOut = io.Discard, io.Discard
+	return silent.run(ctx, name, args...) == nil
 }
 
 func (g *guest) step(name string) { fmt.Fprintf(g.out, "\n==> %s\n", name) }
