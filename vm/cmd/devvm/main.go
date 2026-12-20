@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -187,6 +188,10 @@ func command(name string, args ...string) *exec.Cmd {
 }
 
 func commandStatus(err error, name string) int {
+	return commandStatusTo(os.Stderr, err, name)
+}
+
+func commandStatusTo(stderr io.Writer, err error, name string) int {
 	if err == nil {
 		return 0
 	}
@@ -197,28 +202,27 @@ func commandStatus(err error, name string) int {
 		}
 		return exit.ExitCode()
 	}
-	fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+	fmt.Fprintf(stderr, "%s: %v\n", name, err)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
 		return 127
 	}
 	return 126
 }
 
-func listInstances() int {
-	path, err := exec.LookPath("incus")
+func listInstances(lookPath func(string) (string, error), replace func(string, []string) error, stderr io.Writer) int {
+	path, err := lookPath("incus")
 	switch {
 	case err == nil:
 		args := []string{"incus", "list", "devvm-", "type=virtual-machine", "-c", "ns", "--format", "compact"}
-		// Incus owns the terminal and the exit status after exec succeeds.
-		return commandStatus(syscall.Exec(path, args, os.Environ()), "devvm list")
+		return commandStatusTo(stderr, replace(path, args), "devvm list")
 	case errors.Is(err, exec.ErrNotFound):
-		fmt.Fprintln(os.Stderr, "incus not installed")
+		fmt.Fprintln(stderr, "incus not installed")
 		return 1
 	case errors.Is(err, exec.ErrDot):
-		fmt.Fprintf(os.Stderr, "devvm list: %v; use an absolute Incus directory in PATH\n", err)
+		fmt.Fprintf(stderr, "devvm list: %v; use an absolute Incus directory in PATH\n", err)
 		return 126
 	default:
-		return commandStatus(err, "devvm list")
+		return commandStatusTo(stderr, err, "devvm list")
 	}
 }
 
@@ -308,7 +312,10 @@ func run(dir string, args []string, goos, versionPath string) int {
 		return refuseDriver(driver)
 	}
 	if inv.verb == "list" {
-		return listInstances()
+		// Incus inherits the terminal, signals and exit status via exec.
+		return listInstances(exec.LookPath, func(path string, argv []string) error {
+			return syscall.Exec(path, argv, os.Environ())
+		}, os.Stderr)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
