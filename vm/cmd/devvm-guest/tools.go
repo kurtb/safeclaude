@@ -129,7 +129,8 @@ func (t *toolbox) writeRC() error {
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if bytes.Contains(data, []byte(t.rc)) {
+		// Look for the path as written, or a quote in HOME adds a line per run.
+		if bytes.Contains(data, []byte(quoted)) {
 			continue
 		}
 		if err := appendText(path, line); err != nil {
