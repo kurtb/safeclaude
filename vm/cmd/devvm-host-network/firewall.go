@@ -112,12 +112,12 @@ func (h host) firewall(restore bool) error {
 		return err
 	}
 	defer l.Close()
-	if err := trustedDir(h.etcDir); err != nil {
+	if err := h.trustedDir(h.etcDir); err != nil {
 		return err
 	}
 	state := filepath.Join(h.etcDir, "firewall.nft")
 	if restore {
-		switch err := trusted(state); {
+		switch err := h.trusted(state); {
 		case err == nil:
 			if err := h.loadFirewall(state); err != nil {
 				return err
@@ -170,7 +170,7 @@ func (h host) loadFirewall(path string) error {
 
 func (h host) snapshotFirewall() error {
 	dir := filepath.Join(h.runDir, "devvm-firewall-applied")
-	if err := trustedDir(dir); err != nil {
+	if err := h.trustedDir(dir); err != nil {
 		return err
 	}
 	for _, family := range []string{"inet", "bridge"} {

@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-const localAllowlist = "/etc/devvm/allowlist.local"
+// localAllowlist holds the machine-wide extras; tests point it at a temporary file.
+var localAllowlist = "/etc/devvm/allowlist.local"
 
 var exactHostname = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
@@ -23,9 +24,12 @@ func normalizeHost(input string) (host string, legacy, valid bool) {
 	return host, legacy, exactHostname.MatchString(host)
 }
 
+// asciiSpace is what Python's bytes.strip removes; allowlist.py reads lines with it.
+const asciiSpace = " \t\n\v\f\r"
+
 // allowlistEntry returns the name a line contributes, as allowlist.py reads it.
 func allowlistEntry(line string) string {
-	return asciiLower(strings.TrimPrefix(strings.TrimSpace(line), "cidr:"))
+	return asciiLower(strings.TrimPrefix(strings.Trim(line, asciiSpace), "cidr:"))
 }
 
 func allowedIn(path, host string) bool {
@@ -53,10 +57,8 @@ func printAllowlist(file, base string) int {
 			fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
 			return 2
 		}
-		for line := range strings.SplitAfterSeq(string(lines), "\n") {
-			if line != "" {
-				fmt.Print("  ", line)
-			}
+		for line := range strings.Lines(string(lines)) {
+			fmt.Println("  " + strings.TrimSuffix(line, "\n"))
 		}
 	}
 	fmt.Printf("base list: %s\n", base)
@@ -77,8 +79,13 @@ func updateAllowlist(file, host string, remove bool) int {
 	if status := commandStatus(sudo("install", "-d", "-o", "root", "-g", "root", "-m", "0755", filepath.Dir(file)).Run(), "sudo"); status != 0 {
 		return status
 	}
+	entry := host + "\n"
+	if unterminated(file) {
+		// Appending as is would join host to the last entry and allow neither.
+		entry = "\n" + entry
+	}
 	cmd := sudo("tee", "-a", file)
-	cmd.Stdin, cmd.Stdout = strings.NewReader(host+"\n"), io.Discard
+	cmd.Stdin, cmd.Stdout = strings.NewReader(entry), io.Discard
 	if status := commandStatus(cmd.Run(), "sudo"); status != 0 {
 		return status
 	}
@@ -86,6 +93,12 @@ func updateAllowlist(file, host string, remove bool) int {
 		return status
 	}
 	return commandStatus(sudo("chmod", "0644", file).Run(), "sudo")
+}
+
+// unterminated reports whether file has content that does not end in a newline.
+func unterminated(file string) bool {
+	data, err := os.ReadFile(file)
+	return err == nil && len(data) > 0 && data[len(data)-1] != '\n'
 }
 
 func allow(args []string, refresh func() int) int {
