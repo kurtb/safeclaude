@@ -133,7 +133,10 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     cd "$work/previous"
     for asset in devvm.tar.gz release-provenance.json; do
       curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$asset" \
-        "https://github.com/kurtb/safeclaude/releases/download/v1.4.0/$asset"
+        "https://github.com/kurtb/safeclaude/releases/download/v1.4.0/$asset" || {
+          echo "Could not download v1.4.0/$asset from GitHub Releases for the upgrade test" >&2
+          exit 1
+        }
     done
     echo 'f53dc920b76b1680fa6672215d17f837c364aace72d1611c17d882ebc6c410d6  devvm.tar.gz' | sha256sum -c -
     gh attestation verify devvm.tar.gz --hostname github.com --bundle release-provenance.json \
@@ -174,6 +177,14 @@ mount --bind /usr/bin/false /usr/bin/python3
 if /usr/bin/python3 -IB -c 'import apt'; then exit 1; fi
 ./devvm/install-host.sh --check
 ./devvm/install-host.sh --skip-packages
+# No project VM exists on the installer runner. Check the real host preflight
+# and require doctor to report the missing guest.
+status=0
+devvm doctor --name installer-check >doctor.log 2>&1 || status=$?
+cat doctor.log
+test "$status" = 1
+grep -Fxq 'OK    standalone dnsmasq absent, or inactive and (disabled or masked)' doctor.log
+grep -Fq 'FAIL  could not read the network for devvm-installer-check-' doctor.log
 REINSTALL
   check_cli_binary "release reinstall without Python"
 fi

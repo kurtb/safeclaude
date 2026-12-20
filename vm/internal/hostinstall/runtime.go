@@ -87,6 +87,7 @@ func (i *installer) installRuntime() error {
 	}); err != nil {
 		return err
 	}
+	// Upgrades must remove obsolete helpers left by earlier releases.
 	for _, name := range []string{
 		"host/check-packages.py", "allowlist.py", "devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
 		"drivers/darwin-lima.sh", "drivers/windows-wsl2.sh",

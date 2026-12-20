@@ -56,6 +56,12 @@ if (( EUID != 0 )); then
   cp "$host" "$work/devvm-guest"
   expect 1 "$work/devvm-guest" setup
   grep -Fxq 'run as root (in the VM): sudo devvm-guest setup' "$work/err"
+  expect 1 "$work/devvm-guest" upgrade
+  grep -Fxq 'guest upgrade requires root' "$work/err"
+  expect 1 "$work/devvm-guest" sanitize-image
+  grep -Fxq 'image sanitization requires root' "$work/err"
+  expect 1 "$work/devvm-guest" editor-setup unused
+  grep -Fxq 'run editor setup as root in the VM' "$work/err"
 fi
 # shellcheck disable=SC2016 # Expanded by the Bash process under test.
 expect 0 bash -ec 'source "$1"; declare -F devvm; echo shell-still-running' _ "$vm/devvm.sh"
