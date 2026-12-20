@@ -56,7 +56,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   DEVVM_GUEST_BINARY="$work/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
 fi
 
-# python-apt needs a URI with a site to check the package origin.
+# The package origin check needs a URI with a site.
 mirror=http://azure.archive.ubuntu.com/ubuntu/
 if [[ $arch == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
 sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.list.d/ubuntu.sources
@@ -103,6 +103,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
         grep -F "argv[]=$installed/devvm-host-network firewall --restore ;"
     done
     test ! -e "$installed/allowlist.py"
+    test ! -e "$installed/host/check-packages.py"
     test ! -e "$installed/devvm-list"
     for name in clean stats host-vscode-settings host-proxy-usage; do
       test ! -e "$installed/lib/$name.py"
@@ -126,11 +127,36 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   grep -F 'refusing to overwrite unrelated /usr/local/bin/devvm' <<<"$refusal"
   cmp /usr/bin/false /usr/local/bin/devvm
 
+  echo "Installing the published v1.4.0 runtime over the provisioned host packages"
+  (
+    mkdir "$work/previous"
+    cd "$work/previous"
+    for asset in devvm.tar.gz release-provenance.json; do
+      curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$asset" \
+        "https://github.com/kurtb/safeclaude/releases/download/v1.4.0/$asset"
+    done
+    echo 'f53dc920b76b1680fa6672215d17f837c364aace72d1611c17d882ebc6c410d6  devvm.tar.gz' | sha256sum -c -
+    gh attestation verify devvm.tar.gz --hostname github.com --bundle release-provenance.json \
+      --repo kurtb/safeclaude --source-ref refs/heads/main \
+      --source-digest a299996bc039a53ab6aeeb448905944416842c9c \
+      --signer-workflow kurtb/safeclaude/.github/workflows/release.yml --deny-self-hosted-runners
+    tar -xzf devvm.tar.gz
+    # The previous installer requires the distribution's APT bindings.
+    sudo apt-get install -y python3-apt
+    sudo rm /usr/local/bin/devvm
+    sudo ./devvm/install-host.sh --skip-packages
+    cmp "devvm/bin/linux-$arch/devvm" /usr/local/lib/devvm/devvm
+    test -f /usr/local/lib/devvm/host/check-packages.py
+  )
+  install_release
+  check_cli_binary "upgrade from v1.4.0"
+
   echo "Preparing the legacy runtime layout with the original launcher"
   cat >"$work/launcher" <<'LAUNCHER'
 #!/bin/sh
 exec /usr/local/lib/devvm/devvm.sh "$@"
 LAUNCHER
+  sudo rm /usr/local/bin/devvm
   sudo install -m 0755 "$work/launcher" /usr/local/bin/devvm
   installed=/usr/local/lib/devvm
   sudo rm "$installed"/{devvm,devvm-host-network,devvm-guest}

@@ -12,7 +12,10 @@ import (
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
 	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
+
+var checkDNSMasq = preflight.CheckDNSMasq
 
 const legacyBridge = "devvmbr0"
 
@@ -50,8 +53,7 @@ func (c commands) doctor(ctx context.Context) error {
 	} else {
 		check("installed base allowlist matches "+checkout, filesEqual(checkout, installed))
 	}
-	dnsmasq := c.command(ctx, "/usr/bin/python3", "-IB", filepath.Join(c.vmDir, "host", "check-packages.py"), "--dnsmasq-only")
-	check("standalone dnsmasq absent, or inactive and (disabled or masked)", dnsmasq.Run() == nil)
+	check("standalone dnsmasq absent, or inactive and (disabled or masked)", checkDNSMasq(ctx) == nil)
 	proxy := c.command(ctx, "systemctl", "is-active", "--quiet", "devvm-proxy.service")
 	check("dedicated HAProxy service active", proxy.Run() == nil)
 	listeners, err := output(c.command(ctx, "ss", "-Hln4t"))

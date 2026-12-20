@@ -219,6 +219,7 @@ func TestCanceledOperations(t *testing.T) {
 		{"shell", d.shell},
 		{"restored boot", d.waitRestoredBoot},
 		{"package check", d.checkDNSMasq},
+		{"egress apply", d.applyEgress},
 		{"stage guest", func(ctx context.Context) error { return d.installGuestBase(ctx, nil) }},
 		{"publish", func(ctx context.Context) error { return d.publishBaseImage(ctx, "") }},
 	} {

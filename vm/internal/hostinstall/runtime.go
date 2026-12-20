@@ -35,7 +35,6 @@ var egressAssets = []asset{
 }
 
 var runtimeAssets = []asset{
-	{"host/check-packages.py", "host/check-packages.py", "0644"},
 	{"devvm.sh", "devvm.sh", "0755"},
 	{"guest-setup.sh", "guest-setup.sh", "0755"},
 	{"guest-tools.sh", "guest-tools.sh", "0755"},
@@ -89,7 +88,7 @@ func (i *installer) installRuntime() error {
 		return err
 	}
 	for _, name := range []string{
-		"allowlist.py", "devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
+		"host/check-packages.py", "allowlist.py", "devvm-list", "drivers/linux-incus.sh", "drivers/incus-editor.sh",
 		"drivers/darwin-lima.sh", "drivers/windows-wsl2.sh",
 		"lib/doctor.sh", "lib/guest-doctor.sh", "lib/guest-editor-setup.sh",
 		"lib/host-proxy-usage.py", "lib/clean.py", "lib/stats.py", "lib/host-vscode-settings.py",

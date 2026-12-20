@@ -90,11 +90,14 @@ func testHostWithIncus(t *testing.T, override string) (d driver, state string, c
 		"#!/bin/sh\necho \"egress $*\" >> \"$INCUS_TEST_LOG\"\ntest ! -e \"$INCUS_TEST_STATE/fail-egress\"\n", 0o755)
 
 	vmDir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(vmDir, "host"), 0o755); err != nil {
-		t.Fatal(err)
+	oldCheck := checkService
+	t.Cleanup(func() { checkService = oldCheck })
+	checkService = func(context.Context) error {
+		if _, err := os.Stat(filepath.Join(state, "fail-dnsmasq")); err == nil {
+			return errors.New("FAIL dnsmasq: active")
+		}
+		return nil
 	}
-	writeFile(t, filepath.Join(vmDir, "host", "check-packages.py"),
-		"import os, sys\nsys.exit(os.path.exists(os.environ['INCUS_TEST_STATE'] + '/fail-dnsmasq'))\n", 0o644)
 	writeFile(t, filepath.Join(vmDir, "devvm-guest"), "guest binary", 0o755)
 
 	stderr = new(bytes.Buffer)
@@ -273,7 +276,7 @@ func TestEnsureStartsOnlyBehindEnforcement(t *testing.T) {
 		{
 			name:    "standalone dnsmasq is active",
 			prepare: func(t *testing.T, state string) { touch(t, state, "fail-dnsmasq") },
-			failure: "exit status 1",
+			failure: ErrDNSMasq.Error(),
 		},
 		{
 			name: "inherited device",
@@ -888,7 +891,7 @@ func TestRebuildImage(t *testing.T) {
 			prepare: func(t *testing.T, _ string) {
 				t.Setenv("INCUS_TEST_DEVICE", `,"extra":{"type":"nic"}`)
 			}},
-		{name: "dnsmasq became active before boot", failure: "exit status 1",
+		{name: "dnsmasq became active before boot", failure: ErrDNSMasq.Error(),
 			override: `if [ "$1" = init ]; then touch "$INCUS_TEST_STATE/fail-dnsmasq"; fi`},
 		{name: "start failed", wantStart: true, failure: "incus start: exit status 8",
 			override: `if [ "$1" = start ]; then exit 8; fi`},

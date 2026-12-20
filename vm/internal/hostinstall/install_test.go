@@ -2,6 +2,7 @@ package hostinstall
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -32,6 +33,10 @@ func newFixture(t *testing.T) *fixture {
 	f.uid, f.stdout, f.stderr = os.Geteuid(), &f.out, &f.errs
 	f.hasCommand = func(string) bool { return true }
 	f.run = f.commandStub
+	f.check = func(_ context.Context, candidates bool, _, _ io.Writer) error {
+		f.calls = append(f.calls, "preflight candidates="+strconv.FormatBool(candidates))
+		return nil
+	}
 	return f
 }
 
@@ -64,7 +69,7 @@ func (f *fixture) commandStub(out io.Writer, env []string, name string, args ...
 	case "dpkg":
 		_, err := io.WriteString(out, "amd64\n")
 		return err
-	case "systemctl", "/usr/bin/python3":
+	case "systemctl":
 		return nil
 	default:
 		f.t.Fatalf("unexpected command: %s %v", name, args)
@@ -108,7 +113,7 @@ func TestReadOnlyCheckAndUsage(t *testing.T) {
 			}
 			var want []string
 			if tt.code == 0 {
-				want = []string{"/usr/bin/python3 -IB source/host/check-packages.py"}
+				want = []string{"preflight candidates=false"}
 			}
 			if !reflect.DeepEqual(f.calls, want) {
 				t.Fatalf("commands = %v, want %v", f.calls, want)
@@ -118,13 +123,12 @@ func TestReadOnlyCheckAndUsage(t *testing.T) {
 }
 
 func TestPreflightReportsFailureOnce(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/python3"); errors.Is(err, fs.ErrNotExist) {
-		t.Skip("system Python is unavailable")
-	}
 	f := newFixture(t)
-	src := t.TempDir()
-	f.create(filepath.Join(src, "host/check-packages.py"), "import sys\nprint('FAIL fixture', file=sys.stderr)\nsys.exit(7)\n", 0o644)
-	if code := Run("", []string{src, "install-host.sh", "--check"}, &f.out, &f.errs); code != 7 || f.errs.String() != "FAIL fixture\n" {
+	f.check = func(_ context.Context, candidates bool, _, stderr io.Writer) error {
+		io.WriteString(stderr, "FAIL fixture\n")
+		return errors.New("fixture")
+	}
+	if code := f.runHost([]string{f.src, "install-host.sh", "--check"}); code != 1 || f.errs.String() != "FAIL fixture\n" {
 		t.Fatalf("exit = %d, stderr = %q", code, f.errs.String())
 	}
 }
@@ -152,7 +156,7 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 
 func TestRuntimeInstall(t *testing.T) {
 	legacy := []string{
-		runtimeDir + "/allowlist.py", runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
+		runtimeDir + "/host/check-packages.py", runtimeDir + "/allowlist.py", runtimeDir + "/devvm-list", runtimeDir + "/drivers/linux-incus.sh", runtimeDir + "/drivers/incus-editor.sh",
 		runtimeDir + "/drivers/darwin-lima.sh", runtimeDir + "/drivers/windows-wsl2.sh",
 		runtimeDir + "/lib/doctor.sh", runtimeDir + "/lib/guest-doctor.sh", runtimeDir + "/lib/guest-editor-setup.sh",
 		runtimeDir + "/lib/host-proxy-usage.py", runtimeDir + "/lib/clean.py", runtimeDir + "/lib/stats.py", runtimeDir + "/lib/host-vscode-settings.py",

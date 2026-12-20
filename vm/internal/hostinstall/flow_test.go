@@ -1,6 +1,7 @@
 package hostinstall
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -19,10 +20,16 @@ func TestInstallerCommands(t *testing.T) {
 	}
 	t.Setenv("PATH", f.binDir)
 	t.Setenv("DEBIAN_FRONTEND", "interactive")
+	if i.hasCommand("apt-get") {
+		t.Fatal("found apt-get on empty test PATH")
+	}
 	f.create(filepath.Join(f.binDir, "apt-get"), `#!/bin/sh
 echo "$DEBIAN_FRONTEND: $*"
 echo "update diagnostic" >&2
 `, 0o755)
+	if !i.hasCommand("apt-get") {
+		t.Fatal("missing executable on test PATH")
+	}
 	if err := i.aptUpdate(); err != nil {
 		t.Fatal(err)
 	}
@@ -34,19 +41,26 @@ echo "update diagnostic" >&2
 	}
 }
 
-func TestPreflightTermination(t *testing.T) {
-	f := newFixture(t)
-	script := filepath.Join(f.binDir, "verifier")
-	f.create(script, "#!/bin/sh\nkill -TERM $$\n", 0o755)
-	i := newInstaller(f.binDir, &f.out, &f.errs)
-	f.run = func(out io.Writer, env []string, name string, args ...string) error {
-		if name != "/usr/bin/python3" {
-			t.Fatalf("unexpected command %s", name)
+func TestPackageCommandExitStatus(t *testing.T) {
+	for _, tt := range []struct {
+		script string
+		code   int
+	}{{"kill -TERM $$", 128 + int(syscall.SIGTERM)}, {"exit 7", 7}} {
+		f := runtimeFixture(t)
+		f.uid = 0
+		f.create(f.path("/etc/os-release"), "ID=ubuntu\nVERSION_CODENAME=noble\n", 0644)
+		f.create(filepath.Join(f.binDir, "apt-get"), "#!/bin/sh\n"+tt.script+"\n", 0755)
+		t.Setenv("PATH", f.binDir)
+		i := newInstaller(f.binDir, &f.out, &f.errs)
+		f.run = func(out io.Writer, env []string, name string, args ...string) error {
+			if name == "dpkg" {
+				return f.commandStub(out, env, name, args...)
+			}
+			return i.run(out, env, name, args...)
 		}
-		return i.run(out, env, script, args...)
-	}
-	if code := f.runHost([]string{f.src, "install-host.sh", "--check"}); code != 128+int(syscall.SIGTERM) || f.errs.Len() != 0 {
-		t.Errorf("signaled preflight exit = %d, stderr = %q", code, f.errs.String())
+		if code := f.runHost([]string{f.src, "install-host.sh"}); code != tt.code || f.errs.Len() != 0 {
+			t.Fatalf("exit = %d, stderr = %q", code, f.errs.String())
+		}
 	}
 }
 
@@ -70,6 +84,15 @@ func TestInstallModes(t *testing.T) {
 			f := runtimeFixture(t)
 			f.create(f.path("/etc/os-release"), "ID=ubuntu\nVERSION_CODENAME=noble\n", 0o644)
 			var installed, checked bool
+			f.check = func(_ context.Context, candidates bool, _, _ io.Writer) error {
+				if !candidates {
+					if installed != (tt.mode == "") {
+						t.Fatal("wrong package state before installed package check")
+					}
+					checked = true
+				}
+				return nil
+			}
 			f.run = func(out io.Writer, env []string, name string, args ...string) error {
 				switch name {
 				case "apt-get":
@@ -84,13 +107,6 @@ func TestInstallModes(t *testing.T) {
 						installed = true
 					}
 					return nil
-				case "/usr/bin/python3":
-					if len(args) == 2 {
-						if installed != (tt.mode == "") {
-							t.Fatal("wrong package state before installed package check")
-						}
-						checked = true
-					}
 				case "install":
 					if !checked {
 						t.Fatal("runtime written before installed package check")
@@ -122,7 +138,6 @@ func TestInstallModes(t *testing.T) {
 func TestInstallStopsBeforePublication(t *testing.T) {
 	for _, tt := range []struct{ name, mode, missing, want string }{
 		{"missing OS release", "", "", "read os-release"},
-		{"missing verifier", "--skip-packages", "/usr/bin/python3", "python3-apt"},
 		{"missing proxy", "--skip-packages", "haproxy", "haproxy is not installed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

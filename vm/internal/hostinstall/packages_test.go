@@ -1,6 +1,7 @@
 package hostinstall
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -61,6 +62,10 @@ func TestInstallPackages(t *testing.T) {
 			}
 			updateCount := 0
 			verifiedCandidates, installing := false, false
+			f.check = func(_ context.Context, candidates bool, _, _ io.Writer) error {
+				verifiedCandidates = candidates
+				return nil
+			}
 			f.hasCommand = func(name string) bool { return name != "git" }
 			f.run = func(out io.Writer, env []string, name string, args ...string) error {
 				switch name {
@@ -77,7 +82,7 @@ func TestInstallPackages(t *testing.T) {
 					case "--no-remove":
 						switch args[3] {
 						case "ca-certificates":
-							if !slices.Equal(args[1:], []string{"install", "-y", "ca-certificates", "curl", "gpg", "gpgv", "python3-apt"}) {
+							if !slices.Equal(args[1:], []string{"install", "-y", "ca-certificates", "curl", "gpg", "gpgv"}) {
 								t.Fatalf("unexpected prerequisite install args: %v", args)
 							}
 						case "incus":
@@ -114,12 +119,6 @@ func TestInstallPackages(t *testing.T) {
 				case "gpg":
 					_, err := io.WriteString(out, tt.key)
 					return err
-				case "/usr/bin/python3":
-					if len(args) != 3 || args[0] != "-IB" || args[2] != "--candidates" {
-						t.Fatalf("unexpected verifier invocation: %v", args)
-					}
-					verifiedCandidates = true
-					return nil
 				default:
 					return f.commandStub(out, env, name, args...)
 				}
@@ -178,6 +177,13 @@ func TestPackageSetupStopsOnFailure(t *testing.T) {
 			}
 			failure := errors.New("failed " + step)
 			updated, failed := false, false
+			f.check = func(_ context.Context, candidates bool, _, _ io.Writer) error {
+				if step != "candidate check" || !candidates {
+					t.Fatal("unexpected candidate check")
+				}
+				failed = true
+				return failure
+			}
 			f.run = func(out io.Writer, env []string, name string, args ...string) error {
 				if failed {
 					t.Fatalf("command after %s failure: %s %v", step, name, args)
@@ -206,8 +212,6 @@ func TestPackageSetupStopsOnFailure(t *testing.T) {
 				case "gpg":
 					_, err := io.WriteString(out, "pub:\nfpr:::::::::"+zabblyKey+":\n")
 					return err
-				case "/usr/bin/python3":
-					operation = "candidate check"
 				default:
 					return f.commandStub(out, env, name, args...)
 				}
@@ -217,7 +221,11 @@ func TestPackageSetupStopsOnFailure(t *testing.T) {
 				}
 				return nil
 			}
-			if err := f.installPackages(); !errors.Is(err, failure) {
+			want := failure
+			if step == "candidate check" {
+				want = errPreflight
+			}
+			if err := f.installPackages(); !errors.Is(err, want) {
 				t.Fatalf("installPackages error = %v, want %v", err, failure)
 			}
 		})

@@ -237,7 +237,7 @@ func driverStatus(verb string, err error) int {
 	if err == nil {
 		return 0
 	}
-	if errors.Is(err, operator.ErrChecksFailed) {
+	if errors.Is(err, operator.ErrChecksFailed) || errors.Is(err, lifecycle.ErrDNSMasq) {
 		return 1
 	}
 	// A bare child exit already printed its own diagnostics; a wrapped one has context to add.

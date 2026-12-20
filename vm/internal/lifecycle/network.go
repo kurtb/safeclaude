@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/kurtb/safeclaude/vm/internal/hostnet"
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
 
 func projectBridge(name string) (string, error) {
@@ -48,8 +49,19 @@ func (d driver) rawDNS(ctx context.Context) (string, error) {
 	return d.host.DNSConfig(ctx, d.stderr)
 }
 
+// ErrDNSMasq indicates the service diagnostic has already been printed.
+var ErrDNSMasq = errors.New("dnsmasq check failed")
+var checkService = preflight.CheckDNSMasq
+
 func (d driver) checkDNSMasq(ctx context.Context) error {
-	return d.command(ctx, nil, d.stdout, d.stderr, python, "-IB", filepath.Join(d.vmDir, "host/check-packages.py"), "--dnsmasq-only")
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if err := checkService(ctx); err != nil {
+		fmt.Fprintln(d.stderr, err)
+		return ErrDNSMasq
+	}
+	return nil
 }
 
 func (d driver) ensureLegacyNetwork(ctx context.Context) error {

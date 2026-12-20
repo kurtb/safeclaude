@@ -9,10 +9,7 @@ if [[ ! -f "$bundle" ]]; then
   fi
   bundle=''
   case "$#:${1-}" in
-    1:--check)
-      [[ -x /usr/bin/python3 ]] || { echo "FAIL python3: sudo apt install python3-apt" >&2; exit 1; }
-      echo "Checking installed packages against local APT indexes (run sudo apt update first)."
-      exec /usr/bin/python3 -IB "$src/host/check-packages.py" ;;
+    1:--check) ;;
     0:|1:--skip-packages) (( EUID == 0 )) || { echo "run as root: sudo $0" >&2; exit 1; } ;;
     *) echo "usage: $0 [--check | --skip-packages]" >&2; exit 2 ;;
   esac
@@ -32,5 +29,5 @@ command -v go >/dev/null ||
 bin=$(mktemp -d)
 trap 'rm -rf -- "$bin"' EXIT
 GOTOOLCHAIN=local GOWORK=off GOFLAGS='' CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-  go build -C "$src" -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/...
+  go build -C "$src" -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/devvm
 "$bin/devvm" __install-host "$src" "$0" "$@"

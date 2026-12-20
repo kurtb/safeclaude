@@ -2,6 +2,7 @@ package operator
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -52,6 +53,9 @@ esac
 func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 	t.Helper()
 	bin := mockPath(t)
+	old := checkDNSMasq
+	t.Cleanup(func() { checkDNSMasq = old })
+	checkDNSMasq = func(context.Context) error { return nil }
 	host := hostState{
 		files:    lifecycle.HostFiles{Dir: t.TempDir(), Etc: t.TempDir(), Owner: uint32(os.Getuid())},
 		proxyRun: t.TempDir(),
@@ -91,10 +95,6 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 		put(t, filepath.Join(host.nftRun, family), "table "+family+" devvm {}\n", 0o644)
 		put(t, filepath.Join(live, family), "table "+family+" devvm {}\n", 0o644)
 	}
-	if err := os.Mkdir(filepath.Join(vmDir, "host"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(vmDir, "host", "check-packages.py"), "raise SystemExit(0)\n", 0o644)
 
 	stdout, stderr = new(bytes.Buffer), new(bytes.Buffer)
 	return commands{host: host, name: doctorVM, vmDir: vmDir, stdout: stdout, stderr: stderr}, stdout, stderr
@@ -308,10 +308,6 @@ func TestDoctorFindsDrift(t *testing.T) {
 func TestDoctorSkipsComparingTheInstalledAllowlistWithItself(t *testing.T) {
 	c, stdout, stderr := healthyHost(t)
 	c.vmDir = c.host.files.Dir
-	if err := os.Mkdir(filepath.Join(c.vmDir, "host"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(c.vmDir, "host", "check-packages.py"), "raise SystemExit(0)\n", 0o644)
 	if err := c.doctor(t.Context()); err != nil {
 		t.Fatalf("doctor() = %v\n%s", err, stderr)
 	}

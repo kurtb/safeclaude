@@ -13,6 +13,11 @@ git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
   rm -rf -- test drivers
   rm -f -- host/install-egress.sh
   touch .release-bundle
+  # The archive may contain test scripts but the runtime is self-contained.
+  if find . -path ./test -prune -o -name '*.py' -print | grep .; then
+    echo "Python runtime dependency in release" >&2
+    exit 1
+  fi
   for arch in amd64 arm64; do
     mkdir -p "bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \

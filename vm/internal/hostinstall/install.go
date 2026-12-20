@@ -3,6 +3,7 @@ package hostinstall
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/preflight"
 )
 
 const usage = "usage: %s [--check | --skip-packages]\n"
@@ -21,6 +24,7 @@ type installer struct {
 	stdout, stderr    io.Writer
 	run               func(io.Writer, []string, string, ...string) error
 	hasCommand        func(string) bool
+	check             func(context.Context, bool, io.Writer, io.Writer) error
 }
 
 // Run handles SOURCE SCRIPT [--check | --skip-packages]. Only the running
@@ -32,6 +36,7 @@ func Run(binDir string, args []string, stdout, stderr io.Writer) int {
 func newInstaller(binDir string, stdout, stderr io.Writer) *installer {
 	return &installer{
 		binDir: binDir,
+		check:  preflight.Run,
 		uid:    os.Geteuid(),
 		stdout: stdout,
 		stderr: stderr,
@@ -79,6 +84,9 @@ func (i *installer) runHost(args []string) int {
 		return 1
 	}
 	if err := i.install(mode); err != nil {
+		if errors.Is(err, errPreflight) {
+			return 1
+		}
 		// A bare child exit has already had its diagnostics forwarded.
 		if _, reported := err.(*exec.ExitError); !reported {
 			fmt.Fprintln(i.stderr, err)
@@ -119,7 +127,7 @@ func (i *installer) install(mode string) error {
 		}
 	}
 	fmt.Fprintln(i.stdout, "Checking installed packages against local APT indexes (run sudo apt update first).")
-	if err := i.preflight(); err != nil || mode == "--check" {
+	if err := i.preflight(false); err != nil || mode == "--check" {
 		return err
 	}
 	if err := i.installRuntime(); err != nil {

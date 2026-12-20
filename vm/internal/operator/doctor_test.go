@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,11 +13,9 @@ import (
 func TestDoctorReportsChecksBeforeNetworkFailure(t *testing.T) {
 	bin := mockPath(t)
 	vmDir := t.TempDir()
-	hostDir := filepath.Join(vmDir, "host")
-	if err := os.Mkdir(hostDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(hostDir, "check-packages.py"), "raise SystemExit(0)\n", 0o600)
+	old := checkDNSMasq
+	t.Cleanup(func() { checkDNSMasq = old })
+	checkDNSMasq = func(context.Context) error { return errors.New("active dnsmasq") }
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("DEVVM_CHECKOUT", t.TempDir())
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
@@ -47,6 +46,7 @@ echo 'LISTEN 0 1024 10.63.0.1:3130 0.0.0.0:*'
 		"OK    HTTP and HTTPS proxy listeners",
 		"SKIP  host VS Code Remote-SSH defaults (advisory; no VS Code user data found)")
 	assertContains(stderr,
+		"FAIL  standalone dnsmasq",
 		"FAIL  installed base allowlist matches ",
 		"FAIL  dedicated HAProxy service active",
 		"FAIL  devvm-demo-12345678 is attached to an unexpected network: custom-bridge")

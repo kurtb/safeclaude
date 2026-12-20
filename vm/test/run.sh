@@ -10,9 +10,8 @@ while IFS= read -r -d '' script; do
 done < <(find "$vm" -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in vm/go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$vm" -mod=readonly ./test/release-scan
-"/usr/bin/python3" -B "$vm/test/host-packages-test.py"
 "/usr/bin/python3" -B "$vm/test/install-host-test.py"
-GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/hostnet ./internal/guestdoctor ./internal/operator ./internal/inventory
+GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 go test -C "$vm" -mod=readonly -timeout=60s -count=1 ./internal/preflight ./internal/hostnet ./internal/guestdoctor ./internal/operator ./internal/inventory
 "$vm/test/origin-url-test.sh"
 
 LC_ALL=C awk -F. '
@@ -33,7 +32,6 @@ if [[ $EUID != 0 ]] && ! sudo -n true 2>/dev/null; then
 fi
 runtime=$(mktemp -d)
 trap 'rm -rf -- "$runtime"' EXIT
-cp -R "$vm/host" "$runtime/"
 (
   cd "$vm"
   export GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0
