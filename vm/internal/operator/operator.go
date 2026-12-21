@@ -77,21 +77,23 @@ func (c commands) guest(ctx context.Context, args ...string) *exec.Cmd {
 	return c.incus(ctx, append([]string{"exec", "-T", c.name, "--"}, args...)...)
 }
 
-func (c commands) guestStage(ctx context.Context, stdout io.Writer, stage string, args ...string) error {
+// guestStage runs a devvm-guest stage, copying at most limit bytes of its
+// standard output to stdout. Its standard error reaches c.stderr filtered.
+func (c commands) guestStage(ctx context.Context, stdout io.Writer, limit int64, stage string, args ...string) error {
 	probe := c.guest(ctx, "test", "-x", devlogin.GuestBin)
 	probe.Stdin, probe.Stdout = nil, io.Discard
 	err := probe.Run()
 	if err == nil {
-		return c.runGuestStage(ctx, stdout, devlogin.GuestBin, stage, args...)
+		return c.runGuestStage(ctx, stdout, limit, devlogin.GuestBin, stage, args...)
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		return fmt.Errorf("check guest CLI: %w", err)
 	}
-	return c.stageGuestHelper(ctx, stdout, stage, args...)
+	return c.stageGuestHelper(ctx, stdout, limit, stage, args...)
 }
 
-func (c commands) stageGuestHelper(ctx context.Context, stdout io.Writer, stage string, args ...string) (err error) {
+func (c commands) stageGuestHelper(ctx context.Context, stdout io.Writer, limit int64, stage string, args ...string) (err error) {
 	dir := "/usr/local/lib/devvm-helper-" + rand.Text()
 	mkdir := c.guest(ctx, "mkdir", "-m", "0700", "--", dir)
 	mkdir.Stdin, mkdir.Stdout = nil, io.Discard
@@ -114,13 +116,27 @@ func (c commands) stageGuestHelper(ctx context.Context, stdout io.Writer, stage 
 	if err := push.Run(); err != nil {
 		return fmt.Errorf("stage installed devvm-guest; reinstall SafeClaude if the host binary is missing: %w", err)
 	}
-	return c.runGuestStage(ctx, stdout, binary, stage, args...)
+	return c.runGuestStage(ctx, stdout, limit, binary, stage, args...)
 }
 
-func (c commands) runGuestStage(ctx context.Context, stdout io.Writer, binary, stage string, args ...string) error {
+func (c commands) runGuestStage(ctx context.Context, stdout io.Writer, limit int64, binary, stage string, args ...string) error {
 	cmd := c.guest(ctx, append([]string{binary, stage}, args...)...)
-	cmd.Stdin, cmd.Stdout = nil, stdout
-	return cmd.Run()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, newGuestOutput(c.stderr)
+	err := incus.CopyLimited(cmd, stdout, limit)
+	if errors.Is(err, incus.ErrOutputTooLarge) {
+		return fmt.Errorf("guest %s: %w", stage, err)
+	}
+	return err
+}
+
+// guestValue returns a short value that a guest command prints, reading at
+// most limit bytes and filtering its standard error.
+func (c commands) guestValue(ctx context.Context, limit int64, args ...string) (string, error) {
+	cmd := c.guest(ctx, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, newGuestOutput(c.stderr)
+	var out strings.Builder
+	err := incus.CopyLimited(cmd, &out, limit)
+	return strings.TrimRight(out.String(), "\n"), err
 }
 
 func output(cmd *exec.Cmd) (string, error) {

@@ -19,6 +19,9 @@ var checkDNSMasq = preflight.CheckDNSMasq
 
 const legacyBridge = "devvmbr0"
 
+// maxDoctorOutput caps guest doctor output, which streams to the terminal.
+const maxDoctorOutput = 1 << 20
+
 // hostState locates what the host installer and the last egress apply left behind.
 type hostState struct {
 	files    lifecycle.HostFiles
@@ -33,13 +36,13 @@ var installedHost = hostState{
 }
 
 func (c commands) doctor(ctx context.Context) error {
-	failed := false
+	var failed []string
 	check := func(label string, pass bool) {
 		if pass {
 			fmt.Fprintf(c.stdout, "OK    %s\n", label)
 		} else {
 			fmt.Fprintf(c.stderr, "FAIL  %s\n", label)
-			failed = true
+			failed = append(failed, label)
 		}
 	}
 
@@ -103,12 +106,14 @@ func (c commands) doctor(ctx context.Context) error {
 		return ErrChecksFailed
 	}
 	fmt.Fprintf(c.stdout, "Checking %d allowlisted domains inside %s ...\n", len(domains), c.name)
-	err = c.guestStage(ctx, c.stdout, "doctor", domains...)
+	err = c.guestStage(ctx, newGuestOutput(c.stdout), maxDoctorOutput, "doctor", domains...)
 	if _, ran := err.(*exec.ExitError); err != nil && !ran {
 		fmt.Fprintln(c.stderr, err)
 	}
 	check("guest smoke test", err == nil)
-	if failed {
+	if len(failed) > 0 {
+		// Repeat host results after the guest stage, which may have printed fake ones.
+		fmt.Fprintf(c.stderr, "FAIL  summary of failed checks: %s\n", strings.Join(failed, "; "))
 		return ErrChecksFailed
 	}
 	return nil

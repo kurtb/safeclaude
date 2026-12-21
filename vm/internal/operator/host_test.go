@@ -29,7 +29,12 @@ case "$*" in
   "network get $TEST_NET raw.dnsmasq") printf '%s\n' "$TEST_DNS" ;;
   "network get $TEST_NET ipv4.address") echo 10.63.7.1/24 ;;
   *'-- test -x /usr/local/bin/devvm-guest') exit 0 ;;
-  *'devvm-guest doctor base.test extra.test') echo 'guest checks ran'; exit "${TEST_GUEST-0}" ;;
+  *'devvm-guest doctor base.test extra.test')
+    if [ -n "${TEST_GUEST_OUTPUT-}" ]; then
+      printf '%s' "$TEST_GUEST_OUTPUT"
+      printf '%s' "$TEST_GUEST_OUTPUT" >&2
+    fi
+    echo 'guest checks ran'; exit "${TEST_GUEST-0}" ;;
   *) echo "unexpected incus $*" >&2; exit 23 ;;
 esac
 `
@@ -72,6 +77,7 @@ func healthyHost(t *testing.T) (c commands, stdout, stderr *bytes.Buffer) {
 	t.Setenv("DEVVM_CHECKOUT", "")
 	t.Setenv("DEVVM_DNS_UPSTREAM", "")
 	t.Setenv("TEST_FAIL_COMMAND", "")
+	t.Setenv("TEST_GUEST_OUTPUT", "")
 	t.Setenv("TEST_VM", doctorVM)
 	t.Setenv("TEST_NET", doctorNet)
 	t.Setenv("TEST_DNS", doctorDNS)

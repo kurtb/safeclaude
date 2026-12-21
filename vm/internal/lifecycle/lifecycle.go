@@ -39,6 +39,8 @@ var (
 	projectHash   = regexp.MustCompile(`^[0-9a-f]{8}$`)
 	snapshotLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 	repoDirName   = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+	decimalID     = regexp.MustCompile(`^[0-9]{1,10}$`)
+	bootState     = regexp.MustCompile(`^[a-z]{1,32}$`)
 )
 
 type driver struct {
@@ -123,6 +125,25 @@ func (d driver) probe(ctx context.Context, args ...string) bool {
 
 func (d driver) output(ctx context.Context, args ...string) (string, error) {
 	return d.cli.Output(ctx, d.stderr, args...)
+}
+
+// guestOutput reads a short value from a guest command, which guest root can
+// replace with one that writes without end.
+func (d driver) guestOutput(ctx context.Context, args ...string) (string, error) {
+	const maxGuestOutput = 64
+	return d.cli.OutputLimit(ctx, d.stderr, maxGuestOutput, args...)
+}
+
+// guestID reads the decimal ID that `id FLAG dev` prints in the guest.
+func (d driver) guestID(ctx context.Context, flag string) (string, error) {
+	out, err := d.guestOutput(ctx, "exec", d.name, "--", "id", flag, "dev")
+	if err != nil {
+		return "", err
+	}
+	if !decimalID.MatchString(out) {
+		return "", fmt.Errorf("guest id %s dev is not a decimal ID", flag)
+	}
+	return out, nil
 }
 
 func (d driver) running(ctx context.Context) (bool, error) {
@@ -279,9 +300,12 @@ func (d driver) restore(ctx context.Context, label string) error {
 }
 
 func (d driver) waitRestoredBoot(ctx context.Context) error {
-	state, err := d.output(ctx, "exec", d.name, "-T", "--", "timeout", "120", "systemctl", "is-system-running", "--wait")
+	state, err := d.guestOutput(ctx, "exec", d.name, "-T", "--", "timeout", "120", "systemctl", "is-system-running", "--wait")
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
+	}
+	if errors.Is(err, incus.ErrOutputTooLarge) {
+		return fmt.Errorf("read guest boot state after restore: %w", err)
 	}
 	// systemctl returns a nonzero status for "degraded", which is still booted.
 	var exit *exec.ExitError
@@ -289,7 +313,8 @@ func (d driver) waitRestoredBoot(ctx context.Context) error {
 		(state == "degraded" && errors.As(err, &exit) && exit.ExitCode() == 1) {
 		return nil
 	}
-	if state == "" {
+	// The guest controls the state text, so print only a systemd state word.
+	if !bootState.MatchString(state) {
 		state = "unknown"
 	}
 	return fmt.Errorf("guest boot did not finish after restore (state: %s)", state)
@@ -318,11 +343,11 @@ func (d driver) clone(ctx context.Context) error {
 	if !d.hasDevUser(ctx) {
 		return context.Cause(ctx)
 	}
-	uid, err := d.output(ctx, "exec", d.name, "--", "id", "-u", "dev")
+	uid, err := d.guestID(ctx, "-u")
 	if err != nil {
 		return err
 	}
-	gid, err := d.output(ctx, "exec", d.name, "--", "id", "-g", "dev")
+	gid, err := d.guestID(ctx, "-g")
 	if err != nil {
 		return err
 	}

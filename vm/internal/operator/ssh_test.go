@@ -105,7 +105,7 @@ func TestSSHRejectsGuestKeysBeforePinning(t *testing.T) {
 	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
 case "$5" in
     test) exit 0 ;;
-    /usr/local/bin/devvm-guest) echo "$TEST_HOST_KEY" ;;
+    /usr/local/bin/devvm-guest) [ "$TEST_HOST_KEY" != endless ] || exec yes "$TEST_PUB"; echo "$TEST_HOST_KEY" ;;
     *) exit 23 ;;
 esac
 `, 0o700)
@@ -116,20 +116,22 @@ esac
 		t.Fatal(err)
 	}
 	key := "ssh-ed25519 " + strings.Repeat("A", 68)
+	t.Setenv("TEST_PUB", key)
 	put(t, filepath.Join(state, "identity"), "test identity", 0o600)
 	put(t, filepath.Join(state, "identity.pub"), key, 0o600)
 	for _, tc := range []struct {
-		name, hostKey, keygenExit string
+		name, hostKey, keygenExit, want string
 	}{
-		{"multiple lines", key + "\nextra", "0"},
-		{"fingerprint rejected", key, "1"},
+		{"multiple lines", key + "\nextra", "0", "invalid guest SSH host key"},
+		{"fingerprint rejected", key, "1", "invalid guest SSH host key"},
+		{"endless output", "endless", "0", "set up guest SSH: guest editor-setup: output too large (over 256 bytes)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TEST_HOST_KEY", tc.hostKey)
 			put(t, filepath.Join(bin, "ssh-keygen"), "#!/bin/sh\nexit "+tc.keygenExit+"\n", 0o700)
 			out, _, err := run(t, "ssh-config")
-			if out != "" || err == nil || !strings.Contains(err.Error(), "invalid guest SSH host key") {
-				t.Errorf("ssh-config = %q, %v, want invalid host key", out, err)
+			if out != "" || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ssh-config = %q, %v, want %q", out, err, tc.want)
 			}
 			if _, err := os.Stat(filepath.Join(state, "known_hosts")); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("unexpected host key pin: %v", err)

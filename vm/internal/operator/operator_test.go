@@ -53,7 +53,7 @@ esac
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TEST_MKDIR", tc.mkdir)
 			c := commands{host: installedHost, name: doctorVM}
-			err := c.guestStage(t.Context(), io.Discard, "doctor")
+			err := c.guestStage(t.Context(), io.Discard, maxDoctorOutput, "doctor")
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != tc.exit || err.Error() != tc.want {
 				t.Errorf("guestStage() = %v, want %q with status %d", err, tc.want, tc.exit)

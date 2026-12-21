@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -71,6 +72,69 @@ func (c Client) Output(ctx context.Context, stderr io.Writer, args ...string) (s
 	var out strings.Builder
 	err := c.Run(ctx, nil, &out, stderr, args...)
 	return strings.TrimRight(out.String(), "\n"), err
+}
+
+// ErrOutputTooLarge means a command wrote more standard output than its reader allows.
+var ErrOutputTooLarge = errors.New("output too large")
+
+// OutputLimit is Output for a value an untrusted guest controls. It stops incus
+// once standard output exceeds limit bytes and returns ErrOutputTooLarge.
+// Any other failure still returns what incus wrote.
+func (c Client) OutputLimit(ctx context.Context, stderr io.Writer, limit int64, args ...string) (string, error) {
+	cmd := c.Command(ctx, args...)
+	cmd.Stderr = stderr
+	var out strings.Builder
+	err := CopyLimited(cmd, &out, limit)
+	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return "", cause
+		}
+		err = fmt.Errorf("incus %s: %w", args[0], err)
+	}
+	if errors.Is(err, ErrOutputTooLarge) {
+		return "", err
+	}
+	return strings.TrimRight(out.String(), "\n"), err
+}
+
+// CopyLimited runs cmd and copies at most limit bytes of its standard output
+// to dst. Rather than read more, it kills cmd and returns ErrOutputTooLarge, so
+// a guest that writes without end cannot exhaust host memory. cmd.Stdout must
+// be unset.
+func CopyLimited(cmd *exec.Cmd, dst io.Writer, limit int64) error {
+	stream, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(dst, io.LimitReader(stream, limit))
+	overflow := false
+	if copyErr == nil {
+		var extra [1]byte
+		_, readErr := io.ReadFull(stream, extra[:])
+		overflow = readErr == nil
+	}
+	if copyErr == nil && !overflow {
+		return cmd.Wait()
+	}
+	killErr := Kill(cmd.Process)
+	// Reap the killed process; its status adds nothing to the copy failure.
+	_ = cmd.Wait()
+	if overflow {
+		return errors.Join(fmt.Errorf("%w (over %d bytes)", ErrOutputTooLarge, limit), killErr)
+	}
+	return errors.Join(copyErr, killErr)
+}
+
+// Kill stops a started process, treating one that already exited as stopped.
+func Kill(process *os.Process) error {
+	err := process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }
 
 // OK reports whether incus exits successfully, discarding its output.

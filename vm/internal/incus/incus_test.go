@@ -140,6 +140,45 @@ func TestRun(t *testing.T) {
 	})
 }
 
+func TestOutputLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name, script, want string
+		exit               int
+		tooLarge           bool
+	}{
+		{name: "within limit", script: `printf '1234\n'`, want: "1234"},
+		{name: "at limit", script: `printf '12345678'`, want: "12345678"},
+		{name: "exit status keeps output", script: "echo down; exit 1", want: "down", exit: 1},
+		{name: "over limit", script: `printf '123456789'`, tooLarge: true},
+		{name: "endless", script: "exec yes", tooLarge: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := stub(t, tt.script).OutputLimit(t.Context(), io.Discard, 8, "exec", "vm")
+			var exit *exec.ExitError
+			switch {
+			case tt.tooLarge:
+				if !errors.Is(err, ErrOutputTooLarge) || out != "" || !strings.HasPrefix(err.Error(), "incus exec: ") {
+					t.Fatalf("OutputLimit() = %q, %v; want ErrOutputTooLarge naming the subcommand", out, err)
+				}
+			case tt.exit != 0:
+				if !errors.As(err, &exit) || exit.ExitCode() != tt.exit || out != tt.want {
+					t.Fatalf("OutputLimit() = %q, %v; want %q with exit %d", out, err, tt.want, tt.exit)
+				}
+			case err != nil || out != tt.want:
+				t.Fatalf("OutputLimit() = %q, %v; want %q", out, err, tt.want)
+			}
+		})
+	}
+	t.Run("cancellation cause", func(t *testing.T) {
+		cause := errors.New("operator interrupt")
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		if _, err := stub(t, "sleep 5").OutputLimit(ctx, io.Discard, 8, "exec", "vm"); err != cause {
+			t.Errorf("OutputLimit() = %v, want the cancellation cause", err)
+		}
+	})
+}
+
 func TestFind(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := Find(); !errors.Is(err, ErrNotInstalled) {

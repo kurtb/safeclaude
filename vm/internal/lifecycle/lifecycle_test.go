@@ -301,9 +301,18 @@ func TestClonePreconditions(t *testing.T) {
 		{name: "UID lookup fails after probe", repo: origin, script: `
 if [ -f "$INCUS_TEST_LOG.seen" ]; then exit 8; fi
 touch "$INCUS_TEST_LOG.seen"`, failure: "exit status 8", lastCall: "id -u dev"},
-		{name: "GID lookup fails", repo: origin, script: `if [ "$5" = -g ]; then exit 9; fi`,
+		{name: "GID lookup fails", repo: origin, script: `if [ "$5" = -g ]; then exit 9; fi; echo 501`,
 			failure: "exit status 9", lastCall: "id -g dev"},
-		{name: "existing checkout", repo: "https://user@host.test", script: "exit 0",
+		{name: "endless UID", repo: origin, script: `
+if [ -f "$INCUS_TEST_LOG.seen" ]; then exec yes; fi
+touch "$INCUS_TEST_LOG.seen"`, failure: "output too large", lastCall: "id -u dev"},
+		{name: "non-numeric UID", repo: origin, script: `if [ "$5" = -u ]; then echo 'root --project x'; fi`,
+			failure: "guest id -u dev is not a decimal ID", lastCall: "id -u dev"},
+		{name: "endless GID", repo: origin, script: `if [ "$5" = -g ]; then exec yes; fi; echo 501`,
+			failure: "output too large", lastCall: "id -g dev"},
+		{name: "negative GID", repo: origin, script: `if [ "$5" = -g ]; then echo -1; else echo 501; fi`,
+			failure: "guest id -g dev is not a decimal ID", lastCall: "id -g dev"},
+		{name: "existing checkout", repo: "https://user@host.test", script: "echo 501",
 			lastCall: "test -d /home/dev/workspace/host.test/.git"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,6 +342,7 @@ func TestWaitRestoredBoot(t *testing.T) {
 		{"degraded", "echo degraded; exit 1", ""},
 		{"not booted", "echo starting; exit 124", "state: starting"},
 		{"no state", "exit 124", "state: unknown"},
+		{"endless state", "exec yes running", "read guest boot state after restore: incus exec: output too large"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path, log := stubIncus(t, tt.script)
