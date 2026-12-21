@@ -590,6 +590,7 @@ func TestGuestInstall(t *testing.T) {
 		{"directory not owned", "mkdir", 12, false, false},
 		{"partial copy", "push", 13, false, true},
 		{"interrupted copy", "interrupt", 143, false, true},
+		{"host stderr closed", "stderr", 0, true, true},
 		{"setup failed", "setup", 14, true, true},
 		{"cleanup failed", "cleanup", 15, true, true},
 		{"preserve primary failure", "both", 14, true, true},
@@ -633,6 +634,9 @@ esac
 			defer stop()
 			var stdout, stderr bytes.Buffer
 			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: &stderr, stdin: strings.NewReader("caller stdin")}
+			if tt.fail == "stderr" {
+				d.stderr = writerFunc(func([]byte) (int, error) { return 0, errors.New("broken pipe") })
+			}
 			err = d.installGuestBase(ctx, payload)
 			if strings.Contains(stderr.String(), "\x1b") {
 				t.Errorf("stderr = %q, want guest escapes filtered", &stderr)

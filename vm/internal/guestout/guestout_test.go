@@ -45,22 +45,28 @@ func TestGuestOutput(t *testing.T) {
 	}
 }
 
-type failingWriter struct{}
+type failingWriter struct{ calls *int }
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+func (f failingWriter) Write([]byte) (int, error) {
+	*f.calls++
+	return 0, errors.New("closed")
+}
 
 func TestGuestOutputWriteError(t *testing.T) {
-	if n, err := New(failingWriter{}).Write([]byte("x")); n != 0 || err == nil || err.Error() != "closed" {
-		t.Errorf("Write() = %d, %v; want 0, closed", n, err)
-	}
-	if w := New(nil); w != nil {
-		t.Errorf("New(nil) = %v, want nil", w)
-	}
-	if w := Stream(nil); w != nil {
-		t.Errorf("Stream(nil) = %v, want nil", w)
-	}
-	if _, err := Stream(failingWriter{}).Write([]byte("x")); err == nil {
-		t.Error("Stream() hid a write error")
+	for name, filter := range map[string]func(io.Writer) io.Writer{"New": New, "Stream": Stream} {
+		var calls int
+		w := filter(failingWriter{&calls})
+		for _, p := range []string{"x", "yz"} {
+			if n, err := w.Write([]byte(p)); n != len(p) || err != nil {
+				t.Errorf("%s Write(%q) = %d, %v; want %d, nil", name, p, n, err, len(p))
+			}
+		}
+		if calls != 1 {
+			t.Errorf("%s wrote %d times after a failed write, want 1", name, calls)
+		}
+		if w := filter(nil); w != nil {
+			t.Errorf("%s(nil) = %v, want nil", name, w)
+		}
 	}
 }
 

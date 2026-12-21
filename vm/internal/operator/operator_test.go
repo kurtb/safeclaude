@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,34 @@ esac
 	// stderr of probe, mkdir, helper and cleanup; both streams of the cp prechecks
 	if got := strings.Count(out.String(), `\x1b[2K`); strings.Contains(out.String(), "\x1b") || got != 8 {
 		t.Errorf("output = %q, want 8 escaped sequences and no raw escape", &out)
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A host stream that fails must not hide a created helper directory.
+func TestGuestHelperBrokenStderr(t *testing.T) {
+	bin := mockPath(t)
+	log := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("TEST_LOG", log)
+	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
+echo "$*" >> "$TEST_LOG"
+case "$1" in exec) echo guest diagnostic >&2 ;; esac
+case "$*" in
+    *'-- test -x /usr/local/bin/devvm-guest') exit 1 ;;
+    *'-- mkdir -m 0700 -- '*|'file push '*|*'/devvm-guest doctor'|*'-- rm -rf -- '*) exit 0 ;;
+    *) exit 99 ;;
+esac
+`, 0o700)
+	c := commands{host: installedHost, name: doctorVM, stdout: brokenWriter{}, stderr: brokenWriter{}}
+	if err := c.guestStage(t.Context(), io.Discard, maxDoctorOutput, "doctor"); err != nil {
+		t.Fatalf("guestStage() = %v", err)
+	}
+	calls, err := os.ReadFile(log)
+	if err != nil || !strings.Contains(string(calls), "-- rm -rf -- /usr/local/lib/devvm-helper-") {
+		t.Errorf("helper directory not removed (%v):\n%s", err, calls)
 	}
 }
 

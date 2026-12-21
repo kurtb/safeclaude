@@ -26,12 +26,13 @@ var mu sync.Mutex
 // cursor or erase what the host printed, and stops after limit bytes when
 // limit is positive. A carriage return becomes a newline, so progress updates
 // print as lines. An incomplete UTF-8 sequence at the end of the stream is
-// dropped.
+// dropped. Forwarding is best effort: once the host writer fails, later output
+// is dropped, so the guest command's own result decides success.
 type writer struct {
 	w       io.Writer
 	limit   int
 	written int
-	capped  bool
+	stopped bool
 	cr      bool
 	pending []byte
 }
@@ -57,7 +58,7 @@ func Stream(w io.Writer) io.Writer {
 func (g *writer) Write(p []byte) (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	if g.capped {
+	if g.stopped {
 		return len(p), nil
 	}
 	data := slices.Concat(g.pending, p)
@@ -101,11 +102,11 @@ func (g *writer) forward(out []byte, n int) (int, error) {
 			room--
 		}
 		out = append(out[:room:room], Truncated...)
-		g.capped = true
+		g.stopped = true
 	}
 	g.written += len(out)
 	if _, err := g.w.Write(out); err != nil {
-		return 0, err
+		g.stopped = true
 	}
 	return n, nil
 }
