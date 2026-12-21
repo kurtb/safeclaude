@@ -93,6 +93,8 @@ jobs:
           for target in amd64 arm64; do
             cmp "devvm/bin/linux-$target/devvm" "devvm-release-linux-$target"
           done
+          # Exercise the documented pipe with the bytes verified above.
+          # shellcheck disable=SC2002
           cat install.sh | bash
           sudo grep -Fx v1.5.0 /run/devvm-release-install.lock
           test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
