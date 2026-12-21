@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kurtb/safeclaude/vm/internal/devlogin"
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 )
 
 func openGuestBinary(vmDir string) (*os.File, error) {
@@ -46,7 +47,7 @@ func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err err
 	}
 	// Wait for mkdir even on interrupt so we only remove a directory we created.
 	stage := d
-	stage.stdout = io.Discard
+	stage.stdout, stage.stderr = io.Discard, guestout.Stream(d.stderr)
 	if err := stage.protectedIncus(ctx, 30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
 		return fmt.Errorf("create guest setup directory: %w", err)
 	}

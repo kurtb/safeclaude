@@ -620,7 +620,7 @@ if [ "$1" = file ]; then
 fi
 test -z "$(cat)"
 case "$5" in
-  mkdir) echo /untrusted/path; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
+  mkdir) echo /untrusted/path; printf '\033[1A' >&2; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
   rm)
     # Cleanup must lead its own process group, outside the terminal's signals.
     test "$(ps -o pgid= -p "$$" | tr -d ' ')" = "$$"
@@ -631,9 +631,12 @@ esac
 `)
 			ctx, stop := operationContext(t.Context(), "guest upgrade")
 			defer stop()
-			var stdout bytes.Buffer
-			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard, stdin: strings.NewReader("caller stdin")}
+			var stdout, stderr bytes.Buffer
+			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: &stderr, stdin: strings.NewReader("caller stdin")}
 			err = d.installGuestBase(ctx, payload)
+			if strings.Contains(stderr.String(), "\x1b") {
+				t.Errorf("stderr = %q, want guest escapes filtered", &stderr)
+			}
 			var status interface{ ExitCode() int }
 			if tt.exit == 0 && err != nil || tt.exit != 0 && (!errors.As(err, &status) || status.ExitCode() != tt.exit) {
 				t.Fatalf("install error = %v, want exit %d", err, tt.exit)
