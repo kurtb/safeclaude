@@ -258,6 +258,13 @@ func driverStatus(verb string, err error) int {
 	return 1
 }
 
+// ignoreBrokenPipe makes a write to a closed stdout or stderr fail with EPIPE
+// instead of killing devvm, so filtered guest output cannot skip cleanup.
+// Child processes keep the default SIGPIPE action.
+func ignoreBrokenPipe() {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+}
+
 func runNative(dir, verb, name, repo string, args []string) int {
 	ctx := context.Background()
 	switch verb {
@@ -281,6 +288,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 		}
 		return 0
 	}
+	ignoreBrokenPipe()
 	driverArgs := append([]string{verb, name, repo, dir}, args...)
 	switch verb {
 	case "cp":
