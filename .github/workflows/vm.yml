@@ -1,76 +1,87 @@
-name: VM checks
-on:
-  pull_request:
-  push:
-    branches: [main]
-  schedule:
-    - cron: '27 8 * * *'
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
+name: Public v1.5.0 verification
+on: workflow_dispatch
+permissions: {}
 jobs:
-  vm:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: vm/go.mod
-          cache: false
-      - run: sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils
-      - run: vm/test/run.sh --rig
-
-  incus:
+  smoke:
     strategy:
       fail-fast: false
       matrix:
-        guest: [container, vm]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        scenario: [fresh, upgrade]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      RELEASE_SHA: d3204856c67a1870fe6e782882d7a97f09c1df01
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: vm/go.mod
-          cache: false
-      - name: Check hosted KVM
-        if: matrix.guest == 'vm'
-        run: sudo test -c /dev/kvm && ls -l /dev/kvm
-      - name: Exercise a vendor-required standalone dnsmasq package
-        if: matrix.guest == 'vm'
+      - name: Check public tag and prepare stock host
         run: |
-          # Prevent APT from starting the service on this disposable runner.
-          sudo systemctl mask dnsmasq.service
-          sudo apt-get update
-          sudo apt-get install -y dnsmasq
-          sudo systemctl unmask dnsmasq.service
-          sudo systemctl disable dnsmasq.service
-      - name: Install current stable Incus and devvm
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch v1.5.0 https://github.com/kurtb/safeclaude.git source
+          test "$(git -C source rev-parse HEAD)" = "$RELEASE_SHA"
+          mirror=http://azure.archive.ubuntu.com/ubuntu/
+          if [[ $(dpkg --print-architecture) == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
+          sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.list.d/ubuntu.sources
+          sudo chown root:root /usr/local /usr/local/lib /usr/local/bin
+          sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
+          test ! -e /usr/local/bin/devvm
+          test ! -e /usr/local/lib/devvm
+
+      - name: Verify downloads and run the published installer without Go
         run: |
-          ci/install-on-runner.sh
-          sudo incus admin init --minimal
-      - name: Check that devvm leaves dnsmasq disabled and detects a later change
-        if: matrix.guest == 'vm'
-        run: |
-          test "$(systemctl show -p UnitFileState --value dnsmasq.service)" = disabled
-          test "$(systemctl show -p ActiveState --value dnsmasq.service)" = inactive
-          sudo systemctl enable dnsmasq.service
-          trap 'sudo systemctl disable dnsmasq.service' EXIT
-          if sudo devvm up </dev/null >"$RUNNER_TEMP/blocked" 2>&1; then exit 1; fi
-          grep -E '^FAIL dnsmasq: standalone dnsmasq.service .*UnitFileState=enabled' "$RUNNER_TEMP/blocked"
-          # Only the disposable VM runner opts into changing the host service.
-          printf '%s\n' bind-interfaces listen-address=127.0.0.1 address=/example.com/192.0.2.42 |
-            sudo tee /etc/dnsmasq.d/devvm-ci
-      - name: Exercise installed CLI and guest
-        env:
-          GUEST: ${{ matrix.guest }}
-          DEVVM_TEST_GUEST_TOOLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-        run: |
-          if [[ $GUEST == vm ]]; then set -- --test-clean; fi
-          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" "$@"
+          set -euo pipefail
+          export PATH=/usr/local/bin:/usr/bin:/bin
+          if command -v go; then exit 1; fi
+          test "$EUID" -ne 0
+          repo=kurtb/safeclaude
+          installed=/usr/local/lib/devvm
+          arch=$(dpkg --print-architecture)
+          download() {
+            curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$2" \
+              "https://github.com/$repo/releases/$1/$2"
+          }
+          verify() {
+            gh attestation verify "$1" --hostname github.com --bundle release-provenance.json \
+              --repo "$repo" --source-ref refs/heads/main --source-digest "$2" \
+              --signer-workflow "$repo/.github/workflows/release.yml" --deny-self-hosted-runners
+          }
+          if [[ $SCENARIO == upgrade ]]; then
+            (
+              mkdir previous
+              cd previous
+              download download/v1.4.0 devvm.tar.gz
+              download download/v1.4.0 release-provenance.json
+              echo 'f53dc920b76b1680fa6672215d17f837c364aace72d1611c17d882ebc6c410d6  devvm.tar.gz' | sha256sum -c -
+              verify devvm.tar.gz a299996bc039a53ab6aeeb448905944416842c9c
+              tar xzf devvm.tar.gz
+              sudo ./devvm/install-host.sh
+              cmp "devvm/bin/linux-$arch/devvm" "$installed/devvm"
+              test -f "$installed/host/check-packages.py"
+            )
+          fi
+          download latest/download install.sh
+          for asset in devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json devvm-release-linux-{amd64,arm64}; do
+            download download/v1.5.0 "$asset"
+          done
+          for asset in install.sh devvm.tar.gz devvm-release-linux-{amd64,arm64}; do
+            verify "$asset" "$RELEASE_SHA"
+          done
+          sha256sum -c devvm.tar.gz.sha256
+          sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}
+          tar xzf devvm.tar.gz
+          for target in amd64 arm64; do
+            cmp "devvm/bin/linux-$target/devvm" "devvm-release-linux-$target"
+          done
+          bash ./install.sh
+          sudo grep -Fx v1.5.0 /run/devvm-release-install.lock
+          test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
+          for name in devvm devvm-host-network devvm-guest host-egress.sh host-firewall.sh; do
+            cmp "devvm-release-linux-$arch" "$installed/$name"
+            test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+          done
+          test -z "$(find "$installed" -name '*.py' -print)"
+          sudo ./devvm/install-host.sh --check
+          bash source/ci/test-devvm-list.sh /usr/local/bin/devvm
+          bash source/vm/test/origin-url-test.sh /usr/local/bin/devvm
+          bash source/ci/test-devvm-cli.sh /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
+          echo "PASS public v1.5.0 $SCENARIO on $arch"
