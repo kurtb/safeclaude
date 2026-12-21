@@ -59,6 +59,20 @@ jobs:
               test -f "$installed/host/check-packages.py"
             )
           fi
+
+          start_guest() {
+            sudo incus admin init --minimal
+            mkdir sample
+            (
+              cd sample
+              git init -q
+              sudo env DEVVM_MEMORY=3GiB DEVVM_CPUS=2 DEVVM_DISK=10GiB devvm up </dev/null
+            )
+            name=$(sudo incus list --format json | jq -er 'map(select(.type=="virtual-machine" and .status=="Running")) | select(length==1) | .[0].name')
+            boot=$(sudo incus exec "$name" -T -- cat /proc/sys/kernel/random/boot_id)
+            echo "Running $name with boot ID $boot"
+          }
+          if [[ $arch == amd64 && $SCENARIO == upgrade ]]; then start_guest; fi
           download latest/download install.sh
           for asset in devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json devvm-release-linux-{amd64,arm64}; do
             download download/v1.5.0 "$asset"
@@ -84,4 +98,23 @@ jobs:
           bash source/ci/test-devvm-list.sh /usr/local/bin/devvm
           bash source/vm/test/origin-url-test.sh /usr/local/bin/devvm
           bash source/ci/test-devvm-cli.sh /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
+          if [[ $arch == amd64 ]]; then
+            if [[ $SCENARIO == fresh ]]; then start_guest; fi
+            (
+              cd sample
+              trap 'sudo devvm rm </dev/null' EXIT
+              sudo devvm allow --refresh
+              test "$(sudo incus exec "$name" -T -- cat /proc/sys/kernel/random/boot_id)" = "$boot"
+              sudo devvm upgrade
+              sudo incus exec "$name" -T -- cat /usr/local/bin/devvm-guest | cmp - "$installed/devvm"
+              sudo incus exec "$name" -T -- bash -se <<'GUEST'
+          curl -fsSL --retry 3 --max-time 30 https://github.com/robots.txt >/dev/null
+          if getent ahostsv4 example.com; then exit 1; fi
+          if timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/22'; then exit 1; fi
+          test ! -e /home/dev/.config/gh/hosts.yml
+          test ! -e /home/dev/.claude/.credentials.json
+          GUEST
+              echo "PASS guest identity, helper digest, GitHub HTTPS, off-list DNS and SSH denial, no guest credentials"
+            )
+          fi
           echo "PASS public v1.5.0 $SCENARIO on $arch"
