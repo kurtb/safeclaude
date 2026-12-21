@@ -98,9 +98,9 @@ jobs:
           cat install.sh | bash
           sudo grep -Fx v1.5.0 /run/devvm-release-install.lock
           test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
-          for name in devvm devvm-host-network devvm-guest host-egress.sh host-firewall.sh; do
-            cmp "devvm-release-linux-$arch" "$installed/$name"
-            test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
+          for alias in devvm devvm-host-network devvm-guest host-egress.sh host-firewall.sh; do
+            cmp "devvm-release-linux-$arch" "$installed/$alias"
+            test "$(stat -c '%u:%g:%a' "$installed/$alias")" = 0:0:755
           done
           test -z "$(find "$installed" -name '*.py' -print)"
           sudo ./devvm/install-host.sh --check
