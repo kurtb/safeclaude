@@ -125,7 +125,6 @@ func CopyLimited(cmd *exec.Cmd, dst io.Writer, limit int64) error {
 	return errors.Join(copyErr, killErr)
 }
 
-// Kill stops a started process, treating one that already exited as stopped.
 // copyAtMost copies up to limit bytes from src and reports whether src had
 // more. A failed read of the extra byte is an error, not a complete stream.
 func copyAtMost(dst io.Writer, src io.Reader, limit int64) (overflow bool, err error) {
@@ -143,7 +142,7 @@ func copyAtMost(dst io.Writer, src io.Reader, limit int64) (overflow bool, err e
 	}
 }
 
-// Kill kills process, ignoring one that has already exited.
+// Kill stops a started process, treating one that already exited as stopped.
 func Kill(process *os.Process) error {
 	err := process.Kill()
 	if errors.Is(err, os.ErrProcessDone) {
