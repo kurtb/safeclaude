@@ -1,8 +1,6 @@
 // Package guestout makes guest-controlled output safe to show on a host
-// terminal. It is for short, non-interactive guest commands whose output sits
-// next to host results. Provisioning steps that stream installer progress
-// (cloud-init, clone, devvm-guest setup and tools) and interactive shells keep
-// the raw terminal stream.
+// terminal, for non-interactive guest commands. Interactive shells and file
+// transfers keep the raw stream.
 package guestout
 
 import (
@@ -25,13 +23,16 @@ var mu sync.Mutex
 
 // writer forwards guest-controlled output to a host stream. It replaces
 // control characters other than newline and tab, so the guest cannot move the
-// cursor or erase what the host printed, and stops after limit bytes.
-// An incomplete UTF-8 sequence at the end of the stream is dropped.
+// cursor or erase what the host printed, and stops after limit bytes when
+// limit is positive. A carriage return becomes a newline, so progress updates
+// print as lines. An incomplete UTF-8 sequence at the end of the stream is
+// dropped.
 type writer struct {
 	w       io.Writer
 	limit   int
 	written int
 	capped  bool
+	cr      bool
 	pending []byte
 }
 
@@ -44,6 +45,15 @@ func New(w io.Writer) io.Writer {
 	return &writer{w: w, limit: Limit}
 }
 
+// Stream returns an unbounded filter for long-running guest commands such as
+// provisioning, or nil if w is nil.
+func Stream(w io.Writer) io.Writer {
+	if w == nil {
+		return nil
+	}
+	return &writer{w: w}
+}
+
 func (g *writer) Write(p []byte) (int, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -54,7 +64,12 @@ func (g *writer) Write(p []byte) (int, error) {
 	var out []byte
 	for len(data) > 0 {
 		r, size := utf8.DecodeRune(data)
+		afterCR := g.cr
+		g.cr = r == '\r'
 		switch {
+		case r == '\r':
+			out = append(out, '\n')
+		case r == '\n' && afterCR:
 		case r == utf8.RuneError && size == 1:
 			if !utf8.FullRune(data) {
 				g.pending = slices.Clone(data)
@@ -77,11 +92,11 @@ func (g *writer) Write(p []byte) (int, error) {
 // reorders reports bidirectional controls and line or paragraph separators,
 // which can visually rearrange a forged line.
 func reorders(r rune) bool {
-	return r == 0x200e || r == 0x200f || r >= 0x2028 && r <= 0x202e || r >= 0x2066 && r <= 0x2069
+	return r == 0x061c || r == 0x200e || r == 0x200f || r >= 0x2028 && r <= 0x202e || r >= 0x2066 && r <= 0x2069
 }
 
 func (g *writer) forward(out []byte, n int) (int, error) {
-	if room := g.limit - g.written; len(out) > room {
+	if room := g.limit - g.written; g.limit > 0 && len(out) > room {
 		for room > 0 && !utf8.RuneStart(out[room]) {
 			room--
 		}

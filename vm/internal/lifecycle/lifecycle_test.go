@@ -365,6 +365,22 @@ func TestWaitRestoredBoot(t *testing.T) {
 	}
 }
 
+// Non-interactive provisioning output is guest-controlled.
+func TestGuestRunFiltersOutput(t *testing.T) {
+	path, _ := stubIncus(t, `printf 'a\033[2K\r\n'; printf 'b\033[1A\r' >&2`)
+	var stdout, stderr strings.Builder
+	d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: &stderr}
+	if err := d.waitCloudInit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), `a\x1b[2K`+"\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got, want := stderr.String(), `b\x1b[1A`+"\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
 func TestGuestLifecycleUsesInstalledBinary(t *testing.T) {
 	path, log := stubIncus(t, "exit 17")
 	d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}

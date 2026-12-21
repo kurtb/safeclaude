@@ -62,11 +62,11 @@ func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err err
 		"--mode", "0700", "--uid", "0", "--gid", "0", "--", "-", d.name+binary); err != nil {
 		return fmt.Errorf("stage guest setup binary: %w", err)
 	}
-	return d.incus(ctx, "exec", d.name, "-T", "--", binary, "setup")
+	return d.guestRun(ctx, "exec", d.name, "-T", "--", binary, "setup")
 }
 
 func (d driver) runGuestLifecycle(ctx context.Context, verb string) error {
-	return d.incus(ctx, "exec", d.name, "-T", "--", devlogin.GuestBin, verb)
+	return d.guestRun(ctx, "exec", d.name, "-T", "--", devlogin.GuestBin, verb)
 }
 
 func (d driver) upgrade(ctx context.Context) error {

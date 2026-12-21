@@ -120,6 +120,12 @@ func (d driver) incus(ctx context.Context, args ...string) error {
 	return d.cli.Run(ctx, nil, d.stdout, d.stderr, args...)
 }
 
+// guestRun runs a non-interactive guest command, filtering the output that
+// guest root controls.
+func (d driver) guestRun(ctx context.Context, args ...string) error {
+	return d.cli.Run(ctx, nil, guestout.Stream(d.stdout), guestout.Stream(d.stderr), args...)
+}
+
 func (d driver) probe(ctx context.Context, args ...string) bool {
 	return d.cli.OK(ctx, args...)
 }
@@ -167,7 +173,7 @@ func (d driver) waitAgent(ctx context.Context) error {
 }
 
 func (d driver) waitCloudInit(ctx context.Context) error {
-	if err := d.incus(ctx, "exec", d.name, "-T", "--", "timeout", "120", "cloud-init", "status", "--wait"); err != nil {
+	if err := d.guestRun(ctx, "exec", d.name, "-T", "--", "timeout", "120", "cloud-init", "status", "--wait"); err != nil {
 		return fmt.Errorf("cloud-init did not finish cleanly for %s (inspect: incus exec %s -- cloud-init status --long): %w", d.name, d.name, err)
 	}
 	return nil
@@ -358,9 +364,9 @@ func (d driver) clone(ctx context.Context) error {
 	}
 	fmt.Fprintf(d.stdout, "Cloning into the guest (%s) ...\n", dir)
 	args := []string{"exec", d.name, "--user", uid, "--group", gid, "--env", "HOME=/home/dev", "--cwd", "/home/dev"}
-	err = d.incus(ctx, append(args, "--", "mkdir", "-p", "/home/dev/workspace")...)
+	err = d.guestRun(ctx, append(args, "--", "mkdir", "-p", "/home/dev/workspace")...)
 	if err == nil {
-		err = d.incus(ctx, append(args, "--env", "GIT_TERMINAL_PROMPT=0", "--", "git", "clone", "--", repo, dir)...)
+		err = d.guestRun(ctx, append(args, "--env", "GIT_TERMINAL_PROMPT=0", "--", "git", "clone", "--", repo, dir)...)
 	}
 	if err != nil {
 		fmt.Fprintf(d.stderr, "clone skipped (private repo?). In the VM: gh auth login --with-token && gh auth setup-git && git clone %s\n", repo)

@@ -18,9 +18,11 @@ func TestGuestOutput(t *testing.T) {
 	}{
 		{"plain text", 100, []string{"OK    line\n\tindented é\n"}, "OK    line\n\tindented é\n"},
 		{"cursor up and clear line", 100, []string{"\x1b[1A\x1b[2KOK\n"}, `\x1b[1A\x1b[2KOK` + "\n"},
-		{"carriage return, bell and delete", 100, []string{"a\rb\a\x7f\n"}, `a\x0db\x07\x7f` + "\n"},
+		{"bell and delete", 100, []string{"a\ab\x7f\n"}, `a\x07b\x7f` + "\n"},
+		{"carriage returns become newlines", 100, []string{"10%\r20%\r\n", "a\r", "\nb\r\r"}, "10%\n20%\na\nb\n\n"},
+		{"unbounded stream", 0, []string{"abc", "def"}, "abcdef"},
 		{"C1 control sequence introducer", 100, []string{"\u009b2K\u0085"}, `\x9b2K\x85`},
-		{"bidi and separators", 100, []string{"\u202eKO\u2066\u2069\u200f\u2028é"}, `\u202eKO\u2066\u2069\u200f\u2028é`},
+		{"bidi and separators", 100, []string{"\u202eKO\u2066\u2069\u200f\u2028\u061cé"}, `\u202eKO\u2066\u2069\u200f\u2028\u061cé`},
 		{"invalid byte", 100, []string{"\x9b2K\xff"}, `\x9b2K\xff`},
 		{"rune split across writes", 100, []string{"a\xc3", "\xa9b", "\xc2", "\x9b"}, `aéb\x9b`},
 		{"incomplete rune at end", 100, []string{"a\xe2\x82"}, "a"},
@@ -53,6 +55,12 @@ func TestGuestOutputWriteError(t *testing.T) {
 	}
 	if w := New(nil); w != nil {
 		t.Errorf("New(nil) = %v, want nil", w)
+	}
+	if w := Stream(nil); w != nil {
+		t.Errorf("Stream(nil) = %v, want nil", w)
+	}
+	if _, err := Stream(failingWriter{}).Write([]byte("x")); err == nil {
+		t.Error("Stream() hid a write error")
 	}
 }
 
