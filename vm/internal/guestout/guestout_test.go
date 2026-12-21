@@ -20,6 +20,7 @@ func TestGuestOutput(t *testing.T) {
 		{"cursor up and clear line", 100, []string{"\x1b[1A\x1b[2KOK\n"}, `\x1b[1A\x1b[2KOK` + "\n"},
 		{"carriage return, bell and delete", 100, []string{"a\rb\a\x7f\n"}, `a\x0db\x07\x7f` + "\n"},
 		{"C1 control sequence introducer", 100, []string{"\u009b2K\u0085"}, `\x9b2K\x85`},
+		{"bidi and separators", 100, []string{"\u202eKO\u2066\u2069\u200f\u2028é"}, `\u202eKO\u2066\u2069\u200f\u2028é`},
 		{"invalid byte", 100, []string{"\x9b2K\xff"}, `\x9b2K\xff`},
 		{"rune split across writes", 100, []string{"a\xc3", "\xa9b", "\xc2", "\x9b"}, `aéb\x9b`},
 		{"incomplete rune at end", 100, []string{"a\xe2\x82"}, "a"},

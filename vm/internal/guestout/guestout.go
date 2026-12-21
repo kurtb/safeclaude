@@ -1,5 +1,8 @@
 // Package guestout makes guest-controlled output safe to show on a host
-// terminal.
+// terminal. It is for short, non-interactive guest commands whose output sits
+// next to host results. Provisioning steps that stream installer progress
+// (cloud-init, clone, devvm-guest setup and tools) and interactive shells keep
+// the raw terminal stream.
 package guestout
 
 import (
@@ -60,6 +63,8 @@ func (g *writer) Write(p []byte) (int, error) {
 			out = fmt.Appendf(out, `\x%02x`, data[0])
 		case r != '\n' && r != '\t' && (r < 0x20 || r >= 0x7f && r < 0xa0):
 			out = fmt.Appendf(out, `\x%02x`, r)
+		case reorders(r):
+			out = fmt.Appendf(out, `\u%04x`, r)
 		default:
 			out = append(out, data[:size]...)
 		}
@@ -67,6 +72,12 @@ func (g *writer) Write(p []byte) (int, error) {
 	}
 	g.pending = nil
 	return g.forward(out, len(p))
+}
+
+// reorders reports bidirectional controls and line or paragraph separators,
+// which can visually rearrange a forged line.
+func reorders(r rune) bool {
+	return r == 0x200e || r == 0x200f || r >= 0x2028 && r <= 0x202e || r >= 0x2066 && r <= 0x2069
 }
 
 func (g *writer) forward(out []byte, n int) (int, error) {

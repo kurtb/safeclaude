@@ -79,6 +79,8 @@ func (c commands) incus(ctx context.Context, args ...string) *exec.Cmd {
 func (c commands) guest(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := c.incus(ctx, append([]string{"exec", "-T", c.name, "--"}, args...)...)
 	cmd.Stdout, cmd.Stderr = guestout.New(c.stdout), guestout.New(c.stderr)
+	// Bound Wait if the filtered streams stay open after a kill.
+	cmd.WaitDelay = 5 * time.Second
 	return cmd
 }
 
