@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ErrNotInstalled means no incus executable is on PATH.
@@ -106,16 +107,12 @@ func CopyLimited(cmd *exec.Cmd, dst io.Writer, limit int64) error {
 	if err != nil {
 		return err
 	}
+	// Bound Wait if a guest child keeps a copied stderr pipe open after a kill.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(dst, io.LimitReader(stream, limit))
-	overflow := false
-	if copyErr == nil {
-		var extra [1]byte
-		_, readErr := io.ReadFull(stream, extra[:])
-		overflow = readErr == nil
-	}
+	overflow, copyErr := copyAtMost(dst, stream, limit)
 	if copyErr == nil && !overflow {
 		return cmd.Wait()
 	}
@@ -129,6 +126,24 @@ func CopyLimited(cmd *exec.Cmd, dst io.Writer, limit int64) error {
 }
 
 // Kill stops a started process, treating one that already exited as stopped.
+// copyAtMost copies up to limit bytes from src and reports whether src had
+// more. A failed read of the extra byte is an error, not a complete stream.
+func copyAtMost(dst io.Writer, src io.Reader, limit int64) (overflow bool, err error) {
+	if _, err := io.Copy(dst, io.LimitReader(src, limit)); err != nil {
+		return false, err
+	}
+	var extra [1]byte
+	switch _, err := io.ReadFull(src, extra[:]); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, io.EOF):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// Kill kills process, ignoring one that has already exited.
 func Kill(process *os.Process) error {
 	err := process.Kill()
 	if errors.Is(err, os.ErrProcessDone) {

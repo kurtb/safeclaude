@@ -179,6 +179,42 @@ func TestOutputLimit(t *testing.T) {
 	})
 }
 
+type failAfter struct {
+	data []byte
+	err  error
+}
+
+func (f *failAfter) Read(p []byte) (int, error) {
+	if len(f.data) == 0 {
+		return 0, f.err
+	}
+	n := copy(p, f.data)
+	f.data = f.data[n:]
+	return n, nil
+}
+
+func TestCopyAtMost(t *testing.T) {
+	broken := errors.New("broken pipe")
+	for _, tt := range []struct {
+		name, data, want string
+		readErr, wantErr error
+		overflow         bool
+	}{
+		{name: "complete", data: "1234", readErr: io.EOF, want: "1234"},
+		{name: "overflow", data: "123456789", readErr: io.EOF, want: "12345678", overflow: true},
+		{name: "copy fails", data: "12", readErr: broken, want: "12", wantErr: broken},
+		{name: "probe fails", data: "12345678", readErr: broken, want: "12345678", wantErr: broken},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			overflow, err := copyAtMost(&out, &failAfter{[]byte(tt.data), tt.readErr}, 8)
+			if overflow != tt.overflow || !errors.Is(err, tt.wantErr) || (err == nil) != (tt.wantErr == nil) || out.String() != tt.want {
+				t.Errorf("copyAtMost() = %v, %v, %q; want %v, %v, %q", overflow, err, &out, tt.overflow, tt.wantErr, tt.want)
+			}
+		})
+	}
+}
+
 func TestFind(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := Find(); !errors.Is(err, ErrNotInstalled) {
