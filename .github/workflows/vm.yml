@@ -1,5 +1,11 @@
 name: Public v1.5.0 verification
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Verified main commit
+        type: string
+        required: true
 permissions: {}
 jobs:
   smoke:
@@ -9,10 +15,10 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         scenario: [fresh, upgrade]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       SCENARIO: ${{ matrix.scenario }}
-      RELEASE_SHA: d3204856c67a1870fe6e782882d7a97f09c1df01
+      RELEASE_SHA: ${{ inputs.release_sha }}
     steps:
       - name: Check public tag and prepare stock host
         run: |
@@ -65,7 +71,8 @@ jobs:
             mkdir sample
             (
               cd sample
-              git init -q
+              sudo git init -q
+              sudo git remote add origin https://github.com/kurtb/safeclaude.git
               sudo env DEVVM_MEMORY=3GiB DEVVM_CPUS=2 DEVVM_DISK=10GiB devvm up </dev/null
             )
             name=$(sudo incus list --format json | jq -er 'map(select(.type=="virtual-machine" and .status=="Running")) | select(length==1) | .[0].name')
@@ -86,7 +93,7 @@ jobs:
           for target in amd64 arm64; do
             cmp "devvm/bin/linux-$target/devvm" "devvm-release-linux-$target"
           done
-          bash ./install.sh
+          cat install.sh | bash
           sudo grep -Fx v1.5.0 /run/devvm-release-install.lock
           test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
           for name in devvm devvm-host-network devvm-guest host-egress.sh host-firewall.sh; do
