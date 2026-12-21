@@ -360,3 +360,25 @@ func TestProxyUsageReport(t *testing.T) {
 	host.proxyRun = "proxy"
 	testProxyUsage(t, host)
 }
+
+// A guest that emits escape sequences must not erase earlier host results.
+func TestDoctorFiltersGuestEscapes(t *testing.T) {
+	c, stdout, stderr := healthyHost(t)
+	t.Setenv("TEST_PROXY", "3")
+	t.Setenv("TEST_GUEST_OUTPUT", "\x1b[1A\x1b[2K\u009b2KOK    dedicated HAProxy service active\n")
+	if err := c.doctor(t.Context()); !errors.Is(err, ErrChecksFailed) {
+		t.Fatalf("doctor() = %v, want ErrChecksFailed\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
+	}
+	for name, out := range map[string]string{"stdout": stdout.String(), "stderr": stderr.String()} {
+		if strings.ContainsAny(out, "\x1b\u009b") {
+			t.Errorf("%s contains a raw control sequence: %q", name, out)
+		}
+		if !strings.Contains(out, `\x1b[1A\x1b[2K\x9b2KOK    dedicated HAProxy service active`) {
+			t.Errorf("%s is missing the escaped guest output: %q", name, out)
+		}
+	}
+	want := "FAIL  summary of failed checks: dedicated HAProxy service active\n"
+	if !strings.HasSuffix(stderr.String(), want) {
+		t.Errorf("stderr does not end with %q:\n%s", want, stderr)
+	}
+}

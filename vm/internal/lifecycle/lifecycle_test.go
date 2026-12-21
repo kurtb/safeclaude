@@ -343,14 +343,19 @@ func TestWaitRestoredBoot(t *testing.T) {
 		{"not booted", "echo starting; exit 124", "state: starting"},
 		{"no state", "exit 124", "state: unknown"},
 		{"endless state", "exec yes running", "read guest boot state after restore: incus exec: output too large"},
+		{"escape on stderr", `printf '\033[2K' >&2; echo running`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path, log := stubIncus(t, tt.script)
-			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
+			var stderr strings.Builder
+			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: &stderr}
 			err := d.waitRestoredBoot(t.Context())
 			if (tt.failure == "" && err != nil) ||
 				(tt.failure != "" && (err == nil || !strings.Contains(err.Error(), tt.failure))) {
 				t.Fatalf("waitRestoredBoot() = %v; want %q", err, tt.failure)
+			}
+			if strings.Contains(stderr.String(), "\x1b") {
+				t.Errorf("stderr has a raw escape: %q", stderr.String())
 			}
 			want := "exec " + testVM + " -T -- timeout 120 systemctl is-system-running --wait\n"
 			if got := log(); got != want {

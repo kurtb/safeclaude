@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/kurtb/safeclaude/vm/internal/guestdoctor"
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
 	"github.com/kurtb/safeclaude/vm/internal/lifecycle"
 	"github.com/kurtb/safeclaude/vm/internal/preflight"
@@ -106,7 +107,7 @@ func (c commands) doctor(ctx context.Context) error {
 		return ErrChecksFailed
 	}
 	fmt.Fprintf(c.stdout, "Checking %d allowlisted domains inside %s ...\n", len(domains), c.name)
-	err = c.guestStage(ctx, newGuestOutput(c.stdout), maxDoctorOutput, "doctor", domains...)
+	err = c.guestStage(ctx, guestout.New(c.stdout), maxDoctorOutput, "doctor", domains...)
 	if _, ran := err.(*exec.ExitError); err != nil && !ran {
 		fmt.Fprintln(c.stderr, err)
 	}

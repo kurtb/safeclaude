@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kurtb/safeclaude/vm/internal/devlogin"
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
@@ -73,8 +74,12 @@ func (c commands) incus(ctx context.Context, args ...string) *exec.Cmd {
 	return c.command(ctx, c.cli.Path(), args...)
 }
 
+// guest returns an unstarted non-interactive guest command. Guest root
+// controls its output, so both streams reach the caller filtered.
 func (c commands) guest(ctx context.Context, args ...string) *exec.Cmd {
-	return c.incus(ctx, append([]string{"exec", "-T", c.name, "--"}, args...)...)
+	cmd := c.incus(ctx, append([]string{"exec", "-T", c.name, "--"}, args...)...)
+	cmd.Stdout, cmd.Stderr = guestout.New(c.stdout), guestout.New(c.stderr)
+	return cmd
 }
 
 // guestStage runs a devvm-guest stage, copying at most limit bytes of its
@@ -121,7 +126,7 @@ func (c commands) stageGuestHelper(ctx context.Context, stdout io.Writer, limit 
 
 func (c commands) runGuestStage(ctx context.Context, stdout io.Writer, limit int64, binary, stage string, args ...string) error {
 	cmd := c.guest(ctx, append([]string{binary, stage}, args...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, newGuestOutput(c.stderr)
+	cmd.Stdin, cmd.Stdout = nil, nil
 	err := incus.CopyLimited(cmd, stdout, limit)
 	if errors.Is(err, incus.ErrOutputTooLarge) {
 		return fmt.Errorf("guest %s: %w", stage, err)
@@ -133,7 +138,7 @@ func (c commands) runGuestStage(ctx context.Context, stdout io.Writer, limit int
 // most limit bytes and filtering its standard error.
 func (c commands) guestValue(ctx context.Context, limit int64, args ...string) (string, error) {
 	cmd := c.guest(ctx, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, newGuestOutput(c.stderr)
+	cmd.Stdin, cmd.Stdout = nil, nil
 	var out strings.Builder
 	err := incus.CopyLimited(cmd, &out, limit)
 	return strings.TrimRight(out.String(), "\n"), err

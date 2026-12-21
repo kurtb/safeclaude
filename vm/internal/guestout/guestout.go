@@ -1,22 +1,30 @@
-package operator
+// Package guestout makes guest-controlled output safe to show on a host
+// terminal.
+package guestout
 
 import (
 	"fmt"
 	"io"
 	"slices"
+	"sync"
 	"unicode/utf8"
 )
 
-// guestOutputLimit caps what one guest stream may write to a host stream.
-const guestOutputLimit = 1 << 20
+// Limit caps what one guest stream may write to a host stream.
+const Limit = 1 << 20
 
-const guestOutputTruncated = "\n[guest output truncated]\n"
+// Truncated marks a guest stream that reached Limit.
+const Truncated = "\n[guest output truncated]\n"
 
-// guestOutput forwards guest-controlled output to a host stream. It replaces
+// mu serializes writes from every filter, so guest stdout and stderr can share
+// one host writer.
+var mu sync.Mutex
+
+// writer forwards guest-controlled output to a host stream. It replaces
 // control characters other than newline and tab, so the guest cannot move the
-// cursor or erase what the host printed, and stops after guestOutputLimit bytes.
+// cursor or erase what the host printed, and stops after limit bytes.
 // An incomplete UTF-8 sequence at the end of the stream is dropped.
-type guestOutput struct {
+type writer struct {
 	w       io.Writer
 	limit   int
 	written int
@@ -24,14 +32,18 @@ type guestOutput struct {
 	pending []byte
 }
 
-func newGuestOutput(w io.Writer) io.Writer {
+// New returns a filter that forwards at most Limit bytes to w, or nil if w is
+// nil.
+func New(w io.Writer) io.Writer {
 	if w == nil {
 		return nil
 	}
-	return &guestOutput{w: w, limit: guestOutputLimit}
+	return &writer{w: w, limit: Limit}
 }
 
-func (g *guestOutput) Write(p []byte) (int, error) {
+func (g *writer) Write(p []byte) (int, error) {
+	mu.Lock()
+	defer mu.Unlock()
 	if g.capped {
 		return len(p), nil
 	}
@@ -57,12 +69,12 @@ func (g *guestOutput) Write(p []byte) (int, error) {
 	return g.forward(out, len(p))
 }
 
-func (g *guestOutput) forward(out []byte, n int) (int, error) {
+func (g *writer) forward(out []byte, n int) (int, error) {
 	if room := g.limit - g.written; len(out) > room {
 		for room > 0 && !utf8.RuneStart(out[room]) {
 			room--
 		}
-		out = append(out[:room:room], guestOutputTruncated...)
+		out = append(out[:room:room], Truncated...)
 		g.capped = true
 	}
 	g.written += len(out)

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
@@ -131,7 +132,7 @@ func (d driver) output(ctx context.Context, args ...string) (string, error) {
 // replace with one that writes without end.
 func (d driver) guestOutput(ctx context.Context, args ...string) (string, error) {
 	const maxGuestOutput = 64
-	return d.cli.OutputLimit(ctx, d.stderr, maxGuestOutput, args...)
+	return d.cli.OutputLimit(ctx, guestout.New(d.stderr), maxGuestOutput, args...)
 }
 
 // guestID reads the decimal ID that `id FLAG dev` prints in the guest.
