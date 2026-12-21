@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 func TestCopyUsage(t *testing.T) {
@@ -40,7 +42,7 @@ func TestCopyPushErrors(t *testing.T) {
 case "$5 $6" in
 	"test !") exit 0 ;;
 	"id -u") echo 1000; exit "$TEST_UID_EXIT" ;;
-	"id -g") echo "$TEST_GID"; exit "$TEST_GID_EXIT" ;;
+	"id -g") [ "$TEST_GID" != endless ] || exec yes 1001; echo "$TEST_GID"; exit "$TEST_GID_EXIT" ;;
 	*) exit 23 ;;
 esac
 `, 0o700)
@@ -58,6 +60,7 @@ esac
 		{"UID unavailable", host, "17", "0", "1001", "read guest dev UID: exit status 17"},
 		{"GID unavailable", host, "0", "18", "1001", "read guest dev GID: exit status 18"},
 		{"malformed GID", host, "0", "0", "1 2", "invalid guest dev UID/GID"},
+		{"endless GID", host, "0", "0", "endless", "read guest dev GID: output too large (over 32 bytes)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TEST_UID_EXIT", tc.uidExit)
@@ -138,6 +141,38 @@ func TestReceiveErrors(t *testing.T) {
 	}
 }
 
+func TestCopyLimitedErrors(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "incus")
+	put(t, stub, "#!/bin/sh\nexec cat /dev/zero\n", 0o700)
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { full.Close() })
+	for _, tc := range []struct {
+		name, path string
+		stdout     io.Writer
+		dst        io.Writer
+		want       string
+	}{
+		{"stdout already attached", stub, io.Discard, io.Discard, "exec: Stdout already set"},
+		{"cannot start", filepath.Join(t.TempDir(), "missing"), nil, io.Discard, "no such file or directory"},
+		{"write failure", stub, nil, full, "no space left on device"},
+		{"output too large", stub, nil, io.Discard, "output too large (over 8 bytes)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, tc.path)
+			cmd.Stdout = tc.stdout
+			err := incus.CopyLimited(cmd, tc.dst, 8)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || ctx.Err() != nil {
+				t.Errorf("CopyLimited() = %v, context = %v, want %q", err, ctx.Err(), tc.want)
+			}
+		})
+	}
+}
+
 func TestReceiveStopsOnWriteFailure(t *testing.T) {
 	stub := filepath.Join(t.TempDir(), "incus")
 	put(t, stub, "#!/bin/sh\nexec cat /dev/zero\n", 0o700)
@@ -155,7 +190,7 @@ func TestReceiveStopsOnWriteFailure(t *testing.T) {
 	if err == nil || err.Error() != "pull failed; no host file was written" || ctx.Err() != nil || cmd.ProcessState == nil {
 		t.Fatalf("receive() = %v, context = %v, process state = %v", err, ctx.Err(), cmd.ProcessState)
 	}
-	if err := stopPull(cmd.Process); err != nil {
-		t.Errorf("stopPull on completed transfer = %v", err)
+	if err := incus.Kill(cmd.Process); err != nil {
+		t.Errorf("Kill on completed transfer = %v", err)
 	}
 }

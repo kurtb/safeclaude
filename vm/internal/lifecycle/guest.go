@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kurtb/safeclaude/vm/internal/devlogin"
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 )
 
 func openGuestBinary(vmDir string) (*os.File, error) {
@@ -46,7 +47,7 @@ func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err err
 	}
 	// Wait for mkdir even on interrupt so we only remove a directory we created.
 	stage := d
-	stage.stdout = io.Discard
+	stage.stdout, stage.stderr = io.Discard, guestout.Stream(d.stderr)
 	if err := stage.protectedIncus(ctx, 30*time.Second, "exec", d.name, "-T", "--", "mkdir", "-m", "0700", "--", dir); err != nil {
 		return fmt.Errorf("create guest setup directory: %w", err)
 	}
@@ -62,11 +63,11 @@ func (d driver) installGuestBase(ctx context.Context, payload *os.File) (err err
 		"--mode", "0700", "--uid", "0", "--gid", "0", "--", "-", d.name+binary); err != nil {
 		return fmt.Errorf("stage guest setup binary: %w", err)
 	}
-	return d.incus(ctx, "exec", d.name, "-T", "--", binary, "setup")
+	return d.guestRun(ctx, "exec", d.name, "-T", "--", binary, "setup")
 }
 
 func (d driver) runGuestLifecycle(ctx context.Context, verb string) error {
-	return d.incus(ctx, "exec", d.name, "-T", "--", devlogin.GuestBin, verb)
+	return d.guestRun(ctx, "exec", d.name, "-T", "--", devlogin.GuestBin, verb)
 }
 
 func (d driver) upgrade(ctx context.Context) error {

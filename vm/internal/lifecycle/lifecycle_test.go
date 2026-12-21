@@ -301,9 +301,18 @@ func TestClonePreconditions(t *testing.T) {
 		{name: "UID lookup fails after probe", repo: origin, script: `
 if [ -f "$INCUS_TEST_LOG.seen" ]; then exit 8; fi
 touch "$INCUS_TEST_LOG.seen"`, failure: "exit status 8", lastCall: "id -u dev"},
-		{name: "GID lookup fails", repo: origin, script: `if [ "$5" = -g ]; then exit 9; fi`,
+		{name: "GID lookup fails", repo: origin, script: `if [ "$5" = -g ]; then exit 9; fi; echo 501`,
 			failure: "exit status 9", lastCall: "id -g dev"},
-		{name: "existing checkout", repo: "https://user@host.test", script: "exit 0",
+		{name: "endless UID", repo: origin, script: `
+if [ -f "$INCUS_TEST_LOG.seen" ]; then exec yes; fi
+touch "$INCUS_TEST_LOG.seen"`, failure: "output too large", lastCall: "id -u dev"},
+		{name: "non-numeric UID", repo: origin, script: `if [ "$5" = -u ]; then echo 'root --project x'; fi`,
+			failure: "guest id -u dev is not a decimal ID", lastCall: "id -u dev"},
+		{name: "endless GID", repo: origin, script: `if [ "$5" = -g ]; then exec yes; fi; echo 501`,
+			failure: "output too large", lastCall: "id -g dev"},
+		{name: "negative GID", repo: origin, script: `if [ "$5" = -g ]; then echo -1; else echo 501; fi`,
+			failure: "guest id -g dev is not a decimal ID", lastCall: "id -g dev"},
+		{name: "existing checkout", repo: "https://user@host.test", script: "echo 501",
 			lastCall: "test -d /home/dev/workspace/host.test/.git"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,20 +342,42 @@ func TestWaitRestoredBoot(t *testing.T) {
 		{"degraded", "echo degraded; exit 1", ""},
 		{"not booted", "echo starting; exit 124", "state: starting"},
 		{"no state", "exit 124", "state: unknown"},
+		{"endless state", "exec yes running", "read guest boot state after restore: incus exec: output too large"},
+		{"escape on stderr", `printf '\033[2K' >&2; echo running`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path, log := stubIncus(t, tt.script)
-			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: io.Discard}
+			var stderr strings.Builder
+			d := driver{cli: incus.New(path), name: testVM, stdout: io.Discard, stderr: &stderr}
 			err := d.waitRestoredBoot(t.Context())
 			if (tt.failure == "" && err != nil) ||
 				(tt.failure != "" && (err == nil || !strings.Contains(err.Error(), tt.failure))) {
 				t.Fatalf("waitRestoredBoot() = %v; want %q", err, tt.failure)
+			}
+			if strings.Contains(stderr.String(), "\x1b") {
+				t.Errorf("stderr has a raw escape: %q", stderr.String())
 			}
 			want := "exec " + testVM + " -T -- timeout 120 systemctl is-system-running --wait\n"
 			if got := log(); got != want {
 				t.Fatalf("Incus calls = %q; want %q", got, want)
 			}
 		})
+	}
+}
+
+// Non-interactive provisioning output is guest-controlled.
+func TestGuestRunFiltersOutput(t *testing.T) {
+	path, _ := stubIncus(t, `printf 'a\033[2K\r\n'; printf 'b\033[1A\r' >&2`)
+	var stdout, stderr strings.Builder
+	d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: &stderr}
+	if err := d.waitCloudInit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stdout.String(), `a\x1b[2K`+"\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if got, want := stderr.String(), `b\x1b[1A`+"\n"; got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
 	}
 }
 
@@ -559,6 +590,7 @@ func TestGuestInstall(t *testing.T) {
 		{"directory not owned", "mkdir", 12, false, false},
 		{"partial copy", "push", 13, false, true},
 		{"interrupted copy", "interrupt", 143, false, true},
+		{"host stderr closed", "stderr", 0, true, true},
 		{"setup failed", "setup", 14, true, true},
 		{"cleanup failed", "cleanup", 15, true, true},
 		{"preserve primary failure", "both", 14, true, true},
@@ -589,7 +621,7 @@ if [ "$1" = file ]; then
 fi
 test -z "$(cat)"
 case "$5" in
-  mkdir) echo /untrusted/path; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
+  mkdir) echo /untrusted/path; printf '\033[1A' >&2; if [ "$FAIL" = mkdir ]; then exit 12; fi ;;
   rm)
     # Cleanup must lead its own process group, outside the terminal's signals.
     test "$(ps -o pgid= -p "$$" | tr -d ' ')" = "$$"
@@ -600,9 +632,15 @@ esac
 `)
 			ctx, stop := operationContext(t.Context(), "guest upgrade")
 			defer stop()
-			var stdout bytes.Buffer
-			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: io.Discard, stdin: strings.NewReader("caller stdin")}
+			var stdout, stderr bytes.Buffer
+			d := driver{cli: incus.New(path), name: testVM, stdout: &stdout, stderr: &stderr, stdin: strings.NewReader("caller stdin")}
+			if tt.fail == "stderr" {
+				d.stderr = writerFunc(func([]byte) (int, error) { return 0, errors.New("broken pipe") })
+			}
 			err = d.installGuestBase(ctx, payload)
+			if strings.Contains(stderr.String(), "\x1b") {
+				t.Errorf("stderr = %q, want guest escapes filtered", &stderr)
+			}
 			var status interface{ ExitCode() int }
 			if tt.exit == 0 && err != nil || tt.exit != 0 && (!errors.As(err, &status) || status.ExitCode() != tt.exit) {
 				t.Fatalf("install error = %v, want exit %d", err, tt.exit)

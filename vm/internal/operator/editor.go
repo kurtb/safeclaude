@@ -13,9 +13,17 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/vm/internal/incus"
 )
 
 var publicKey = regexp.MustCompile(`^ssh-ed25519 [A-Za-z0-9+/]{68}$`)
+
+// Caps on guest output the host reads before validating it.
+const (
+	maxHostKeyOutput = 256
+	maxIDOutput      = 32
+)
 
 func (c commands) sshConfig(ctx context.Context, args []string) (err error) {
 	if len(args) != 0 {
@@ -53,7 +61,7 @@ func (c commands) configureSSH(ctx context.Context, state string, lock *os.File)
 		return err
 	}
 	var keyOutput bytes.Buffer
-	if err := c.guestStage(ctx, &keyOutput, "editor-setup", pub); err != nil {
+	if err := c.guestStage(ctx, &keyOutput, maxHostKeyOutput, "editor-setup", pub); err != nil {
 		return fmt.Errorf("set up guest SSH: %w", err)
 	}
 	hostKey := strings.TrimRight(keyOutput.String(), "\n")
@@ -184,11 +192,11 @@ func (c commands) push(ctx context.Context, host, guest string) error {
 	if c.guest(ctx, "test", "!", "-e", guest, "-a", "!", "-L", guest).Run() != nil {
 		return errors.New("cannot push: guest destination must be a new file in the running VM")
 	}
-	uid, err := output(c.guest(ctx, "id", "-u", "dev"))
+	uid, err := c.guestValue(ctx, maxIDOutput, "id", "-u", "dev")
 	if err != nil {
 		return fmt.Errorf("read guest dev UID: %w", err)
 	}
-	gid, err := output(c.guest(ctx, "id", "-g", "dev"))
+	gid, err := c.guestValue(ctx, maxIDOutput, "id", "-g", "dev")
 	if err != nil {
 		return fmt.Errorf("read guest dev GID: %w", err)
 	}
@@ -257,34 +265,16 @@ func (c commands) stagePull(ctx context.Context, staged, guest string, maxBytes 
 }
 
 func receive(cmd *exec.Cmd, dst io.Writer, maxBytes int64) error {
-	stream, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("pull failed; no host file was written: %w", err)
-	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("pull failed; no host file was written: %w", err)
-	}
-	size, copyErr := io.Copy(dst, io.LimitReader(stream, maxBytes+1))
-	var killErr error
-	if copyErr != nil || size > maxBytes {
-		killErr = stopPull(cmd.Process)
-	}
-	waitErr := cmd.Wait()
+	err := incus.CopyLimited(cmd, dst, maxBytes)
 	switch {
-	case size > maxBytes:
-		return errors.Join(fmt.Errorf("pull refused: guest file is larger than DEVVM_CP_MAX (%d bytes); no host file was written", maxBytes), killErr)
-	case copyErr != nil || waitErr != nil:
+	case errors.Is(err, incus.ErrOutputTooLarge):
+		return fmt.Errorf("pull refused: guest file is larger than DEVVM_CP_MAX (%d bytes); no host file was written", maxBytes)
+	case err != nil && cmd.Process == nil:
+		return fmt.Errorf("pull failed; no host file was written: %w", err)
+	case err != nil:
 		// Keep the fixed pull error and status, rather than the Incus status.
 		return errors.New("pull failed; no host file was written")
 	default:
 		return nil
 	}
-}
-
-func stopPull(process *os.Process) error {
-	err := process.Kill()
-	if errors.Is(err, os.ErrProcessDone) {
-		return nil
-	}
-	return err
 }

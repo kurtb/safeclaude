@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/kurtb/safeclaude/vm/internal/guestout"
 )
 
 func TestParseArguments(t *testing.T) {
@@ -444,5 +448,48 @@ func TestGuestAndReleaseDispatch(t *testing.T) {
 		if got := dispatch(name, nil); got != 1 {
 			t.Errorf("%s exit %d, want invalid release arguments", name, got)
 		}
+	}
+}
+
+// A closed stdout must not kill devvm while it copies filtered guest output,
+// or deferred cleanup would not run.
+func TestBrokenPipeKeepsRunning(t *testing.T) {
+	if os.Getenv("DEVVM_TEST_BROKEN_PIPE") != "" {
+		if os.Getenv("DEVVM_TEST_BROKEN_PIPE") == "ignore" {
+			ignoreBrokenPipe()
+		}
+		cmd := exec.Command("sh", "-c", "yes | head -c 100000")
+		cmd.Stdout = guestout.Stream(os.Stdout)
+		err := cmd.Run()
+		fmt.Fprintf(os.Stderr, "cleanup after %v\n", err)
+		os.Exit(3)
+	}
+	for _, tt := range []struct {
+		mode   string
+		status int
+		stderr string
+	}{
+		{"ignore", 3, "cleanup after "},
+		{"default", -1, ""},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			var stderr strings.Builder
+			cmd := exec.Command(os.Args[0], "-test.run=^TestBrokenPipeKeepsRunning$")
+			cmd.Env = append(os.Environ(), "DEVVM_TEST_BROKEN_PIPE="+tt.mode)
+			cmd.Stdout, cmd.Stderr = w, &stderr
+			err = cmd.Run()
+			if got := cmd.ProcessState.ExitCode(); got != tt.status || !strings.HasPrefix(stderr.String(), tt.stderr) {
+				t.Fatalf("exit %d (%v), stderr %q; want exit %d, stderr prefix %q", got, err, &stderr, tt.status, tt.stderr)
+			}
+			if tt.status < 0 && cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGPIPE {
+				t.Fatalf("child ended with %v, want SIGPIPE", err)
+			}
+		})
 	}
 }
