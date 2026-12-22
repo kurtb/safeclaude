@@ -2,67 +2,32 @@
 
 SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. [macOS and WSL2 are unsupported](vm/README.md#unsupported-hosts). The `devvm` command creates one Incus VM per project. Each guest has its own kernel and Git clone. The host enforces the DNS and web egress allowlist. Docker and minikube run inside the guest.
 
-The Go module starts at the repository root. [cmd/devvm](cmd/devvm) dispatches commands to [internal](internal). Run `go test ./...` from the root. [test](test) holds integration checks and standalone test tools, [ci](ci) builds and verifies releases, and [vm](vm) holds the installers, compatibility scripts, documentation and network policy shipped with the binary. See the [runtime and test design](vm/README.md#runtime-and-test-design).
-
 ## Install
 
-For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. For your first install, [verify the downloaded installer](#verify-a-release) with your installed GitHub CLI before running it as your normal user.
-
-The existing shortcut still works if you trust GitHub and HTTPS to deliver `install.sh`. It does **not** independently authenticate the script before Bash starts:
+On Ubuntu 24.04/26.04 or Debian 13 (amd64 or arm64), run this as your **normal user**.
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo.
+Starting with v1.6.0, the script downloads one prebuilt `devvm` for your CPU, checks its SHA-256 and requests sudo once. It rechecks a root-owned copy and runs `devvm install`. The Go binary contains the installer, network policy and service files. It installs the host packages and makes `devvm` available at `/usr/local/bin/devvm`.
 
-A fresh host has no trusted native installer for sudo to run. Go sends the verifier bytes followed by the archive through a pipe. A fixed Bash bridge under sudo copies only the verifier into a private root-owned directory, rechecks its digest before execution, and removes the directory on exit. The staged Go verifier rechecks the remaining archive bytes before unpacking and installing them. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
+You need Bash, curl or GNU Wget, standard tools including `sha256sum`, and sudo access. You can start without a source checkout, Go, Git, GitHub CLI or a GitHub account. APT supplies Git if needed. [Build from source](#build-from-source) if you want to try local changes.
 
-A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
+**What you trust changed in v1.6.0.** The pipe trusts GitHub and HTTPS for the script. The script checks the binary against its own pinned checksum. Anyone able to replace both downloads could also change the checksum. The v1.4.0 and v1.5.0 scripts required Git and GitHub CLI to verify provenance automatically. For independent verification now, [verify a saved installer](#verify-a-release) before running it.
 
-Running it again on the same release reapplies the host installation. The installer updates the firewall service and nftables hooks together, keeping the old command paths available during upgrades. Your Incus storage, project VMs and guest clones persist. To update the tools inside a guest, run `devvm upgrade` from its project directory.
+With Wget, use `wget -qO- https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash`. Enable `set -o pipefail` in automation to propagate download failures.
 
-To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
+### Set up Incus once
 
-Each Linux architecture has one Go executable. The verifier download, installed host commands and guest helper use identical bytes. The installer supplies the existing command names, and release installs need no Go toolchain. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the executable locally with the Go version in [go.mod](go.mod). The read-only checkout package check also requires Go. An incomplete release never falls back to a checkout build. Use absolute directories in `PATH` for Incus and Git.
-
-If a release install is interrupted or the network helper is missing, rerun `sudo ./devvm/install-host.sh` from the same verified bundle before starting guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each existing project's checkout.
-
-On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
-
-If a vendor package such as DGX Dashboard requires `dnsmasq`, keep it installed. Leave an inactive, disabled `dnsmasq.service` as it is. SafeClaude also accepts an inactive, persistently masked service. Incus runs its own DNS and DHCP processes on the VM bridges. If you rely on the standalone service, see the [host prerequisites](vm/QUICKSTART.md#phase-0--host-prerequisites-one-time) before installing.
-
-### Verify a release
-
-Download **release-provenance.json** and either **install.sh** or **devvm.tar.gz** from the same [GitHub release](https://github.com/kurtb/safeclaude/releases). The bundle is signed for this repository's Release workflow on `main` on a GitHub-hosted runner. GitHub CLI checks the bundle against its default Sigstore trust roots, not keys supplied with the release. Run the following from the download directory:
+Check the command with `devvm help`. On a **new Incus host**, initialize storage and give your trusted operator account host administrator privileges.
 
 ```bash
-tag=vX.Y.Z   # the release you downloaded
-asset=install.sh  # or devvm.tar.gz for a specific version
-(
-  set -eo pipefail
-  gh_config=$(mktemp -d)
-  trap 'rm -rf -- "$gh_config"' EXIT
-  ref=refs/tags/$tag
-  commit=$(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
-    git ls-remote --exit-code https://github.com/kurtb/safeclaude.git "$ref" "$ref^{}" |
-    awk -v ref="$ref" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 }
-                      END { print (peeled ? peeled : tag) }')
-  [[ $commit =~ ^[a-f0-9]{40}$ ]]
-  env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
-    GH_CONFIG_DIR="$gh_config" GH_PROMPT_DISABLED=1 \
-    gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
-    --repo kurtb/safeclaude --source-ref refs/heads/main \
-    --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
-    --deny-self-hosted-runners
-)
+sudo incus admin init --minimal
+sudo usermod -aG incus-admin "$USER"
 ```
 
-After successful verification, run `bash ./install.sh` to install the latest release. To install a specific version, verify its `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`.
-
-The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. There is no checksum-only fallback. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
-
-After installing the host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them. If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
+Log out and back in to activate the group. On an existing host, check `incus storage list` first and skip initialization if already configured. See the [host prerequisites](vm/QUICKSTART.md#phase-0--host-prerequisites-one-time) for KVM and standalone dnsmasq compatibility.
 
 ## Start a project
 
@@ -86,6 +51,91 @@ New VMs get 4 vCPUs and 8 GiB of RAM by default. Run `devvm stats` on the host t
 If downloads reset under load, see [proxy connection limits](vm/QUICKSTART.md#proxy-connection-limits) to check whether the project's proxy quota is full.
 
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
+
+## Upgrade or repair
+
+Repeat the one-liner to upgrade the host. A saved v1.6.0 or newer script reinstalls its original version. The release lock rejects a downgrade after a newer successful install during the same boot. Your Incus storage, VMs and guest clones persist.
+
+If installation was interrupted or a network helper is missing, rerun the installer before starting guests. Run `devvm allow --refresh` on the host to update running VMs. The next `devvm up` also applies the policy. Run `devvm upgrade` from each project checkout to update that guest’s tools.
+
+If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
+
+## How installation works
+
+1. **Release build.** The [packager](ci/package-vm.sh) compiles one Go executable per architecture. It fills the [script template](vm/install.sh) with the version, sizes and SHA-256 hashes and publishes the generated script through the [release workflow](.github/workflows/release.yml).
+2. **Download.** GitHub resolves `latest` once when you fetch the script. The script downloads only the pinned executable for your CPU. After checking it, the script uses sudo to copy and recheck it in a private root-owned directory.
+3. **Host installation.** [Release installation](internal/release/apply_linux.go) checks root privileges and takes the install lock. [Stage](vm/assets.go) writes the embedded files and the running executable into a temporary directory. The [Go installer](internal/hostinstall/install.go) installs [packages](internal/hostinstall/packages.go), checks prerequisites and [installs the command, firewall hooks and proxy services](internal/hostinstall/runtime.go). The host commands and guest helper use identical executable bytes.
+
+### What changes on the host
+
+- **Packages.** APT installs or updates `ca-certificates`, `curl`, `gpg`, `gpgv`, `incus`, `incus-client`, `haproxy`, `nftables`, `dnsmasq-base`, `jq`, `bind9-dnsutils` and their dependencies. The installer adds `git` if missing.
+- **Files.** The installer places the runtime and network policy under `/usr/local/lib/devvm` and links `/usr/local/bin/devvm` to the executable. Rerun the release installer to update these files.
+- **Services.** It installs `devvm-proxy.service`, enables and starts `devvm-firewall.service`, and adds `nftables.service.d/devvm.conf` under `/etc/systemd/system`.
+
+The installer configures the signed stable Incus APT channel. A new source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources.
+
+### Verify a release
+
+For optional independent verification, install Git and [GitHub CLI](https://cli.github.com/) 2.72.0 or later. Download **release-provenance.json** and either **install.sh** or **devvm.tar.gz** from the same [GitHub release](https://github.com/kurtb/safeclaude/releases). The bundle is signed for this repository's Release workflow on `main` on a GitHub-hosted runner. GitHub CLI checks the bundle against its default Sigstore trust roots, not keys supplied with the release. Run the following from the download directory:
+
+```bash
+tag=vX.Y.Z   # the release you downloaded
+asset=install.sh  # or devvm.tar.gz for an offline bundle
+(
+  set -eo pipefail
+  gh_config=$(mktemp -d)
+  trap 'rm -rf -- "$gh_config"' EXIT
+  ref=refs/tags/$tag
+  commit=$(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https \
+    git ls-remote --exit-code https://github.com/kurtb/safeclaude.git "$ref" "$ref^{}" |
+    awk -v ref="$ref" '$2 == ref { tag = $1 } $2 == ref "^{}" { peeled = $1 }
+                      END { print (peeled ? peeled : tag) }')
+  [[ $commit =~ ^[a-f0-9]{40}$ ]]
+  env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+    GH_CONFIG_DIR="$gh_config" GH_PROMPT_DISABLED=1 \
+    gh attestation verify "$asset" --hostname github.com --bundle release-provenance.json \
+    --repo kurtb/safeclaude --source-ref refs/heads/main \
+    --source-digest "$commit" --signer-workflow kurtb/safeclaude/.github/workflows/release.yml \
+    --deny-self-hosted-runners
+)
+```
+
+**Run the exact copy you verified.** If you verified `install.sh`, run `bash ./install.sh` in that directory. Only that saved copy is authenticated. Repeating the curl pipe downloads another script and skips the attestation check.
+
+If you verified `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`. Use this route to select an older release through v1.5.0 because those scripts look up the latest release each time.
+
+The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
+
+## Build from source
+
+Use a trusted checkout and the Go version in [go.mod](go.mod). To compile the CLI and try its help locally as a normal user, run these commands on Linux.
+
+```bash
+git clone https://github.com/kurtb/safeclaude.git
+cd safeclaude
+go test ./...
+CGO_ENABLED=0 go build -o ./devvm ./cmd/devvm
+./devvm help
+```
+
+To run VMs with your checkout’s changes, install the matching host services and policy. Make sure Go is on sudo’s `PATH`. The helper builds from your working tree, including local edits, and invokes the Go host installer.
+
+```bash
+sudo ./vm/install-host.sh
+devvm help
+```
+
+Then [set up Incus once](#set-up-incus-once) and [start a project](#start-a-project). Use absolute directories in `PATH` for Incus and Git. To check package prerequisites without installing, run `./vm/install-host.sh --check` as your normal user.
+
+To reproduce a release build, check out the corresponding tag and run the following from the repository root. The packager reads committed files at `HEAD` and requires GNU tar. The generated installer fetches binaries from the named **GitHub release**. Use the checkout helper above to install local changes.
+
+```bash
+out=$(mktemp -d)
+./ci/package-vm.sh "$out" v1.6.0
+(cd "$out" && sha256sum -c devvm.tar.gz.sha256)
+```
+
+The Go module starts at the repository root. [cmd/devvm](cmd/devvm) dispatches commands to [internal](internal). Run `go test ./...` from the root. [test](test) holds integration checks and standalone test tools, [ci](ci) builds and verifies releases, and [vm](vm) holds the installers, compatibility scripts, documentation and network policy shipped with the binary. See the [runtime and test design](vm/README.md#runtime-and-test-design).
 
 ## Migrating from the Docker runner
 

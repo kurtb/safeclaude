@@ -7,11 +7,11 @@ if [[ ${0##*/} == gh && $* == --version ]]; then
   exit 0
 fi
 repo=kurtb/safeclaude
-read -r latest < "${fixture:?}/latest"
-tag=${latest##*/}
-ref=refs/tags/$tag
 case "${0##*/}" in
   git)
+    read -r latest < "${fixture:?}/latest"
+    tag=${latest##*/}
+    ref=refs/tags/$tag
     [[ $GIT_CONFIG_NOSYSTEM == 1 && $GIT_CONFIG_GLOBAL == /dev/null ]]
     [[ $GIT_TERMINAL_PROMPT == 0 && $GIT_ALLOW_PROTOCOL == https ]]
     [[ $* == "ls-remote --exit-code https://github.com/$repo.git $ref $ref^{}" ]]

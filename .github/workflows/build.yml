@@ -31,7 +31,7 @@ jobs:
           cache: false
       - name: Check Go CLI
         run: |
-          test -z "$(gofmt -l cmd internal)"
+          test -z "$(gofmt -l cmd internal vm test)"
           go test ./...
           go vet ./...
       - name: Require 100% offline runtime coverage

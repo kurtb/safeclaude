@@ -159,6 +159,8 @@ func TestRunWithoutIncus(t *testing.T) {
 	}{
 		{name: "invalid arguments", args: []string{"list", "all"}, want: 2, wantStderr: "devvm list: unexpected argument: all\n"},
 		{name: "host installer usage", args: []string{"__install-host"}, want: 2, wantStderr: "usage: install-host.sh [--check | --skip-packages]\n"},
+		{name: "install usage", args: []string{"install", "--name"}, want: 2, wantStderr: "usage: devvm install\n"},
+		{name: "development build", args: []string{"install"}, want: 1, wantStderr: "devvm install requires a release build\n"},
 		{name: "list", args: []string{"list"}, want: 1, wantStderr: "incus not installed\n"},
 		{name: "clean", args: []string{"clean"}, want: 1, wantStderr: "incus not installed\n"},
 		{name: "stats", args: []string{"stats"}, want: 1, wantStderr: "incus not installed\n"},

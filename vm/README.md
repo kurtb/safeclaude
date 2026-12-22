@@ -8,15 +8,17 @@ filesystem mounted into the guest).
 ## Runtime and test design
 
 The [packager](../ci/package-vm.sh) builds one Go executable per Linux
-architecture. The verifier asset and installed command names use the same
-bytes. The bootstrap authenticates the download before executing it.
+architecture. The installer, host commands and guest helper use the same
+executable. The release embeds the host policy, service files and shell
+adapters. Run the published installer as your normal user.
 
 | Component | Where it runs and what it does |
 |---|---|
 | `devvm` | Host CLI, Incus lifecycle and local project inventory. Installing on the host requires root (e.g. via sudo). |
 | `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
 | `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
-| `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
+| `devvm install` | Installs the running release as root. |
+| `devvm-release` | Verifies the archive for older saved bootstrap scripts. See the [installer trust chain](../README.md#install). |
 
 The release verifier links the full CLI, so root-run installation loads a
 larger program than the former standalone verifier. Review package
@@ -66,14 +68,15 @@ Run the separate two-VM check to verify isolation between live projects.
 | `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
 | `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
 | `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
-| `install.sh`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject bad provenance before mutation; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
+| `install.sh`, `devvm install`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject incorrect checksums before sudo and after staging; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
 | `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `internal/guest`, `test/incus-integration.sh` |
 | Guest `editor-setup`, `doctor`, `check-login-tools` | Guest root for editor setup and staged diagnostics; public key and domains. Login checks run as dev | Local SSH transport, DNS/TLS errors and tool visibility: `internal/guestdoctor`, `test/editor-test.sh`, `test/guest-tools-live.sh` |
 | Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `internal/guest`, `test/guest-tools-live.sh` |
 | Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `internal/guest` |
 
-**Shell entry points:** [install.sh](install.sh) authenticates the verifier
-before the host runs it. [install-host.sh](install-host.sh) builds the Go
+**Shell entry points:** The release build fills [install.sh](install.sh) with
+the version and both binary digests. It checks the selected binary, then
+uses sudo to stage, recheck and run `devvm install`. [install-host.sh](install-host.sh) builds the Go
 executable from a trusted checkout or selects the bundled executable, then
 hands installation to Go. See the [bootstrap and sudo handoff](../README.md#install).
 Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable
@@ -248,7 +251,7 @@ For a release or isolation milestone:
 3. For a deeper security review, request a Devin security scan of the candidate. Scope it to the privileged host installer, guest isolation, DNS, proxy, credential handling and release workflow. On subsequent releases, scan new commits against the approved baseline and review the dispositions before tagging.
 4. Publish the VM archive, checksum and build provenance attestations from main with the **Release** workflow. Use a major bump when changing the run model or removing a command.
 
-Both native installer jobs need access to github.com and GitHub's release asset hosts to download the v1.4.0 archive and its provenance for the upgrade test. They verify the pinned checksum and run `gh attestation verify --bundle` against the downloaded provenance. The older installer also needs `python3-apt` from the Ubuntu mirror.
+Both native installer jobs need access to github.com and GitHub's release asset hosts to download the v1.4.0 archive and its provenance for the upgrade test. They verify the pinned checksum and run `gh attestation verify --bundle` against the downloaded provenance. The older installer also needs `python3-apt` from the Ubuntu mirror. CI also runs the published v1.4.0 and v1.5.0 bootstrap scripts, pinned by SHA-256, against local release fixtures with simulated GitHub downloads and attestations.
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 
