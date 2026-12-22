@@ -8,15 +8,17 @@ filesystem mounted into the guest).
 ## Runtime and test design
 
 The [packager](../ci/package-vm.sh) builds one Go executable per Linux
-architecture. The verifier asset and installed command names use the same
-bytes. The bootstrap authenticates the download before executing it.
+architecture. The installer, host commands and guest helper use the same
+executable. The release embeds the host policy, service files and shell
+adapters. Run the published installer as your normal user.
 
 | Component | Where it runs and what it does |
 |---|---|
 | `devvm` | Host CLI, Incus lifecycle and local project inventory. Installing on the host requires root (e.g. via sudo). |
 | `devvm-host-network` | Privileged host helper for egress and firewall operations. The host owns `allowlist.conf`, DNS, HAProxy and nftables policy. |
 | `devvm-guest` | Staged into the guest for setup, diagnostics and optional tools. Guest root provisions the VM; the `dev` user runs personal tools. |
-| `devvm-release` | Verifies the release before installation. See the [installer trust chain](../README.md#install). |
+| `devvm install` | Installs the running release as root. |
+| `devvm-release` | Verifies the archive for older saved bootstrap scripts. See the [installer trust chain](../README.md#install). |
 
 The release verifier links the full CLI, so root-run installation loads a
 larger program than the former standalone verifier. Review package
@@ -66,14 +68,15 @@ Run the separate two-VM check to verify isolation between live projects.
 | `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
 | `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
 | `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
-| `install.sh`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject bad provenance before mutation; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
+| `install.sh`, `devvm install`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject incorrect checksums before sudo and after staging; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
 | `devvm-guest setup`, `upgrade`, `sanitize-image` | Guest root; package state and image files | Preserve package family and remove machine-specific state: `internal/guest`, `test/incus-integration.sh` |
 | Guest `editor-setup`, `doctor`, `check-login-tools` | Guest root for editor setup and staged diagnostics; public key and domains. Login checks run as dev | Local SSH transport, DNS/TLS errors and tool visibility: `internal/guestdoctor`, `test/editor-test.sh`, `test/guest-tools-live.sh` |
 | Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `internal/guest`, `test/guest-tools-live.sh` |
 | Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `internal/guest` |
 
-**Shell entry points:** [install.sh](install.sh) authenticates the verifier
-before the host runs it. [install-host.sh](install-host.sh) builds the Go
+**Shell entry points:** The release build fills [install.sh](install.sh) with
+the version and both binary digests. It checks the selected binary, then
+uses sudo to stage, recheck and run `devvm install`. [install-host.sh](install-host.sh) builds the Go
 executable from a trusted checkout or selects the bundled executable, then
 hands installation to Go. See the [bootstrap and sudo handoff](../README.md#install).
 Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable

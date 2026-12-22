@@ -27,8 +27,8 @@ cat /sys/module/kvm_intel/parameters/nested 2>/dev/null \
 #   If it's N: echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm.conf
 #   then: sudo modprobe -r kvm_intel && sudo modprobe kvm_intel   (AMD: kvm_amd)
 
-# After verifying install.sh as described below, run as your normal user:
-bash ./install.sh
+# Run as your normal user. The installer requests sudo.
+curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 
 # On a new Incus host, create a storage pool and default profile.
 sudo incus admin init --minimal
@@ -37,19 +37,19 @@ sudo usermod -aG incus-admin "$USER"
 # Log out and back in to activate the group.
 ```
 
-For the first install, follow [Verify a release](../README.md#verify-a-release) to download and authenticate `install.sh` before running it. Releases after v1.3.0 need Git and GitHub CLI 2.72.0 or later, but no GitHub account or sign-in.
+The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Starting with the next release, use Bash, curl or GNU Wget, standard tools such as `sha256sum` and sudo. The script downloads one binary for your CPU and checks its pinned SHA-256 before requesting sudo. Root checks the staged copy again before running the Go installer. The pipe trusts GitHub and HTTPS for the script. For independent verification, follow [Verify a release](../README.md#verify-a-release) before running the downloaded script.
 
-Rerun the verified script to upgrade the host later. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools. Bash authenticates the native verifier before starting it. Go verifies the archive before requesting sudo; the sudo bridge runs only a digest-checked copy of the verifier in root-owned staging. The installer rejects missing or invalid provenance; it does not fall back to a checksum.
+Repeat the one-liner to upgrade the host. A saved copy of the new script pins its original version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
-Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
+Checkout and archive installs execute scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
 
-Release installs use the same Go executable for the CLI, network services, verifier and guest setup. Existing command names still work. Reinstall the complete verified bundle if a helper is missing or mismatched. Only a checkout build needs Go. For trusted checkout installs, put the Go version in [go.mod](../go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
+Release installs use the same Go executable for the CLI, network services, verifier and guest setup. Existing command names still work. Rerun the release installer if a helper is missing or mismatched. Only a checkout build needs Go. For trusted checkout installs, put the Go version in [go.mod](../go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. A checkout builds the CLI locally, so even this check needs Go on PATH. You can run it without sudo. A release uses its bundled CLI. If the executable is missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
-The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, reinstall the verified bundle instead of copying individual binaries by hand.
+The installer replaces the original shell launcher with a link from `/usr/local/bin/devvm` to `/usr/local/lib/devvm/devvm`. If it refuses an unrelated file or link, inspect it and move it aside before retrying. If an upgrade is interrupted, rerun the same release installer.
 
 **Rolling back to v1.4.0:** Its installer refuses all launcher symlinks. Have the verified older bundle ready first. Check that `readlink /usr/local/bin/devvm` prints exactly `../lib/devvm/devvm`. Only then run `sudo unlink /usr/local/bin/devvm` and reinstall the older bundle. The command will be unavailable until installation completes.
 

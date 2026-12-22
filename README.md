@@ -6,17 +6,21 @@ The Go module starts at the repository root. [cmd/devvm](cmd/devvm) dispatches c
 
 ## Install
 
-For releases after v1.3.0, install Git and [GitHub CLI](https://cli.github.com/) (`gh`) 2.72.0 or later on the Linux host. No GitHub account or sign-in is needed. For your first install, [verify the downloaded installer](#verify-a-release) with your installed GitHub CLI before running it as your normal user.
-
-The existing shortcut still works if you trust GitHub and HTTPS to deliver `install.sh`. It does **not** independently authenticate the script before Bash starts:
+Run this as your **normal user** on Ubuntu 24.04/26.04 or Debian 13 (amd64 or arm64).
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-The shell bootstrap resolves the latest stable tag and commit, selects the amd64 or arm64 Go verifier, and authenticates it with the host's GitHub CLI before running it. The verified Go program checks the archive's checksum and attestation before using sudo.
+**Version note:** The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. The single-binary installer described below ships with the next release after v1.5.0.
 
-A fresh host has no trusted native installer for sudo to run. Go sends the verifier bytes followed by the archive through a pipe. A fixed Bash bridge under sudo copies only the verifier into a private root-owned directory, rechecks its digest before execution, and removes the directory on exit. The staged Go verifier rechecks the remaining archive bytes before unpacking and installing them. If `/tmp` is mounted `noexec`, set `TMPDIR` to an absolute path on an executable filesystem before running the script.
+You need Bash, curl or GNU Wget, standard Linux tools including `sha256sum`, and sudo access. With Wget, use `wget -qO- https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash`. The installer can install Git for you. You can start without Go, GitHub CLI or a GitHub account.
+
+GitHub resolves `latest` once. The published script pins the release version and SHA-256 for each CPU. It downloads one executable, checks its digest, then calls sudo once. A small Bash command copies the bytes into a private root-owned directory and rechecks the digest before running `devvm install`. Go installs the host packages, command, embedded network policy and services.
+
+The pipe trusts GitHub and HTTPS for the script. Its checksum detects a changed executable, but anyone able to replace both downloads could also change the checksum. To independently authenticate the script and its pinned digests, [verify the release](#verify-a-release) before running it.
+
+Repeat the one-liner to upgrade. A saved copy of the new script selects its original version. During a boot, the installer refuses to replace a newer successful release with an older one.
 
 A new Incus APT source uses Zabbly's fingerprint-checked signing key scoped to that source. An existing Zabbly source keeps its `Signed-By` setting, but the package check still requires the pinned key over HTTPS and rejects `trusted=yes` sources. For unattended shell pipelines, enable `set -o pipefail` to propagate a curl failure.
 
@@ -24,9 +28,9 @@ Running it again on the same release reapplies the host installation. The instal
 
 To install a specific version, follow [Verify a release](#verify-a-release). The installer configures the signed stable Incus APT channel and installs the host tools on Ubuntu 24.04/26.04 or Debian 13 (amd64 and arm64). To install from a trusted checkout, run `sudo ./vm/install-host.sh`; this path does not download a release or require `gh`.
 
-Each Linux architecture has one Go executable. The verifier download, installed host commands and guest helper use identical bytes. The installer supplies the existing command names, and release installs need no Go toolchain. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the executable locally with the Go version in [go.mod](go.mod). The read-only checkout package check also requires Go. An incomplete release never falls back to a checkout build. Use absolute directories in `PATH` for Incus and Git.
+Each Linux architecture has one Go executable. The release download, installed host commands and guest helper use identical bytes. The installer supplies the existing command names, and release installs need no Go toolchain. The installer links `/usr/local/bin/devvm` directly to the Go binary. Checkout installs build the executable locally with the Go version in [go.mod](go.mod). The read-only checkout package check also requires Go. An incomplete release never falls back to a checkout build. Use absolute directories in `PATH` for Incus and Git.
 
-If a release install is interrupted or the network helper is missing, rerun `sudo ./devvm/install-host.sh` from the same verified bundle before starting guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each existing project's checkout.
+If a release install is interrupted or the network helper is missing, rerun the installer for that release before starting guests. Run `devvm allow --refresh` on the host, then `devvm upgrade` from each existing project's checkout.
 
 On a fresh Incus host, initialize storage with `sudo incus admin init --minimal`. On an existing installation, check `incus storage list` first. Give your trusted operator account access with `sudo usermod -aG incus-admin "$USER"` and log back in. The group grants host administrator privileges.
 
@@ -34,11 +38,11 @@ If a vendor package such as DGX Dashboard requires `dnsmasq`, keep it installed.
 
 ### Verify a release
 
-Download **release-provenance.json** and either **install.sh** or **devvm.tar.gz** from the same [GitHub release](https://github.com/kurtb/safeclaude/releases). The bundle is signed for this repository's Release workflow on `main` on a GitHub-hosted runner. GitHub CLI checks the bundle against its default Sigstore trust roots, not keys supplied with the release. Run the following from the download directory:
+For optional independent verification, install Git and [GitHub CLI](https://cli.github.com/) 2.72.0 or later. Download **release-provenance.json** and either **install.sh** or **devvm.tar.gz** from the same [GitHub release](https://github.com/kurtb/safeclaude/releases). The bundle is signed for this repository's Release workflow on `main` on a GitHub-hosted runner. GitHub CLI checks the bundle against its default Sigstore trust roots, not keys supplied with the release. Run the following from the download directory:
 
 ```bash
 tag=vX.Y.Z   # the release you downloaded
-asset=install.sh  # or devvm.tar.gz for a specific version
+asset=install.sh  # or devvm.tar.gz for an offline bundle
 (
   set -eo pipefail
   gh_config=$(mktemp -d)
@@ -58,9 +62,9 @@ asset=install.sh  # or devvm.tar.gz for a specific version
 )
 ```
 
-After successful verification, run `bash ./install.sh` to install the latest release. To install a specific version, verify its `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`.
+After successful verification, run `bash ./install.sh`. Older scripts through v1.5.0 look up the latest release each time. For a specific older version, verify its `devvm.tar.gz`, extract it in a private directory with `tar -xzf devvm.tar.gz`, then run `sudo ./devvm/install-host.sh`.
 
-The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. There is no checksum-only fallback. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
+The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
 
 After installing the host upgrade, run `devvm allow --refresh` to apply the new firewall rules to existing VMs. The next `devvm up` also applies them. If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
 

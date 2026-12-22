@@ -41,6 +41,7 @@ func Run(args []string) int {
 type installer struct {
 	rootUID                               int
 	path, lockPath, stageDir, downloadDir string
+	executable                            string
 	openFile                              func(string, int, os.FileMode) (*os.File, error)
 	flock                                 func(int, int) error
 }
@@ -52,6 +53,7 @@ func hostInstaller() installer {
 		lockPath:    "/run/devvm-release-install.lock",
 		stageDir:    "/var/lib",
 		downloadDir: "/tmp",
+		executable:  "/proc/self/exe",
 		openFile:    os.OpenFile,
 		flock:       syscall.Flock,
 	}

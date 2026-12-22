@@ -13,11 +13,8 @@ tag=v9.0.0
 commit=$(git -C "$ci" rev-parse HEAD)
 mkdir "$work/bin" "$work/$tag"
 ln -s "$ci/../test/release-curl.sh" "$work/bin/curl"
-ln -s "$ci/../test/release-provenance.sh" "$work/bin/git"
-ln -s "$ci/../test/release-provenance.sh" "$work/bin/gh"
-echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
 cd "$work/$tag"
-"$ci/package-vm.sh" "$PWD"
+"$ci/package-vm.sh" "$PWD" "$tag"
 if [[ ${1-} == --check-cli-upgrade ]]; then
   echo "Checking release downloads against a dirty checkout of $commit"
   git clone -q --no-checkout "$ci/.." "$work/dirty"
@@ -26,15 +23,15 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   echo 'invalid Go' >> "$work/dirty/cmd/devvm/main.go"
   touch "$work/dirty/vm/untracked"
   mkdir "$work/rebuild"
-  "$work/dirty/ci/package-vm.sh" "$work/rebuild"
+  "$work/dirty/ci/package-vm.sh" "$work/rebuild" "$tag"
   for asset in install.sh devvm.tar.gz devvm.tar.gz.sha256 devvm-release-linux-{amd64,arm64}; do
     cmp "$asset" "$work/rebuild/$asset"
   done
 fi
-printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
-{ printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
+cmp install.sh devvm/install.sh
+test -z "$(find devvm -name '*.go' -o -name '*.py')"
 for path in drivers go.mod cmd internal ci test; do
   test ! -e "devvm/$path"
 done
@@ -66,18 +63,53 @@ sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.
 # root-owned parent paths for its privileged runtime.
 sudo chown root:root /usr/local /usr/local/lib /usr/local/bin
 sudo chmod go-w /usr/local /usr/local/lib /usr/local/bin
-# Exercise the piped entry point with real sudo and without setup-go on PATH.
-ln -s /usr/bin/{awk,bash,cat,chmod,cp,dpkg,env,grep,mktemp,rm,sha256sum,sudo,timeout,uname} "$work/bin/"
-install_release() (
-  export PATH="$work/bin"
-  if command -v go; then echo "Unexpected Go toolchain on installer PATH" >&2; exit 1; fi
+# Only core utilities, a downloader and sudo are visible to the bootstrap.
+ln -s /usr/bin/{bash,cat,cp,mktemp,rm,sha256sum,uname} "$work/bin/"
+cat > "$work/bin/sudo" <<'SUDO'
+#!/bin/bash
+echo sudo >> "${fixture:?}/calls"
+case ${TEST_SUDO:-} in
+  deny) exit 1 ;;
+  corrupt) echo changed | /usr/bin/sudo "$@" ;;
+  *) exec /usr/bin/sudo "$@" ;;
+esac
+SUDO
+chmod +x "$work/bin/sudo"
+test "$EUID" -ne 0
+mkdir "$work/tmp"
+bootstrap() (
+  export PATH="$work/bin" TMPDIR="$work/tmp"
+  : > "$work/calls"
+  : > "$work/downloads"
   cat install.sh | bash
-  if compgen -G '/var/lib/devvm-verifier.*' || compgen -G '/var/lib/devvm-install.*'; then
+)
+check_staging() {
+  if compgen -G '/var/lib/devvm-installer.*' || compgen -G '/var/lib/devvm-install.*' ||
+      compgen -G "$work/tmp/devvm-release.*"; then
     echo "Release staging was not cleaned up" >&2
     exit 1
   fi
+}
+for failure in fail corrupt; do
+  if TEST_DOWNLOAD=$failure bootstrap; then exit 1; fi
+  test ! -s "$work/calls"
+  check_staging
+done
+for failure in deny corrupt; do
+  if TEST_SUDO=$failure bootstrap > "$work/error" 2>&1; then exit 1; fi
+  test "$(cat "$work/calls")" = sudo
+  check_staging
+done
+grep -F 'Staged SafeClaude binary checksum verification failed' "$work/error"
+test ! -e /usr/local/bin/devvm
+install_release() (
+  bootstrap
+  test "$(cat "$work/calls")" = sudo
+  test "$(cat "$work/downloads")" = "https://github.com/kurtb/safeclaude/releases/download/$tag/devvm-release-linux-$arch"
+  check_staging
 )
 install_release
+mv "$work/bin/curl" "$work/bin/wget"
 sudo ./devvm/install-host.sh --check
 if [[ ${1-} == --check-cli-upgrade ]]; then
   check_cli_binary() {
@@ -173,6 +205,8 @@ LAUNCHER
   done
   install_release
   check_cli_binary "upgrade from the legacy layout"
+  install_release
+  check_cli_binary "piped reinstall"
   # Keep the runner's Python dependencies intact while making the previous
   # installer's python3-apt preflight unusable for the current release.
   sudo unshare --mount --propagation private bash -eu <<'REINSTALL'

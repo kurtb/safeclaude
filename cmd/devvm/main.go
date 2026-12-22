@@ -39,6 +39,7 @@ With no command, create or start the project's VM and enter a shell.
   snapshot LABEL     Save a disk snapshot
   restore LABEL      Replace the VM disk with a snapshot (reboots a running VM)
   upgrade            Start the existing VM and update its base setup
+  install            Install this release on the host (requires root)
   rebuild-image      Build a private local base image for new VMs
   doctor             Check host enforcement, guest tools and allowlisted HTTPS
   ssh-config         Print an SSH config for the running guest
@@ -307,6 +308,9 @@ func runNative(dir, verb, name, repo string, args []string) int {
 }
 
 func run(dir string, args []string, goos, versionPath string) int {
+	if len(args) > 0 && args[0] == "install" {
+		return release.Install(args[1:])
+	}
 	if len(args) > 0 && args[0] == "__install-host" {
 		return hostinstall.Run(dir, args[1:], os.Stdout, os.Stderr)
 	}

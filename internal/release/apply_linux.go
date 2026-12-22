@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/kurtb/safeclaude/internal/hostinstall"
+	"github.com/kurtb/safeclaude/vm"
 )
 
 // No trusted Go helper is installed on a fresh host. Keep only the privileged
@@ -51,7 +54,53 @@ func sudoCommand(self io.Reader, size int64, archiveFile io.Reader, verifierDige
 	return cmd
 }
 
-func (i installer) apply(tag, digest string, input io.Reader) (err error) {
+// Set by the release build. A checkout has its own installer.
+var releaseTag string
+
+// Install applies the running release without downloading a second copy.
+func Install(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(os.Stderr, "usage: devvm install")
+		return 2
+	}
+	return hostInstaller().installBinary(releaseTag, hostinstall.Run)
+}
+
+func (i installer) installBinary(tag string, run func(string, []string, io.Writer, io.Writer) int) int {
+	if !tagPattern.MatchString(tag) {
+		fmt.Fprintln(os.Stderr, "devvm install requires a release build")
+		return 1
+	}
+	var status int
+	err := i.withLock(tag, func(stage string) error {
+		if err := vm.Stage(stage, i.executable); err != nil {
+			return err
+		}
+		status = run(stage, []string{stage, "devvm install"}, os.Stdout, os.Stderr)
+		if status != 0 {
+			return fmt.Errorf("host installer exited with status %d", status)
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install SafeClaude %s: %v\n", tag, err)
+		if status != 0 {
+			return status
+		}
+		return 1
+	}
+	fmt.Printf("Installed SafeClaude %s on the host\n", tag)
+	return 0
+}
+
+// Earlier saved bootstrap scripts still invoke the archive verifier.
+func (i installer) apply(tag, digest string, input io.Reader) error {
+	return i.withLock(tag, func(stage string) error {
+		return i.applyArchive(stage, digest, input)
+	})
+}
+
+func (i installer) withLock(tag string, install func(stage string) error) (err error) {
 	if os.Geteuid() != i.rootUID {
 		return errors.New("applying a release requires root")
 	}
@@ -96,6 +145,13 @@ func (i installer) apply(tag, digest string, input io.Reader) (err error) {
 		return fmt.Errorf("create root release staging directory: %w", err)
 	}
 	defer clean(&err, stage)
+	if err := install(stage); err != nil {
+		return err
+	}
+	return rememberVersion(lock, tag)
+}
+
+func (i installer) applyArchive(stage, digest string, input io.Reader) error {
 	file, err := i.openFile(filepath.Join(stage, archive), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return fmt.Errorf("create staged release archive: %w", err)
@@ -117,7 +173,7 @@ func (i installer) apply(tag, digest string, input io.Reader) (err error) {
 			return err
 		}
 	}
-	return rememberVersion(lock, tag)
+	return nil
 }
 
 type versionFile interface {
