@@ -46,7 +46,8 @@ main() (
     set -euo pipefail
     export PATH=/usr/sbin:/usr/bin:/sbin:/bin
     stage=$(mktemp -d /var/lib/devvm-installer.XXXXXXXXXX)
-    trap "rm -rf -- $stage" EXIT
+    cleanup() { rm -rf -- "$stage"; }
+    trap cleanup EXIT
     cd "$stage"
     head -c "$2" > devvm
     sha256sum --check --status <<<"$1  devvm" || {
