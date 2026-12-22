@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# The release build pins both downloads here. Keep the only call at EOF so
-# an incomplete pipe cannot start an installation.
+# Run as your normal user. Each published copy installs its own release.
+# Fetch a fresh copy from releases/latest/download/install.sh to upgrade.
+# The pipe trusts GitHub over HTTPS for this script and its pinned hashes.
+# To authenticate the build before running Bash, follow the manual steps at
+# https://github.com/kurtb/safeclaude#verify-a-release
+#
+# Keep the only call at EOF so an incomplete pipe cannot start an install.
 main() (
   set -euo pipefail
   unset CDPATH
@@ -20,7 +25,7 @@ main() (
   work=$(mktemp -d "${TMPDIR:-/tmp}/devvm-release.XXXXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
   url="https://github.com/kurtb/safeclaude/releases/download/$tag/devvm-release-linux-$arch"
-  echo "Downloading SafeClaude $tag for linux/$arch"
+  echo "Downloading devvm for Linux $arch from SafeClaude $tag."
   if command -v curl >/dev/null; then
     curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
       --connect-timeout 15 --max-time 180 --retry 3 --output "$work/devvm" "$url"
@@ -31,15 +36,22 @@ main() (
     exit 1
   fi
   if ! (cd -- "$work" && sha256sum --check --status <<<"$digest  devvm"); then
-    echo "SafeClaude $tag binary checksum verification failed." >&2
+    echo "SafeClaude $tag binary checksum verification failed. Stopping before installation." >&2
     exit 1
   fi
+  echo "The binary matches the SHA-256 pinned in this script."
+  echo "This check trusts the script from GitHub over HTTPS. To verify who built it, see"
+  echo "https://github.com/kurtb/safeclaude/blob/$tag/README.md#verify-a-release"
 
   # Only the verified bytes cross the privilege boundary. Recheck a bounded
   # copy in a root-owned directory before executing it, even when already root.
   local -a elevate=()
   if (( EUID != 0 )); then
-    echo "Verified SHA-256. Requesting sudo to install host packages, devvm and network services."
+    if ! command -v sudo >/dev/null; then
+      echo "Installing devvm requires administrator access. Install sudo and rerun this script." >&2
+      exit 1
+    fi
+    echo "Requesting sudo to install devvm and host packages, including Incus, and configure the firewall and proxy."
     elevate=(sudo --)
   fi
   "${elevate[@]}" /bin/bash -c '
@@ -55,6 +67,7 @@ main() (
       exit 1
     }
     chmod 0700 devvm
+    echo "The root-owned copy passed the second checksum check. Starting devvm install."
     ./devvm install </dev/null
   ' devvm-install "$digest" "$size" < "$work/devvm"
 )
