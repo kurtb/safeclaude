@@ -251,7 +251,7 @@ For a release or isolation milestone:
 3. For a deeper security review, request a Devin security scan of the candidate. Scope it to the privileged host installer, guest isolation, DNS, proxy, credential handling and release workflow. On subsequent releases, scan new commits against the approved baseline and review the dispositions before tagging.
 4. Publish the VM archive, checksum and build provenance attestations from main with the **Release** workflow. Use a major bump when changing the run model or removing a command.
 
-Both native installer jobs need access to github.com and GitHub's release asset hosts to download the v1.4.0 archive and its provenance for the upgrade test. They verify the pinned checksum and run `gh attestation verify --bundle` against the downloaded provenance. The older installer also needs `python3-apt` from the Ubuntu mirror.
+Both native installer jobs need access to github.com and GitHub's release asset hosts to download the v1.4.0 archive and its provenance for the upgrade test. They verify the pinned checksum and run `gh attestation verify --bundle` against the downloaded provenance. The older installer also needs `python3-apt` from the Ubuntu mirror. CI also runs the published v1.4.0 and v1.5.0 bootstrap scripts, pinned by SHA-256, against local release fixtures with simulated GitHub downloads and attestations.
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 

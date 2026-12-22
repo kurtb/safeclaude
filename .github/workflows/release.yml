@@ -114,5 +114,5 @@ jobs:
           set -euo pipefail
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "$TAG" --generate-notes \
-            --notes "Run the [Linux installer](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#install) as your normal user. It verifies the binary before requesting sudo. [Optional GitHub attestation check](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release)." \
+            --notes "Run the [Linux installer](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#install) as your normal user. It checks one binary against the script’s SHA-256 before requesting sudo. Starting in v1.6.0 the pipe trusts GitHub and HTTPS for the script. Build provenance verification is now [a separate manual step](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#verify-a-release) with GitHub CLI." \
             install.sh devvm.tar.gz devvm.tar.gz.sha256 release-provenance.json devvm-release-linux-{amd64,arm64}

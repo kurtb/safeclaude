@@ -85,7 +85,7 @@ bootstrap() (
 )
 check_staging() {
   if compgen -G '/var/lib/devvm-installer.*' || compgen -G '/var/lib/devvm-install.*' ||
-      compgen -G "$work/tmp/devvm-release.*"; then
+      compgen -G '/var/lib/devvm-verifier.*' || compgen -G "$work/tmp/devvm-release.*"; then
     echo "Release staging was not cleaned up" >&2
     exit 1
   fi
@@ -207,6 +207,30 @@ LAUNCHER
   check_cli_binary "upgrade from the legacy layout"
   install_release
   check_cli_binary "piped reinstall"
+
+  # Previously saved scripts look up latest again and expect the archive
+  # verifier entry point. Exercise both published scripts across the matrix.
+  (
+    previous=v1.5.0
+    digest=3125e6c6f23df169ac33db52b575ab33b8e156cc2f1360dbcc36a5813b101239
+    if [[ $arch == arm64 ]]; then
+      previous=v1.4.0
+      digest=4526a1f2f95a232f83f63fa88c1a6ef7956fb503fa157d0576fd00bc0c4dcf3e
+    fi
+    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o saved.sh \
+      "https://github.com/kurtb/safeclaude/releases/download/$previous/install.sh"
+    echo "$digest  saved.sh" | sha256sum -c -
+    mkdir "$work/legacy"
+    ln -s "$ci/../test/release-curl.sh" "$work/legacy/curl"
+    ln -s "$ci/../test/release-provenance.sh" "$work/legacy/git"
+    ln -s "$ci/../test/release-provenance.sh" "$work/legacy/gh"
+    echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
+    printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
+    { echo "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
+    PATH="$work/legacy:$PATH" TMPDIR="$work/tmp" bash saved.sh
+    check_staging
+  )
+  check_cli_binary "saved release installer"
   # Keep the runner's Python dependencies intact while making the previous
   # installer's python3-apt preflight unusable for the current release.
   sudo unshare --mount --propagation private bash -eu <<'REINSTALL'

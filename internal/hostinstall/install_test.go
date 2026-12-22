@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/kurtb/safeclaude/vm"
 )
 
 type fixture struct {
@@ -151,6 +153,25 @@ func TestInstallFileKeepsPreviousOnFailure(t *testing.T) {
 	remaining, err := os.ReadDir(f.root)
 	if err != nil || len(remaining) != 1 {
 		t.Fatalf("staging files not cleaned: %v, %v", remaining, err)
+	}
+}
+
+// Exercise every source file installRuntime reads against the embedded tree.
+// A new asset type must ship in both the archive and the standalone binary.
+func TestEmbeddedRuntimeInstall(t *testing.T) {
+	f := newFixture(t)
+	f.src = t.TempDir()
+	image := filepath.Join(f.binDir, "devvm")
+	f.create(image, "devvm fixture\n", 0o755)
+	if err := vm.Stage(f.src, image); err != nil {
+		t.Fatal(err)
+	}
+	f.binDir = f.src
+	if err := os.MkdirAll(f.path("/etc/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.installRuntime(); err != nil {
+		t.Fatal(err)
 	}
 }
 

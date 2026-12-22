@@ -4,6 +4,10 @@
 set -eu
 url=${!#}
 base=https://github.com/kurtb/safeclaude/releases
+if [[ $url == "$base/latest" ]]; then
+  cat "${fixture:?}/latest"
+  exit 0
+fi
 while [[ $1 != --output && $1 != -O ]]; do shift; done
 [[ $url == "$base/download/"* ]] || exit 1
 echo "$url" >> "${fixture:?}/downloads"

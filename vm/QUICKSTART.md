@@ -37,7 +37,7 @@ sudo usermod -aG incus-admin "$USER"
 # Log out and back in to activate the group.
 ```
 
-The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Starting with the next release, use Bash, curl or GNU Wget, standard tools such as `sha256sum` and sudo. The script downloads one binary for your CPU and checks its pinned SHA-256 before requesting sudo. Root checks the staged copy again before running the Go installer. The pipe trusts GitHub and HTTPS for the script. For independent verification, follow [Verify a release](../README.md#verify-a-release) before running the downloaded script.
+The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Starting with v1.6.0, use Bash, curl or GNU Wget, standard tools such as `sha256sum` and sudo. The script downloads one binary for your CPU and checks its pinned SHA-256 before requesting sudo. Root checks the staged copy again before running the Go installer. The pipe trusts GitHub and HTTPS for the script. For independent verification, follow [Verify a release](../README.md#verify-a-release) before running the downloaded script.
 
 Repeat the one-liner to upgrade the host. A saved copy of the new script pins its original version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 

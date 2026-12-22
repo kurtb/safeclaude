@@ -12,13 +12,13 @@ Run this as your **normal user** on Ubuntu 24.04/26.04 or Debian 13 (amd64 or ar
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
 ```
 
-**Version note:** The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. The single-binary installer described below ships with the next release after v1.5.0.
+The single-binary installer starts with **v1.6.0**. The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later.
 
 You need Bash, curl or GNU Wget, standard Linux tools including `sha256sum`, and sudo access. With Wget, use `wget -qO- https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash`. The installer can install Git for you. You can start without Go, GitHub CLI or a GitHub account.
 
 GitHub resolves `latest` once. The published script pins the release version and SHA-256 for each CPU. It downloads one executable, checks its digest, then calls sudo once. A small Bash command copies the bytes into a private root-owned directory and rechecks the digest before running `devvm install`. Go installs the host packages, command, embedded network policy and services.
 
-The pipe trusts GitHub and HTTPS for the script. Its checksum detects a changed executable, but anyone able to replace both downloads could also change the checksum. To independently authenticate the script and its pinned digests, [verify the release](#verify-a-release) before running it.
+**What you trust changed in v1.6.0.** The one-liner trusts GitHub and HTTPS for the script. Previous installers used GitHub CLI to authenticate the binary’s build provenance automatically. The new script checks SHA-256 only, even when GitHub CLI is present. Anyone able to replace both downloads could also change the checksum. To independently authenticate the release workflow and source commit for the script and its pinned digests, [verify the release](#verify-a-release) before running it.
 
 Repeat the one-liner to upgrade. A saved copy of the new script selects its original version. During a boot, the installer refuses to replace a newer successful release with an older one.
 
