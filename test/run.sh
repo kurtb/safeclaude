@@ -7,7 +7,7 @@ while IFS= read -r -d '' script; do
   case $(head -c 120 "$script" | head -n1) in
     '#!'*bash*|'#!'*'/sh') shellcheck --severity=warning "$script" ;;
   esac
-done < <(find "$root/vm" "$root/test" "$root/ci" -type f -print0)
+done < <(find "$root" -name .git -prune -o -type f -print0)
 command -v go >/dev/null || { echo "Install the Go version in go.mod to run the tests" >&2; exit 1; }
 GOTOOLCHAIN=local GOWORK=off go test -C "$root" -mod=readonly ./test/release-scan
 "/usr/bin/python3" -B "$root/test/install-host-test.py"
