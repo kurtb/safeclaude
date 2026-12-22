@@ -37,6 +37,10 @@ jobs:
         run: |
           set -euo pipefail
           export PATH=/usr/local/bin:/usr/bin:/bin
+          # The disposable runner image includes a distribution Go installation.
+          for compiler in /usr/bin/go /usr/local/bin/go; do
+            if [[ -e $compiler ]]; then sudo mv "$compiler" "$compiler.disabled"; fi
+          done
           if command -v go; then exit 1; fi
           test "$EUID" -ne 0
           repo=kurtb/safeclaude
