@@ -45,7 +45,7 @@ You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./
 
 Installation executes scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
 
-Release installs use the same Go executable for the CLI, network services, verifier and guest setup. Existing command names still work. Reinstall the complete verified bundle if a helper is missing or mismatched. Only a checkout build needs Go. For trusted checkout installs, put the Go version in [go.mod](go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
+Release installs use the same Go executable for the CLI, network services, verifier and guest setup. Existing command names still work. Reinstall the complete verified bundle if a helper is missing or mismatched. Only a checkout build needs Go. For trusted checkout installs, put the Go version in [go.mod](../go.mod) on the installer's `PATH`. Use absolute directories in `PATH` for Incus and Git.
 
 Use `./vm/install-host.sh --check` for a read-only check against local APT metadata. A checkout builds the CLI locally, so even this check needs Go on PATH. You can run it without sudo. A release uses its bundled CLI. If the executable is missing, unpack the full verified archive again. On another supported Debian/Ubuntu configuration with manually provisioned packages, `sudo ./vm/install-host.sh --skip-packages` checks the same requirements and installs the CLI; the check needs `gpgv` and the distribution archive keyring package. The minimum versions are Incus 7.5.1 and HAProxy 2.8.
 
@@ -311,7 +311,7 @@ If your Incus project inherits networks from `default`, cleanup removes a dedica
 ## Learning without KVM/nested virt
 
 On a disposable Ubuntu host with the CLI installed and Incus initialized, run
-`sudo vm/test/incus-integration.sh container` from the checkout. It creates a
+`sudo test/incus-integration.sh container` from the checkout. It creates a
 stopped Ubuntu system container and uses the regular CLI to migrate it to a
 project bridge, apply egress, start it, check connectivity, and remove it.
 When the test host is itself a devvm guest, allow the Incus image server on its

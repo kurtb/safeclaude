@@ -38,11 +38,11 @@ use the normal CLI. Each privileged operation checks its caller.
 | Is a release safe to publish? | Keep simple build and verification recipes in Bash. Use Go for substantial decisions such as parsing scan results. Test that an invalid result blocks publication, not the order of shell commands. |
 
 Both native installer jobs require **100% Go statement coverage of runtime code by unit tests**.
-From `vm/`, run `CGO_ENABLED=0 go run ./test/coverage` to list uncovered
+From the repository root, run `CGO_ENABLED=0 go run ./test/coverage` to list uncovered
 blocks. A single uncovered statement fails the check.
 The report counts each statement once across the commands and their
 first-party dependencies, including packages without tests. The
-[exclusion list](test/coverage/main.go) names the three standalone CI
+[exclusion list](../test/coverage/main.go) names the three standalone CI
 tools. The check fails if the list omits a file outside the runtime or
 names a file linked into a shipped command. Keep the
 [live checks](#validation-status) even when unit coverage reaches the target.
@@ -51,7 +51,7 @@ names a file linked into a shipped command. Keep the
 
 Use this map when changing dispatch. The last column names the suite responsible
 for proving parity, not a claim that every case is covered today. Paths are
-relative to `vm/` except for repository-level `ci/`. “Operator” means a trusted
+relative to the repository root. “Operator” means a trusted
 host user with Incus access, not an untrusted guest.
 
 Run the separate two-VM check to verify isolation between live projects.
@@ -72,10 +72,12 @@ Run the separate two-VM check to verify isolation between live projects.
 | Guest `tools`, `cloud-tools`, `install-claude`, `update-claude` | Guest `dev`; tool groups, downloads and user home | User ownership, repeat installation, interrupted downloads: `internal/guest`, `test/guest-tools-live.sh` |
 | Guest `personal`, `gh-auth-setup` | Guest `dev`; groups and guest-local login | No host login transfer, correct home and refusal as root: `test/guest-personal-test.py`, `internal/guest` |
 
-**Shell exceptions:** A stock host must authenticate the verifier before
-running it; preserve the [bootstrap and sudo handoff](../README.md#install).
+**Shell entry points:** [install.sh](install.sh) authenticates the verifier
+before the host runs it. [install-host.sh](install-host.sh) builds the Go
+executable from a trusted checkout or selects the bundled executable, then
+hands installation to Go. See the [bootstrap and sudo handoff](../README.md#install).
 Interactive login and sourced profiles need a shell. Keep `devvm.sh` sourceable
-and the generated [guest adapters](internal/guest/aliases.go) usable by explicit
+and the generated [guest adapters](../internal/guest/aliases.go) usable by explicit
 interpreter callers. Check forwarding and status in `ci/test-devvm-cli.sh` and
 `internal/guest`. Adapters must not duplicate product logic.
 
@@ -221,9 +223,9 @@ CDNs rotated, and Squid refused any TLS connection where the guest's DNS answer
 differed from its own — which for round-robin names such as `github.com` was
 most of them. Neither can be configured away in Squid's intercept mode.
 
-**Validated in the local rig** ([`test/egress-rig.sh`](test/egress-rig.sh)): the
+**Validated in the local rig** ([`test/egress-rig.sh`](../test/egress-rig.sh)): the
 rig-only `host/install-egress.sh` installer, Go network helper and `haproxy.cfg`, with a network
-namespace standing in for the guest. [`test/egress-test.sh`](test/egress-test.sh)
+namespace standing in for the guest. [`test/egress-test.sh`](../test/egress-test.sh)
 uses local DNS, HTTP and TLS fixtures to check the policy, including:
 
 - an allowed name works over HTTPS and HTTP;
@@ -235,9 +237,9 @@ uses local DNS, HTTP and TLS fixtures to check the policy, including:
 - SSH, other ports, host services and outside DNS are unreachable;
 - with the proxy stopped, nothing gets out.
 
-Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Offline release gate, doctor and editor checks need the Go toolchain specified in `go.mod`. The full run needs ShellCheck, Python 3, GnuPG, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables gnupg iproute2`. The isolated checks build the CLI and use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
+Run `test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. Offline release gate, doctor and editor checks need the Go toolchain specified in `go.mod`. The full run needs ShellCheck, Python 3, GnuPG, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables gnupg iproute2`. The isolated checks build the CLI and use mount and network namespaces through `sudo`. If a non-root caller cannot run `sudo -n true`, the runner skips those tests and exits successfully, so that is only a partial check. The runner copies the host `/etc/resolv.conf` into its network namespace; a host-only loopback resolver such as `127.0.0.53` is not reachable there and can make HAProxy validation fail.
 
-To include the egress suite, run `vm/test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3, GnuPG, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
+To include the egress suite, run `test/run.sh --rig` only on a disposable Linux host with root access. The `VM checks` workflow installs `shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils` and then runs this command; the rig also uses OpenSSL, curl, iproute2, Python 3, GnuPG, and systemd. It starts host services, changes host network state and refuses an existing devvm install, so do not run it on a shared host. The rig adds a second guest namespace on its own `dvmp-*` bridge to check the per-project connection limit. Set `RIG_LIVE=1` when invoking the egress test directly to add a live GitHub check. The Incus jobs access the image server and guest package repositories.
 
 For a release or isolation milestone:
 
@@ -250,7 +252,7 @@ Both native installer jobs need access to github.com and GitHub's release asset 
 
 **Project isolation.** Each VM has a dedicated `dvmp-<hash>` bridge with a subnet allocated by Incus. The shared `devvmbr0` address hosts the proxy. The host drops inter-bridge forwarding and port-to-port traffic on legacy bridges. Stop a legacy VM once and run `devvm up` to move its NIC. Its files and snapshots stay on disk. Removing a project also removes its bridge.
 
-Run `vm/test/project-isolation.sh VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
+Run `test/project-isolation.sh VM_A VM_B` against two running project VMs after upgrading your host. It checks HTTPS from each VM, starts a temporary TCP service in each, and verifies that the host can reach both services while the other project cannot. The [quickstart](QUICKSTART.md) covers DNS and proxy checks.
 
 ### Host setup (prerequisites)
 
@@ -340,8 +342,8 @@ It recognizes the five legacy names by executable basename. Guest setup installs
 only the helper and its `gh-auth-setup` symlink, not a host login. The release
 and host runtime retain standalone shell adapters for explicit interpreter
 calls. After changing the Go alias table, run `go generate ./internal/guest`
-from `vm/` and commit the updated adapters.
-To run the offline personal and login parity tests against it, run from `vm/`:
+from the repository root and commit the updated adapters.
+To run the offline personal and login parity tests against it, run from the repository root:
 
 ```sh
 scratch=$(mktemp -d)

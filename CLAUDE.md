@@ -1,12 +1,12 @@
 # Project Instructions
 
-- SafeClaude ships the Linux/Incus VM runtime in `vm/` and the host command is `devvm`. The Docker runner is retired. Docker inside the guest and the Incus system-container integration tests are intentional.
+- SafeClaude builds the Linux/Incus host command `devvm` from the root Go module. The `vm/` directory holds release assets. The Docker runner is retired. Docker inside the guest and the Incus system-container integration tests are intentional.
 - Keep `README.md` and the VM quickstart current when changing installation, runtime behavior or the release bundle.
 
 ## Runtime and tests
 
 - Build [one Go `devvm` binary](vm/README.md#runtime-and-test-design) without changing command behavior or crossing privilege boundaries. Use the same bytes for installed compatibility names, the guest and release verification. Never rely on the executable name or a subcommand to grant authority.
-- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Exercise failures and cleanup as well as success. CI requires **100% Go statement coverage** of runtime code on both Linux architectures. Run `CGO_ENABLED=0 go run ./test/coverage` from `vm/`. Only the explicitly listed standalone test tools are excluded. Stubs do not prove isolation.
+- Write Go unit tests for command behavior. Stub Incus and other external calls at the process boundary. Exercise failures and cleanup as well as success. CI requires **100% Go statement coverage** of runtime code on both Linux architectures. Run `CGO_ENABLED=0 go run ./test/coverage` from the repository root. Only the explicitly listed standalone test tools are excluded. Stubs do not prove isolation.
 - Prefer Bash for integration and end-to-end tests that run real commands, including `incus exec` to inspect a guest. Assert observable results. Don't build a Go wrapper just to run a shell recipe.
 
 ## CI scripts
@@ -22,7 +22,7 @@ Use the Go team's [Code Review Comments](https://go.dev/wiki/CodeReviewComments)
 - Run external commands with explicit argument vectors, not interpolated shell strings. Preserve command output, exit status and privilege boundaries when replacing a shell path.
 - When changing signal handling, test an interrupt while the command is busy or waiting for input. Assert the exit status seen by the caller and check that any temporary resources or terminal settings are cleaned up or restored.
 - Use the standard `testing` package, with named table-driven cases for inputs that share assertions. Stub Incus for CLI contract tests, and test installed behavior on both supported architectures.
-- From `vm/`, run `go test ./...` and `go vet ./...`. CI builds Linux amd64 and arm64 with cgo disabled; the released runtime needs no Go toolchain on the host.
+- From the repository root, run `go test ./...` and `go vet ./...`. CI builds Linux amd64 and arm64 with cgo disabled; the released runtime needs no Go toolchain on the host.
 
 ## Deliberate design choices — do not flag these in review
 
@@ -60,7 +60,7 @@ Get explicit maintainer approval for the version before dispatching **Release**.
 
 ## Quality checks
 
-- Use `go test -C vm ./internal/preflight` for the focused host-package preflight regression tests.
-- Run `vm/test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3, GnuPG, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables gnupg iproute2`. Both offline and isolated checks need the Go version in `vm/go.mod`. The isolated checks also require mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
-- `vm/test/run.sh --rig` starts host services and changes network state; run it only on a disposable Linux host, never a shared machine.
-- PR CI runs `VM checks` (`vm` runs `vm/test/run.sh --rig`; `incus` tests container and KVM guests) and `Build VM installer` (builds and installs on `linux/amd64` and `linux/arm64`). Preserve these checks when changing workflows.
+- Use `go test ./internal/preflight` for the focused host-package preflight regression tests.
+- Run `test/run.sh` for ShellCheck, offline regression tests and isolated CLI/driver checks. The full run needs ShellCheck, Python 3, GnuPG, HAProxy, `jq`, `nftables` and `iproute2` (the default host-egress case calls `ip -4 -o addr show`); install them with `sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables gnupg iproute2`. Both offline and isolated checks need the Go version in `go.mod`. The isolated checks also require mount/network namespace privileges through `sudo`. If non-root `sudo -n true` is unavailable, the runner skips the namespace suite and exits successfully; treat that as a partial check. See `vm/README.md` for setup details.
+- `test/run.sh --rig` starts host services and changes network state; run it only on a disposable Linux host, never a shared machine.
+- PR CI runs `VM checks` (`vm` runs `test/run.sh --rig`; `incus` tests container and KVM guests) and `Build VM installer` (builds and installs on `linux/amd64` and `linux/arm64`). Preserve these checks when changing workflows.

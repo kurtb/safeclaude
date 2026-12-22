@@ -19,10 +19,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: vm/go.mod
+          go-version-file: go.mod
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y shellcheck haproxy jq nftables dnsmasq-base bind9-dnsutils
-      - run: vm/test/run.sh --rig
+      - run: test/run.sh --rig
 
   incus:
     strategy:
@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: vm/go.mod
+          go-version-file: go.mod
           cache: false
       - name: Check hosted KVM
         if: matrix.guest == 'vm'
@@ -73,4 +73,4 @@ jobs:
           DEVVM_TEST_GUEST_TOOLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: |
           if [[ $GUEST == vm ]]; then set -- --test-clean; fi
-          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS vm/test/incus-integration.sh "$GUEST" "$@"
+          sudo --preserve-env=DEVVM_TEST_GUEST_TOOLS test/incus-integration.sh "$GUEST" "$@"

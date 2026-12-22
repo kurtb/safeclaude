@@ -12,9 +12,9 @@ export fixture="$work"
 tag=v9.0.0
 commit=$(git -C "$ci" rev-parse HEAD)
 mkdir "$work/bin" "$work/$tag"
-ln -s "$ci/../vm/test/release-curl.sh" "$work/bin/curl"
-ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/git"
-ln -s "$ci/../vm/test/release-provenance.sh" "$work/bin/gh"
+ln -s "$ci/../test/release-curl.sh" "$work/bin/curl"
+ln -s "$ci/../test/release-provenance.sh" "$work/bin/git"
+ln -s "$ci/../test/release-provenance.sh" "$work/bin/gh"
 echo "https://github.com/kurtb/safeclaude/releases/tag/$tag" > "$work/latest"
 cd "$work/$tag"
 "$ci/package-vm.sh" "$PWD"
@@ -23,7 +23,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   git clone -q --no-checkout "$ci/.." "$work/dirty"
   git -C "$work/dirty" checkout -q --detach "$commit"
   echo '# dirty' >> "$work/dirty/vm/install.sh"
-  echo 'invalid Go' >> "$work/dirty/vm/cmd/devvm/main.go"
+  echo 'invalid Go' >> "$work/dirty/cmd/devvm/main.go"
   touch "$work/dirty/vm/untracked"
   mkdir "$work/rebuild"
   "$work/dirty/ci/package-vm.sh" "$work/rebuild"
@@ -35,7 +35,9 @@ printf '%s\trefs/tags/%s\n' "$commit" "$tag" >refs
 { printf '%s\n' "$commit"; sha256sum devvm.tar.gz devvm-release-linux-{amd64,arm64}; } >release-provenance.json
 sha256sum -c devvm.tar.gz.sha256
 tar -xzf devvm.tar.gz
-test ! -e devvm/drivers
+for path in drivers go.mod cmd internal ci test; do
+  test ! -e "devvm/$path"
+done
 diff -u <(printf '%s\n' linux-amd64/devvm linux-arm64/devvm) <(find devvm/bin ! -type d -printf '%P\n' | LC_ALL=C sort)
 for arch in amd64 arm64; do
   cmp "devvm/bin/linux-$arch/devvm" "devvm-release-linux-$arch"
@@ -43,7 +45,7 @@ done
 arch=$(dpkg --print-architecture)
 bundle="$PWD/devvm/bin/linux-$arch"
 if [[ ${1-} == --check-cli-upgrade ]]; then
-  sudo /usr/bin/python3 -IB "$ci/../vm/test/install-host-test.py"
+  sudo /usr/bin/python3 -IB "$ci/../test/install-host-test.py"
   status=0
   ./devvm/install-host.sh --invalid 2>"$work/error" || status=$?
   [[ $status == 2 ]]
@@ -53,7 +55,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
   [[ $status == 1 ]]
   grep -Fq 'run as root: sudo ./devvm/install-host.sh' "$work/error"
   cp "$bundle/devvm" "$work/devvm-guest"
-  DEVVM_GUEST_BINARY="$work/devvm-guest" python3 -B "$ci/../vm/test/guest-personal-test.py"
+  DEVVM_GUEST_BINARY="$work/devvm-guest" python3 -B "$ci/../test/guest-personal-test.py"
 fi
 
 # The package origin check needs a URI with a site.
@@ -113,7 +115,7 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
       test ! -e "$installed/drivers/$name.sh"
     done
     bash "$ci/test-devvm-list.sh" /usr/local/bin/devvm
-    bash "$ci/../vm/test/origin-url-test.sh" /usr/local/bin/devvm
+    bash "$ci/../test/origin-url-test.sh" /usr/local/bin/devvm
     bash "$ci/test-devvm-cli.sh" /usr/local/bin/devvm "$installed/devvm-guest" "$installed/devvm.sh"
   }
   check_cli_binary "fresh release install"
