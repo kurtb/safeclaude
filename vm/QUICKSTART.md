@@ -26,18 +26,30 @@ cat /sys/module/kvm_intel/parameters/nested 2>/dev/null \
   || cat /sys/module/kvm_amd/parameters/nested  # want Y or 1
 #   If it's N: echo "options kvm_intel nested=1" | sudo tee /etc/modprobe.d/kvm.conf
 #   then: sudo modprobe -r kvm_intel && sudo modprobe kvm_intel   (AMD: kvm_amd)
+```
 
+## Phase 1 — install devvm on the host
+
+Choose the [release installer](../README.md#install) for normal use. To try your own changes, follow [Build from source](../README.md#build-from-source) instead, then continue with Incus setup below.
+
+```bash
 # Run as your normal user. The installer requests sudo.
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash
+devvm help
+```
 
-# On a new Incus host, create a storage pool and default profile.
+Bash downloads the prebuilt `devvm` for your CPU, checks its SHA-256 and requests sudo once. The root-owned copy is checked again before `devvm install` runs. The Go binary carries the host installation steps, network policy and service files. [How installation works](../README.md#how-installation-works)
+
+On a **new Incus host**, create a storage pool and default profile. On a configured host check `incus storage list` first and skip initialization.
+
+```bash
 sudo incus admin init --minimal
 # incus-admin grants host administrator privileges. Add your own trusted user.
 sudo usermod -aG incus-admin "$USER"
 # Log out and back in to activate the group.
 ```
 
-The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Starting with v1.6.0, use Bash, curl or GNU Wget, standard tools such as `sha256sum` and sudo. The script downloads one binary for your CPU and checks its pinned SHA-256 before requesting sudo. Root checks the staged copy again before running the Go installer. The pipe trusts GitHub and HTTPS for the script. For independent verification, follow [Verify a release](../README.md#verify-a-release) before running the downloaded script.
+The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Starting with v1.6.0, use Bash, curl or GNU Wget, standard tools such as `sha256sum` and sudo. The pipe trusts GitHub and HTTPS for the script. For independent verification, follow [Verify a release](../README.md#verify-a-release) before running the downloaded script.
 
 Repeat the one-liner to upgrade the host. A saved copy of the new script pins its original version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
@@ -69,7 +81,7 @@ The image stays private on the local Incus server at `safeclaude-base-ubuntu-24.
 
 If the host crashes during a build, look for a leftover `dvmbase-build-*` VM in `incus list`. After confirming no build is running, remove only that VM and its bridge: read the bridge with `incus config device get VM eth0 network`, check that `incus network get BRIDGE user.devvm.owner` shows that VM, then run `incus delete -f VM` and `incus network delete BRIDGE`.
 
-The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#verify-a-release) to refresh the policy on running VMs.
+The host checks guest source addresses against the incoming bridge's subnet and return route before processing DNS or redirecting web traffic. It blocks direct LAN access to the proxy listeners. DNS and the proxy both validate the base list and local additions before use. See the [host upgrade instructions](../README.md#upgrade-or-repair) to refresh the policy on running VMs.
 
 Without a prepared image (or with a disk smaller than 10 GiB), a fresh VM opens a bare root shell. If `/root/workspace` contains exactly one non-hidden directory, the shell starts there. Exit it and run guest setup from the host:
 
