@@ -7,23 +7,23 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 commit=$(git -C "$repo" rev-parse HEAD)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
-git -C "$repo" archive --prefix=devvm/ "$commit:vm" | tar -x -C "$stage"
+# Build from the committed module, even when the working tree is dirty.
+# Only the VM assets and the compiled binaries go into the release.
+git -C "$repo" archive "$commit" -- go.mod cmd internal vm | tar -x -C "$stage"
 (
-  cd "$stage/devvm"
-  rm -rf -- test drivers
-  rm -f -- host/install-egress.sh
-  touch .release-bundle
-  # The archive may contain test scripts but the runtime is self-contained.
-  if find . -path ./test -prune -o -name '*.py' -print | grep .; then
+  cd "$stage"
+  mv vm devvm
+  touch devvm/.release-bundle
+  if find devvm -name '*.py' -print | grep .; then
     echo "Python runtime dependency in release" >&2
     exit 1
   fi
   for arch in amd64 arm64; do
-    mkdir -p "bin/linux-$arch"
+    mkdir -p "devvm/bin/linux-$arch"
     GOTOOLCHAIN=local GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
       go build -trimpath -buildvcs=false -mod=readonly -ldflags="-s -w" \
-        -o "bin/linux-$arch/devvm" ./cmd/devvm
-    cp "bin/linux-$arch/devvm" "$dest/devvm-release-linux-$arch"
+        -o "devvm/bin/linux-$arch/devvm" ./cmd/devvm
+    cp "devvm/bin/linux-$arch/devvm" "$dest/devvm-release-linux-$arch"
   done
 )
 mtime=$(git -C "$repo" show -s --format=%ct "$commit")

@@ -13,7 +13,7 @@ if [[ ! -f "$bundle" ]]; then
     0:|1:--skip-packages) (( EUID == 0 )) || { echo "run as root: sudo $0" >&2; exit 1; } ;;
     *)
       echo "usage: $0 [--check | --skip-packages]" >&2
-      echo "Checkout installs and --check require Go on PATH (see vm/go.mod)." >&2
+      echo "Checkout installs and --check require Go on PATH (see go.mod)." >&2
       exit 2 ;;
   esac
 fi
@@ -28,9 +28,9 @@ if [[ -n "$bundle" ]]; then
 fi
 
 command -v go >/dev/null ||
-  { echo "Checkout installs require the Go version in vm/go.mod on PATH; verified release installs do not need Go." >&2; exit 1; }
+  { echo "Checkout installs require the Go version in go.mod on PATH; verified release installs do not need Go." >&2; exit 1; }
 bin=$(mktemp -d)
 trap 'rm -rf -- "$bin"' EXIT
 GOTOOLCHAIN=local GOWORK=off GOFLAGS='' CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-  go build -C "$src" -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/devvm
+  go build -C "$src/.." -trimpath -buildvcs=false -mod=readonly -o "$bin/" ./cmd/devvm
 "$bin/devvm" __install-host "$src" "$0" "$@"

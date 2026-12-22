@@ -30,10 +30,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: vm/go.mod
+          go-version-file: go.mod
           cache: false
       - name: Build release scan gate
-        run: GOTOOLCHAIN=local GOWORK=off go build -C vm -mod=readonly -o "$RUNNER_TEMP/release-scan" ./test/release-scan
+        run: GOTOOLCHAIN=local GOWORK=off go build -mod=readonly -o "$RUNNER_TEMP/release-scan" ./test/release-scan
       - name: Scan the release commit with Devin Security
         env:
           DEVIN_ORG_ID: ${{ vars.DEVIN_ORG_ID || secrets.DEVIN_ORG_ID }}
@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: vm/go.mod
+          go-version-file: go.mod
           cache: false
 
       - name: Build the VM release
@@ -69,7 +69,7 @@ jobs:
           if [[ -z $OVERRIDE ]]; then
             latest=$(git for-each-ref --sort=-version:refname --count=1 --format='%(refname:short)' 'refs/tags/v*.*.*')
           fi
-          next=$(go run -C vm ./test/release-version "$latest" "$BUMP" "$OVERRIDE")
+          next=$(go run ./test/release-version "$latest" "$BUMP" "$OVERRIDE")
           if git show-ref --verify --quiet "refs/tags/$next"; then
             echo "Tag already exists: $next"; exit 1
           fi

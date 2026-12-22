@@ -27,16 +27,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: vm/go.mod
+          go-version-file: go.mod
           cache: false
       - name: Check Go CLI
-        working-directory: vm
         run: |
           test -z "$(gofmt -l cmd internal)"
           go test ./...
           go vet ./...
       - name: Require 100% offline runtime coverage
-        working-directory: vm
         env:
           CGO_ENABLED: '0'
           GOPROXY: 'off'
