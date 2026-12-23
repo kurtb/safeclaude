@@ -140,7 +140,7 @@ flowchart LR
   proxy ==>|resolves the name itself| web
 ```
 
-`devvm`, `devvm-guest` and `devvm-host-network` are copies of the same executable. [cmd/devvm](cmd/devvm/main.go) chooses the behavior from the file name. The name grants no authority: each privileged operation checks that it is running as root.
+`devvm`, `devvm-guest` and `devvm-host-network` are copies of the same executable. [cmd/devvm](cmd/devvm/main.go) chooses the behavior from the file name; `dispatch` in that file lists every accepted name, including the release verifier and older script names. The name grants no authority: each privileged operation checks that it is running as root.
 
 Running `devvm` in a project directory does the following:
 
@@ -151,7 +151,7 @@ Running `devvm` in a project directory does the following:
 5. **Apply egress policy.** Run the root helper through sudo to load the firewall, then the proxy.
 6. **Start and enter.** Boot the VM if needed, clone a public HTTPS origin inside it once the `dev` user exists, and open a shell.
 
-Steps 2 to 5 are `prepare` in [network.go](internal/lifecycle/network.go). They finish before a new VM first boots.
+`prepare` in [network.go](internal/lifecycle/network.go) covers steps 2 to 5. It also maintains the older shared bridge and checks the host DNS service. All of this finishes before a new VM first boots.
 
 ### Go packages
 
