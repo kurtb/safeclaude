@@ -72,6 +72,24 @@ expect_raw "no Host header"                                    400 $'GET / HTTP/
 # HTTP/2 without TLS. Exactly 403: the proxy itself refused the name. (If
 # curl had no HTTP/2 support the option would fail and this would read 000.)
 expect "cleartext HTTP/2 with a non-allowlisted name"          403 --http2-prior-knowledge -H 'Host: example.com' http://allowed.test/
+if g python3 - <<'PY'
+import socket
+import struct
+
+with socket.create_connection(("allowed.test", 80), timeout=5) as conn:
+    # HTTP/2 connection preface followed by an empty SETTINGS frame.
+    conn.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + bytes.fromhex("000000 04 00 00000000"))
+    with conn.makefile("rb") as stream:
+        header = stream.read(9)
+        if len(header) != 9 or header[3] != 4:
+            raise SystemExit("missing HTTP/2 SETTINGS frame")
+        payload = stream.read(int.from_bytes(header[:3], "big"))
+        settings = dict(struct.iter_unpack("!HI", payload))
+        if settings.get(3) != 1:
+            raise SystemExit(f"unexpected SETTINGS_MAX_CONCURRENT_STREAMS: {settings.get(3)}")
+PY
+then ok "cleartext HTTP/2 advertises one stream per connection"
+else bad "cleartext HTTP/2 stream limit" "expected one stream"; fi
 expect "using the HTTP port as a CONNECT proxy"                blocked -p -x http://allowed.test:80 https://example.com/
 
 echo "An allowlisted name cannot be used to reach private addresses (SSRF)"

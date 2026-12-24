@@ -4,7 +4,9 @@ SafeClaude runs coding agents in an Ubuntu VM on a Linux host with KVM. [macOS a
 
 ## Install
 
-On Ubuntu 24.04/26.04 or Debian 13 (amd64 or arm64), run this as your **normal user**.
+On Ubuntu 22.04/24.04/26.04 or Debian 13 (amd64 or arm64), run this as your **normal user**.
+
+Ubuntu 22.04 support starts with v1.7.0 and requires the updated HAProxy package from Ubuntu’s Jammy security or updates archive.
 
 ```bash
 curl -fsSL https://github.com/kurtb/safeclaude/releases/latest/download/install.sh | bash

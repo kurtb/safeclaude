@@ -58,7 +58,9 @@ fi
 # The package origin check needs a URI with a site.
 mirror=http://azure.archive.ubuntu.com/ubuntu/
 if [[ $arch == arm64 ]]; then mirror=http://ports.ubuntu.com/ubuntu-ports/; fi
-sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" /etc/apt/sources.list.d/ubuntu.sources
+sources=/etc/apt/sources.list.d/ubuntu.sources
+if [[ ! -f $sources ]]; then sources=/etc/apt/sources.list; fi
+sudo sed -i "s|mirror+file:/etc/apt/apt-mirrors.txt|$mirror|g" "$sources"
 # The runner grants write access to local tool dirs. The installer requires
 # root-owned parent paths for its privileged runtime.
 sudo chown root:root /usr/local /usr/local/lib /usr/local/bin

@@ -19,9 +19,9 @@ command -v haproxy >/dev/null \
 # The proxy config uses do-resolve and address matching on variables.
 hv="$(haproxy -v | sed -n '1s/^HAProxy version \([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
 read -r hmaj hmin <<<"${hv:-0 0}"
-# 2.8 (Ubuntu 24.04) is the oldest version this has been tested on.
-{ [ "$hmaj" -gt 2 ] || { [ "$hmaj" -eq 2 ] && [ "$hmin" -ge 8 ]; }; } \
-  || { echo "haproxy 2.8 or newer is required (found: $(haproxy -v | head -1))" >&2; exit 1; }
+# Exercise the distro packages on Jammy (2.4) and Noble (2.8).
+(( hmaj > 2 || (hmaj == 2 && (hmin == 4 || hmin >= 8)) )) \
+  || { echo "expected haproxy 2.4 or 2.8+ (found: $(haproxy -v | head -1))" >&2; exit 1; }
 
 install -d -o root -g root -m 0755 "$DEST"
 candidate=

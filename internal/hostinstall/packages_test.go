@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kurtb/safeclaude/internal/preflight"
 )
 
 func TestInstallPackages(t *testing.T) {
@@ -33,7 +35,11 @@ func TestInstallPackages(t *testing.T) {
 			key: "pub:::::::::\nfpr:::::::::OTHER:\n", wantError: "unexpected Zabbly signing key", wantUpdates: 1,
 		},
 		{
-			name: "unsupported release writes nothing", distro: "ID=ubuntu\nVERSION_CODENAME=jammy\n",
+			name: "Jammy uses the signed stable channel", distro: "ID=ubuntu\nVERSION_CODENAME=jammy\n",
+			key: "pub:::::::::\nfpr:::::::::" + zabblyKey + ":\n", wantUpdates: 2,
+		},
+		{
+			name: "unsupported release writes nothing", distro: "ID=ubuntu\nVERSION_CODENAME=focal\n",
 			wantError: "automatic package setup supports",
 		},
 		{
@@ -136,6 +142,10 @@ func TestInstallPackages(t *testing.T) {
 			}
 			source, err := os.ReadFile(sourcePath)
 			if tt.wantUpdates == 2 {
+				_, codename := preflight.Distro([]byte(tt.distro))
+				if !strings.Contains(string(source), "Suites: "+codename+"\n") {
+					t.Errorf("wrong suite for %s: %s", codename, source)
+				}
 				if err != nil || !strings.Contains(string(source), "Signed-By: /etc/apt/keyrings/zabbly-incus-stable.asc\n") {
 					t.Errorf("source does not use the scoped key: %s, %v", source, err)
 				}

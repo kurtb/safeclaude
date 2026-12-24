@@ -172,11 +172,12 @@ func (i *installer) checkHAProxy() error {
 	if match := haproxyVersion.FindStringSubmatch(first); match != nil {
 		major, majorErr := strconv.Atoi(match[1])
 		minor, minorErr := strconv.Atoi(match[2])
-		if majorErr == nil && minorErr == nil && (major > 2 || (major == 2 && minor >= 8)) {
+		// Preflight has already verified the package, patch level and binary.
+		if majorErr == nil && minorErr == nil && (major > 2 || (major == 2 && (minor >= 8 || minor == 4))) {
 			return nil
 		}
 	}
-	return fmt.Errorf("haproxy 2.8 or newer is required (found: %s)", first)
+	return fmt.Errorf("haproxy 2.8 or newer or Ubuntu 22.04's updated 2.4 package is required (found: %s)", first)
 }
 
 func (i *installer) installServices() error {

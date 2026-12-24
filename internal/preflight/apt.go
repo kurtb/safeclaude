@@ -154,6 +154,17 @@ func (m *metadata) check(ctx context.Context, req requirement, pkg installed, ca
 			return "", errors.New("broken package dependencies")
 		}
 	}
+	// Only Ubuntu's Jammy updates and security pockets supply a supported
+	// 2.4 build. All indexes still have to pass provenance verification below.
+	if m.jammy && req.name == "haproxy" && strings.HasPrefix(upstream(version), "2.4.") {
+		req.minimum = "2.4.30"
+		for _, file := range m.versions[req.name][version] {
+			index := m.targets[file]
+			if index.publisher != "Ubuntu" || (index.archive != "jammy-updates" && index.archive != "jammy-security") {
+				return "", fmt.Errorf("haproxy %s requires Ubuntu 22.04 security or updates packages", version)
+			}
+		}
+	}
 	if req.minimum != "" {
 		old, err := m.older(ctx, upstream(version), req.minimum)
 		if err != nil {

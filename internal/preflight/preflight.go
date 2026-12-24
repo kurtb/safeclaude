@@ -16,7 +16,29 @@ import (
 	"time"
 )
 
+// Distro reads the distribution ID and suite from os-release.
+func Distro(release []byte) (id, codename string) {
+	for line := range strings.SplitSeq(string(release), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
+			value = value[1 : len(value)-1]
+		}
+		switch key {
+		case "ID":
+			id = value
+		case "VERSION_CODENAME":
+			codename = value
+		}
+	}
+	return id, codename
+}
+
 type checker struct {
+	jammy     bool
 	output    func(context.Context, string, ...string) (string, error)
 	keyrings  string
 	zabblyKey string
@@ -109,7 +131,12 @@ type requirement struct{ name, binary, minimum string }
 // Run reports every package check on stdout. Failures reading the databases
 // themselves go to stderr. In candidates mode the tools need not be installed.
 func Run(ctx context.Context, candidates bool, stdout, stderr io.Writer) error {
-	return host().run(ctx, candidates, stdout, stderr)
+	c := host()
+	// If the host cannot be identified, keep the regular HAProxy minimum.
+	release, err := os.ReadFile("/etc/os-release")
+	id, codename := Distro(release)
+	c.jammy = err == nil && id == "ubuntu" && codename == "jammy"
+	return c.run(ctx, candidates, stdout, stderr)
 }
 
 func (c checker) run(ctx context.Context, candidates bool, stdout, stderr io.Writer) error {
