@@ -183,16 +183,17 @@ func TestAllowList(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		local *string
-		want  string // lines between the heading and the base list
+		want  string // local additions
 	}{
 		{name: "no file", want: "  (none)\n"},
 		{name: "empty file", local: ptr(""), want: "  (none)\n"},
-		{name: "entries", local: ptr("one.example\n# a note\ncidr:two.example\n"), want: "  one.example\n  # a note\n  cidr:two.example\n"},
+		{name: "comments only", local: ptr("  # note\n\n"), want: "  (none)\n"},
+		{name: "entries", local: ptr("one.example\n# a note\n  cidr:Two.Example\r\n"), want: "  one.example\n  two.example\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newAllowRig(t, tt.local)
 			status, stdout, stderr := r.allow(t)
-			want := "extra egress allowlist (" + r.local + "):\n" + tt.want + "base list: " + r.base + "\n"
+			want := "Base domains (" + r.base + "):\n  base.example\n\nLocal additions (" + r.local + "):\n" + tt.want
 			if status != 0 || stdout != want || stderr != "" {
 				t.Errorf("allow() = (%d, %q, %q), want (0, %q, %q)", status, stdout, stderr, want, "")
 			}
@@ -207,15 +208,33 @@ func TestAllowList(t *testing.T) {
 	t.Run("default install directory", func(t *testing.T) {
 		r := newAllowRig(t, nil)
 		t.Setenv("DEVVM_INSTALL_DIR", "")
-		_, stdout, _ := r.allow(t)
-		if want := "base list: /usr/local/lib/devvm/allowlist.conf\n"; !strings.HasSuffix(stdout, want) {
-			t.Errorf("allow() printed %q, want it to end with %q", stdout, want)
+		_, stdout, stderr := r.allow(t)
+		if !strings.Contains(stdout+stderr, "/usr/local/lib/devvm/allowlist.conf") {
+			t.Errorf("missing default install path in %q, %q", stdout, stderr)
+		}
+	})
+	t.Run("missing base", func(t *testing.T) {
+		r := newAllowRig(t, nil)
+		if err := os.Remove(r.base); err != nil {
+			t.Fatal(err)
+		}
+		status, stdout, stderr := r.allow(t)
+		if status != 2 || stdout != "" || !strings.Contains(stderr, r.base) {
+			t.Errorf("allow() = (%d, %q, %q), want missing base diagnostic", status, stdout, stderr)
+		}
+	})
+	t.Run("invalid entry", func(t *testing.T) {
+		r := newAllowRig(t, ptr("# comment\n*.example\n"))
+		status, stdout, stderr := r.allow(t)
+		if status != 2 || stdout != "" || !strings.Contains(stderr, r.local+":2:") {
+			t.Errorf("allow() = (%d, %q, %q), want invalid host diagnostic", status, stdout, stderr)
 		}
 	})
 	t.Run("last entry without a newline", func(t *testing.T) {
 		r := newAllowRig(t, ptr("one.example\ntwo.example"))
+		writeFile(t, r.base, "# default\nbase.example\n\nsecond.example", 0o644)
 		_, stdout, _ := r.allow(t)
-		want := "extra egress allowlist (" + r.local + "):\n  one.example\n  two.example\nbase list: " + r.base + "\n"
+		want := "Base domains (" + r.base + "):\n  base.example\n  second.example\n\nLocal additions (" + r.local + "):\n  one.example\n  two.example\n"
 		if stdout != want {
 			t.Errorf("allow listing = %q, want %q", stdout, want)
 		}

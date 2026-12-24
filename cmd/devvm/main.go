@@ -46,7 +46,7 @@ With no command, create or start the project's VM and enter a shell.
   cp push HOST_FILE /GUEST_FILE   Copy a single file into the guest
   cp pull /GUEST_FILE HOST_FILE   Copy a single file to a new host path
   help               Show this help
-  allow [HOST ...]   List or add machine-wide allowlist extras
+  allow [HOST ...]   List base and local domains or add hosts machine-wide
   allow --rm HOST ...  Remove extras
   allow --refresh    Reapply host egress rules
 

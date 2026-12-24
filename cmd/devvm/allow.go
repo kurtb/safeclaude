@@ -51,22 +51,51 @@ func containsHost(lines, host string) bool {
 	return false
 }
 
-func printAllowlist(file, base string) int {
-	fmt.Printf("extra egress allowlist (%s):\n", file)
-	if info, err := os.Stat(file); err != nil || info.Size() == 0 {
-		fmt.Println("  (none)")
-	} else {
-		lines, err := os.ReadFile(file)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
-			return 2
-		}
-		for line := range strings.Lines(string(lines)) {
-			fmt.Println("  " + strings.TrimSuffix(line, "\n"))
-		}
+func printAllowlist(local, base string) int {
+	installed, err := listDomains(base)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
+		return 2
 	}
-	fmt.Printf("base list: %s\n", base)
+	extras, err := listDomains(local)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "devvm allow: %v\n", err)
+		return 2
+	}
+	fmt.Printf("Base domains (%s):\n", base)
+	printDomains(installed)
+	fmt.Printf("\nLocal additions (%s):\n", local)
+	printDomains(extras)
 	return 0
+}
+
+func listDomains(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var domains []string
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.Trim(line, asciiSpace)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		host := allowlistEntry(line)
+		if len(host) > 253 || !hostnet.ValidHostLabels(host) {
+			return nil, fmt.Errorf("%s:%d: not a plain host name in the allowlist", path, i+1)
+		}
+		domains = append(domains, host)
+	}
+	return domains, nil
+}
+
+func printDomains(domains []string) {
+	if len(domains) == 0 {
+		fmt.Println("  (none)")
+	}
+	for _, host := range domains {
+		fmt.Println("  " + host)
+	}
 }
 
 func updateAllowlist(file, host string, remove bool) int {

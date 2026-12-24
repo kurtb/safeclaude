@@ -180,6 +180,7 @@ for bad in '192.0.2.1' 'bad.test # comment' 'bad;host.test' 'host.test:443'; do
 done
 base=/usr/local/lib/devvm/allowlist.conf
 echo installed-only.test >> "$base"
+"$cli" allow | grep -Fx '  installed-only.test'
 "$cli" allow installed-only.test | grep -F 'already allowed: installed-only.test'
 "$cli" allow --rm installed-only.test 2>&1 | grep -F 'is on the base list'
 if grep -Fx installed-only.test "$extra"; then exit 1; fi

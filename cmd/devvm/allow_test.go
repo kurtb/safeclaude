@@ -61,7 +61,9 @@ func TestPrintAllowlistUnreadable(t *testing.T) {
 	if err := os.WriteFile(file, []byte("extra.example\n"), 0000); err != nil {
 		t.Fatal(err)
 	}
-	if status := printAllowlist(file, "/unused/allowlist.conf"); status != 2 {
+	base := filepath.Join(t.TempDir(), "allowlist.conf")
+	writeFile(t, base, "base.example\n", 0o644)
+	if status := printAllowlist(file, base); status != 2 {
 		t.Errorf("printAllowlist on unreadable file = %d, want 2", status)
 	}
 }

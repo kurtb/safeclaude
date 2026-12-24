@@ -251,7 +251,7 @@ allowlist. Add it **on the host** (not in the VM):
 
 ```bash
 devvm allow nodejs.org static.rust-lang.org   # add + apply live, no VM restart
-devvm allow                                   # list your extras
+devvm allow                                   # list base domains and local additions
 devvm allow --rm nodejs.org                   # take one back out
 devvm allow --refresh                         # re-apply, change nothing
 ```
