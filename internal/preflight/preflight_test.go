@@ -251,6 +251,11 @@ func TestJammyHAProxy(t *testing.T) {
 				_, err := m.check(t.Context(), req, installed{tc.version, "installed ok"}, candidates)
 				wantError(t, err, tc.want)
 			}
+			if tc.want == "" {
+				delete(m.versions[req.name], tc.version)
+				_, err := m.check(t.Context(), req, installed{tc.version, "installed ok"}, false)
+				wantError(t, err, "no enabled APT index")
+			}
 		})
 	}
 }

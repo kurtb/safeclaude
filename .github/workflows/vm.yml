@@ -49,10 +49,12 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Install and reinstall with Jammy's HAProxy
+        shell: bash
         run: |
           ci/install-on-runner.sh
           haproxy -v | grep '^HAProxy version 2\.4\.'
-          sudo /usr/local/bin/devvm install
+          sudo /usr/local/bin/devvm install | tee "$RUNNER_TEMP/reinstall.log"
+          grep -E '^OK +haproxy: 2\.4\..*Ubuntu/jammy-(security|updates)\)' "$RUNNER_TEMP/reinstall.log"
       - name: Launch a KVM guest and check egress
         if: runner.arch == 'X64'
         run: |
