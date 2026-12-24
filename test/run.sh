@@ -43,11 +43,14 @@ sudo unshare --mount --net --propagation private bash -eu -o pipefail -s "$root"
 root=$1 cli=$2
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-cp -L /etc/{passwd,group,resolv.conf} "$scratch"
+cp -L /etc/{passwd,group} "$scratch"
 awk_bin=$(readlink -f "$(command -v awk)")
 nft_bin=$(command -v nft)
 for path in /usr/local/lib /etc /run; do mount -t tmpfs tmpfs "$path"; done
-cp "$scratch"/{passwd,group,resolv.conf} /etc
+cp "$scratch"/{passwd,group} /etc
+# HAProxy 2.4 connects a UDP socket even during config validation.
+ip link set lo up
+echo 'nameserver 127.0.0.1' > /etc/resolv.conf
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
 network=/usr/local/lib/devvm/devvm-host-network
 install -m 0755 "$cli" "$network"

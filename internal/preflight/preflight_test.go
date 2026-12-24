@@ -226,6 +226,35 @@ func TestDNSMasq(t *testing.T) {
 	}
 }
 
+func TestJammyHAProxy(t *testing.T) {
+	for _, tc := range []struct {
+		name, suite, version, want string
+		jammy                      bool
+	}{
+		{"updates", "jammy-updates", "2.4.30-0ubuntu0.22.04.4", "", true},
+		{"security", "jammy-security", "2.4.31-1", "", true},
+		{"old patch", "jammy-security", "2.4.29-1", "need >= 2.4.30", true},
+		{"unsupported branch", "jammy-updates", "2.7.1", "need >= 2.8", true},
+		{"different source", "focal-updates", "2.4.30-1", "requires Ubuntu 22.04", true},
+		{"different host", "jammy-updates", "2.4.30-1", "need >= 2.8", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.jammy = tc.jammy
+			f.targets = strings.ReplaceAll(f.targets, "noble", tc.suite)
+			req := requirement{"haproxy", "haproxy", "2.8"}
+			m, err := f.metadata(t.Context(), []requirement{req}, false)
+			wantError(t, err, "")
+			m.versions[req.name] = map[string][]string{tc.version: m.versions[req.name][m.candidates[req.name]]}
+			m.candidates[req.name] = tc.version
+			for _, candidates := range []bool{true, false} {
+				_, err := m.check(t.Context(), req, installed{tc.version, "installed ok"}, candidates)
+				wantError(t, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestInstalledVersions(t *testing.T) {
 	f := newFixture(t)
 	req := requirement{"incus", "", "7.5.1"}

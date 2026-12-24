@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kurtb/safeclaude/internal/preflight"
 )
 
 const (
@@ -25,9 +27,9 @@ func (i *installer) installPackages() error {
 	if err != nil {
 		return err
 	}
-	id, codename := distro(release)
+	id, codename := preflight.Distro(release)
 	if !supportedDistro(id, codename, arch) {
-		return errors.New("automatic package setup supports Ubuntu 24.04/26.04 and Debian 13 on amd64/arm64; for a manually provisioned host use --skip-packages")
+		return errors.New("automatic package setup supports Ubuntu 22.04/24.04/26.04 and Debian 13 on amd64/arm64; for a manually provisioned host use --skip-packages")
 	}
 
 	if err := i.aptUpdate(); err != nil {
@@ -59,31 +61,11 @@ func (i *installer) installPackages() error {
 	return i.aptInstall(packages...)
 }
 
-func distro(release []byte) (id, codename string) {
-	for line := range strings.SplitSeq(string(release), "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
-			value = value[1 : len(value)-1]
-		}
-		switch key {
-		case "ID":
-			id = value
-		case "VERSION_CODENAME":
-			codename = value
-		}
-	}
-	return id, codename
-}
-
 func supportedDistro(id, codename, arch string) bool {
 	if arch != "amd64" && arch != "arm64" {
 		return false
 	}
-	return (id == "ubuntu" && (codename == "noble" || codename == "resolute")) ||
+	return (id == "ubuntu" && (codename == "jammy" || codename == "noble" || codename == "resolute")) ||
 		(id == "debian" && codename == "trixie")
 }
 
