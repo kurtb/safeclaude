@@ -264,6 +264,8 @@ settings, the proxy is still using the old resolver: on the host, run
 
 ## Edit from the host
 
+To reach a web app from your browser, [forward a guest port on demand](../README.md#forward-a-guest-port-on-demand). The guide also covers connecting through a remote SSH host and Multipass.
+
 Run `devvm ssh-config` in the project directory after guest setup. It prints an OpenSSH host entry with a dedicated identity and a pinned guest host key. Save it in a per-project SSH config fragment and include that file from `~/.ssh/config` before any `Host *` defaults. Connect with VS Code Remote-SSH using the printed host name. Set `remote.SSH.localServerDownload` to `always` for host-side VS Code Server downloads. SSH runs over the local Incus socket. The guest needs no network SSH listener.
 
 ### VS Code settings for devvm hosts
