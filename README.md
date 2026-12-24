@@ -56,6 +56,49 @@ If downloads reset under load, see [proxy connection limits](vm/QUICKSTART.md#pr
 
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
 
+## Forward a guest port on demand
+
+Open a tunnel any time after guest setup. Each listener binds to loopback, so other machines cannot connect to it directly. Other users on the same machine can reach it. Forward only services you trust.
+
+**Inside the project VM**, start your app on `127.0.0.1:3000` and check it with `curl http://127.0.0.1:3000`. Leave the app running.
+
+**On the Incus host** (inside Multipass if you use it), open a second terminal in the project directory. Save the SSH configuration once per project, replacing `myproject` with a unique label. Use the same `--name` as at launch if you supplied one.
+
+```sh
+mkdir -p -m 700 ~/.ssh
+devvm ssh-config > ~/.ssh/myproject.conf && head -1 ~/.ssh/myproject.conf
+```
+
+Replace `VM_NAME` with the name after `Host` on the printed line. Run this whenever you want to forward the port.
+
+```sh
+ssh -F ~/.ssh/myproject.conf -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:3000:127.0.0.1:3000 VM_NAME
+```
+
+If you normally run `sudo devvm`, use these commands for both steps so the SSH config and keys belong to root.
+
+```sh
+sudo -H sh -c 'devvm ssh-config > /root/myproject.conf && head -1 /root/myproject.conf'
+sudo -H ssh -F /root/myproject.conf -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:3000:127.0.0.1:3000 VM_NAME
+```
+
+Keep the tunnel running and open <http://127.0.0.1:3000> on the Incus host. SSH reaches the guest through the Incus socket. The guest needs no network SSH listener or firewall change. Regenerate the config after upgrading devvm.
+
+### From a Mac through a remote Ubuntu host and Multipass
+
+Keep the first tunnel running inside Multipass. On the outer Ubuntu host, run `multipass list` to find the instance's IPv4 address. Your Mac needs SSH access to both Ubuntu and the Multipass instance. If you've only used `multipass shell`, authorize your Mac's public key for the instance's `ubuntu` account first.
+
+On your Mac, substitute your usual Ubuntu SSH destination and the instance address.
+
+```sh
+ssh -J user@REMOTE_UBUNTU -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:3000:127.0.0.1:3000 ubuntu@MULTIPASS_IP
+```
+
+Open <http://127.0.0.1:3000> on the Mac. To use a different Mac port, change only the first `3000` in the Mac command. Press Ctrl-C in each tunnel terminal to close it. You can add another port later by opening another tunnel at each hop while the VM runs.
+
 ## Upgrade or repair
 
 Repeat the one-liner to upgrade the host. A saved v1.6.0 or newer script reinstalls its original version. The release lock rejects a downgrade after a newer successful install during the same boot. Your Incus storage, VMs and guest clones persist.
