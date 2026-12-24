@@ -362,7 +362,7 @@ inside the VM is `Could not resolve host` (allowlist-only DNS). On the **host**:
 
 ```bash
 devvm allow crates.io static.crates.io   # add + apply live
-devvm allow                              # list your extras
+devvm allow                              # list base domains and local additions
 devvm allow --rm crates.io               # remove
 devvm allow --refresh                    # re-apply the list, change nothing
 ```

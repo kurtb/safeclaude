@@ -225,7 +225,7 @@ func TestRunRejectsRelativeCommands(t *testing.T) {
 	}
 }
 
-func TestRunAllowListsExtras(t *testing.T) {
+func TestRunAllowListsBaseAndExtras(t *testing.T) {
 	r := newAllowRig(t, ptr("extra.example\n"))
 	dir := t.TempDir()
 	for _, goos := range []string{"linux", "darwin"} {
@@ -233,7 +233,7 @@ func TestRunAllowListsExtras(t *testing.T) {
 		status, stdout, stderr := capture(t, func() int {
 			return run(dir, []string{"allow"}, goos, filepath.Join(dir, "version"))
 		})
-		want := "extra egress allowlist (" + r.local + "):\n  extra.example\nbase list: " + r.base + "\n"
+		want := "Base domains (" + r.base + "):\n  base.example\n\nLocal additions (" + r.local + "):\n  extra.example\n"
 		if status != 0 || stdout != want || stderr != "" {
 			t.Errorf("run(allow) on %s = (%d, %q, %q), want (0, %q, %q)", goos, status, stdout, stderr, want, "")
 		}
