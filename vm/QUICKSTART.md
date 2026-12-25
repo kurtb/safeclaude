@@ -109,6 +109,10 @@ If Incus's guest agent times out during a cold boot, check `incus list` and retr
 
 ### Resize a project VM
 
+Upgrade the host with the installer in Phase 1 before using sizing flags. It creates
+the sizing lock for root and the `incus-admin` group. If the lock is missing,
+rerun the installer. Use the same Incus account as for `devvm up`.
+
 For a new VM, choose resources at first launch with `devvm up --cpus 6 --memory 12GiB --disk 80GiB`. Use plain `devvm up` on later launches.
 
 For an existing VM, save your work and exit the guest. On the Incus host, in the same project directory, run `devvm stop`. If you used `--name PROJECT` at creation, add it to every command. Keep using `sudo` if you use it for Incus access.

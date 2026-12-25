@@ -119,6 +119,12 @@ if [[ ${1-} == --check-cli-upgrade ]]; then
     echo "Checking the Go runtime after $1"
     test "$EUID" -ne 0
     test "$(readlink -f /usr/local/bin/devvm)" = "$installed/devvm"
+    test "$(stat -c '%u:%G:%a' "$installed/sizing.lock")" = 0:incus-admin:750
+    sudo runuser -u nobody -g incus-admin -- flock -n "$installed/sizing.lock" true
+    if sudo runuser -u nobody -- flock -n "$installed/sizing.lock" true; then
+      echo "An unrelated user could block VM starts" >&2
+      exit 1
+    fi
     for name in devvm devvm-host-network devvm-guest; do
       test "$(stat -c '%u:%g:%a' "$installed/$name")" = 0:0:755
       cmp "$bundle/devvm" "$installed/$name"

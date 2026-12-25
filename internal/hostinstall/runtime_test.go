@@ -91,7 +91,7 @@ func TestProxyVersionBeforeInstall(t *testing.T) {
 
 func TestFailedRuntimeStepKeepsLauncher(t *testing.T) {
 	for _, step := range []string{
-		"install -d", "install devvm", "install host-firewall.sh", "install allowlist.conf",
+		"install -d", "install sizing.lock", "install devvm", "install host-firewall.sh", "install allowlist.conf",
 		"install devvm-proxy.service", "systemctl daemon-reload", "install devvm-firewall.service",
 		"install devvm.conf", "systemctl daemon-reload after firewall", "systemctl enable --now devvm-firewall.service",
 	} {
@@ -102,6 +102,8 @@ func TestFailedRuntimeStepKeepsLauncher(t *testing.T) {
 			f.run = func(out io.Writer, env []string, name string, args ...string) error {
 				call := name + " " + strings.Join(args, " ")
 				switch {
+				case name == "install" && args[8] == f.path(runtimeDir+"/sizing.lock"):
+					call = "install sizing.lock"
 				case name == "install" && args[0] == "-d":
 					call = "install -d"
 				case name == "install":

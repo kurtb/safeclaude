@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -15,13 +16,13 @@ import (
 	"github.com/kurtb/safeclaude/internal/inventory"
 )
 
-// The installed runtime directory is shared by operators. Serialize resizes
+// The installer restricts sizing.lock to Incus operators. Serialize resizes
 // from inspection through update so two disk increases cannot race into a
 // shrink. Starts may run together, but must not cross a stopped-state check.
 func (d driver) sizingLock(mode int) (*os.File, error) {
-	dir, err := os.Open(d.vmDir)
+	dir, err := os.Open(filepath.Join(d.host.Dir, "sizing.lock"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("check Incus administrator access and reinstall devvm if the sizing lock is missing: %w", err)
 	}
 	if err := syscall.Flock(int(dir.Fd()), mode|syscall.LOCK_NB); err != nil {
 		dir.Close()

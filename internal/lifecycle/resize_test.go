@@ -74,16 +74,17 @@ func TestResize(t *testing.T) {
 		{"--disk 40GiB", ""},
 	} {
 		t.Run(tt.args, func(t *testing.T) {
-			_, log := stubIncus(t, `case "$1 $2" in
+			d, _, log, _ := testHostWithIncus(t, `case "$1 $2" in
   "remote get-default") echo local ;;
   "project get-current") echo a+b ;;
   "query local:"*) echo '`+stoppedVM+`' ;;
   "query --wait") cat >> "$INCUS_TEST_LOG" ;;
   *) exit 9 ;;
-esac`)
+esac
+exit 0`)
 			var out bytes.Buffer
-			args := append([]string{"resize", testVM, "", t.TempDir()}, strings.Fields(tt.args)...)
-			err := Run(t.Context(), args, nil, &out, io.Discard)
+			d.stdout = &out
+			err := runOnHost(t, d, "resize", strings.Fields(tt.args)...)
 			want := "remote get-default\nproject get-current local:\nquery " + path + "\n"
 			if tt.patch != "" {
 				want += "query --wait -X PATCH --data-file - " + path + "\n" + tt.patch
@@ -119,9 +120,8 @@ case "$1 $2" in
   "query local:"*) echo '` + stoppedVM + `' ;;
   "query --wait") cat >/dev/null; exit 7 ;;
 esac`
-			_, log := stubIncus(t, strings.Replace(script, tt.replace, tt.with, 1))
-			args := []string{"resize", testVM, "", t.TempDir(), "--cpus", "3", "--disk", "43GB"}
-			err := Run(t.Context(), args, nil, io.Discard, io.Discard)
+			d, _, log, _ := testHostWithIncus(t, strings.Replace(script, tt.replace, tt.with, 1)+"\nexit 0")
+			err := runOnHost(t, d, "resize", "--cpus", "3", "--disk", "43GB")
 			if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(log(), "PATCH") != (tt.fail == "patch") {
 				t.Fatalf("resize: %v, calls %s", err, log())
 			}
@@ -139,7 +139,7 @@ func TestSizingLock(t *testing.T) {
 	if err := bad.applySize(t.Context(), "", resizeTarget{}); err == nil || !strings.Contains(err.Error(), "invalid project") {
 		t.Fatalf("bad project: %v", err)
 	}
-	bad.vmDir = filepath.Join(d.vmDir, "missing")
+	bad.host.Dir = filepath.Join(d.host.Dir, "missing")
 	if _, err := bad.sizingLock(syscall.LOCK_EX); err == nil {
 		t.Fatal("locked missing directory")
 	}
