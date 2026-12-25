@@ -107,6 +107,34 @@ attach to a running VM without starting it or cloning the repo.
 If Incus's guest agent times out during a cold boot, check `incus list` and retry
 `devvm up` on the same VM.
 
+### Resize a project VM
+
+For a new VM, choose resources at first launch with `devvm up --cpus 6 --memory 12GiB --disk 80GiB`. Use plain `devvm up` on later launches.
+
+For an existing VM, save your work and exit the guest. On the Incus host, in the same project directory, run `devvm stop`. If you used `--name PROJECT` at creation, add it to every command. Keep using `sudo` if you use it for Incus access.
+
+If the Incus host runs inside **Multipass** and also needs resizing, exit it now. On the outer host, check capacity with `free -h` and `df -h`. Pick the instance from `multipass list`. Stop it, change its resources, then start it again. Leave room for Ubuntu and Incus before allocating RAM and disk to the inner VM.
+
+```bash
+mp=INSTANCE_NAME
+multipass stop "$mp"
+multipass set "local.$mp.cpus=8"
+multipass set "local.$mp.memory=16G"
+# Optional, only if growing the outer disk to 120G
+# multipass set "local.$mp.disk=120G"
+multipass start "$mp"
+multipass shell "$mp"
+```
+
+Back on the Incus host, return to the project directory. Specify any combination of flags. CPU and RAM can go up or down. Both Multipass and project disks can only grow.
+
+```bash
+devvm resize --cpus 6 --memory 12GiB --disk 80GiB
+devvm up
+```
+
+Inside the guest, check `nproc`, `free -h`, `lsblk` and `df -h /`. If the disk grew but the filesystem still shows the old capacity, the guest partition or filesystem may need expansion.
+
 ## Phase 3 — verify the boundary (do this before trusting it)
 
 ```bash

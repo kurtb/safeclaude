@@ -89,7 +89,8 @@ var byteUnits = map[string]int64{
 	"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40, "PiB": 1 << 50, "EiB": 1 << 60,
 }
 
-func byteSize(value string) int64 {
+// ByteSize returns a positive Incus byte count, or -1 for invalid sizes.
+func ByteSize(value string) int64 {
 	unit := strings.TrimLeft(value, "0123456789")
 	return scaledLimit(strings.TrimSuffix(value, unit), byteUnits[unit])
 }
@@ -97,7 +98,7 @@ func byteSize(value string) int64 {
 func memoryBytes(proc, value string) int64 {
 	percent, ok := strings.CutSuffix(value, "%")
 	if !ok {
-		return byteSize(value)
+		return ByteSize(value)
 	}
 	info, err := os.ReadFile(filepath.Join(proc, "meminfo"))
 	if err != nil {
@@ -106,7 +107,7 @@ func memoryBytes(proc, value string) int64 {
 	for line := range strings.SplitSeq(string(info), "\n") {
 		if size, ok := strings.CutPrefix(line, "MemTotal:"); ok {
 			// Incus reads kB as decimal and divides before multiplying.
-			total := byteSize(strings.Join(strings.Fields(size), ""))
+			total := ByteSize(strings.Join(strings.Fields(size), ""))
 			return scaledLimit(strings.TrimPrefix(percent, "+"), total/100)
 		}
 	}

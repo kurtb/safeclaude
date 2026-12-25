@@ -302,7 +302,16 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 
 New VMs default to 4 vCPUs, 8 GiB of RAM and a 40 GiB root disk. For example,
 `DEVVM_CPUS=2 DEVVM_MEMORY=4GiB DEVVM_DISK=20GiB devvm up` sets the size at creation.
-Those variables don't resize existing VMs. The vCPU count is not a reservation of host cores.
+Creation flags such as `devvm up --memory 12GiB` override the corresponding environment
+variables for a new VM. Resume an existing VM with plain `devvm up`. The vCPU count is
+not a reservation of host cores.
+
+To [resize an existing VM](QUICKSTART.md#resize-a-project-vm) on the local Incus
+server, run `devvm stop`, then `devvm resize --cpus 6 --memory 12GiB --disk 80GiB`,
+then `devvm up`. Use the same directory or `--name PROJECT` throughout. Supply at
+least one flag. Omitted resources keep their settings. Use positive whole numbers
+with units such as MiB or GiB for memory and disk. Disk size is the new total
+capacity and can only grow.
 
 Run `devvm stats` from any directory on the Linux host. It is read-only and needs no guest agent or monitoring stack. It covers SafeClaude VMs in the current project on the local Incus server and, on a cluster, only this host. VMs are identified the same way as for `devvm clean`: by their generated name and matching SafeClaude bridge, including the legacy `devvmbr0` bridge.
 
