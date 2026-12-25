@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -111,14 +112,15 @@ func (d driver) applySize(ctx context.Context, path string, vm resizeTarget) err
 		if requested < current {
 			return fmt.Errorf("cannot shrink the root disk from %s to %s", root["size"], d.size.disk)
 		}
-		if requested > current {
-			root["size"] = d.size.disk
-			patch.Devices = map[string]map[string]string{"root": root}
+		// A disk-only restore on a dir pool can copy a smaller disk back
+		// while retaining the configured size. Incus reapplies the quota
+		// only when the size string changes. Use equivalent bytes on retry.
+		size := d.size.disk
+		if size == root["size"] {
+			size = strconv.FormatInt(requested, 10)
 		}
-	}
-	if len(config) == 0 && patch.Devices == nil {
-		fmt.Fprintf(d.stdout, "%s already has the requested disk size\n", d.name)
-		return nil
+		root["size"] = size
+		patch.Devices = map[string]map[string]string{"root": root}
 	}
 	// Only string maps are encoded, so marshaling cannot fail.
 	payload, _ := json.Marshal(patch)

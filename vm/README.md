@@ -288,13 +288,14 @@ Run these from the project's directory, or pass the same `--name PROJECT` on eac
 |---|---|
 | `devvm` (or `devvm up`) | Create or start the project VM, clone a public HTTPS origin if needed after guest setup, and enter a shell. |
 | `devvm shell` | Attach to a running VM without starting it or cloning. |
+| `devvm resize` | Change CPU, memory or root disk capacity on a stopped VM. See [VM resource usage](#vm-resource-usage). |
 | `devvm clean [--yes]` | Preview all recognized SafeClaude VMs and their dedicated bridges in the current local Incus project. Add `--yes` to remove them, including VM snapshots. |
 | `devvm list` | List project VMs and their state. |
 | `devvm stats` | Show per-VM and total CPU and RAM allocations and host usage for SafeClaude VMs in the current local Incus project. |
 | `devvm upgrade` | Start an existing VM if needed and update its base setup, Docker and Claude Code. |
 | `devvm rebuild-image` | Build or replace the private local base image for new VMs; takes no project name. |
 | `devvm snapshot LABEL` | Save the project VM's disk. A snapshot can include guest credentials. |
-| `devvm restore LABEL` | Replace the disk with that snapshot. A running VM reboots. Its current network and sizing are preserved. |
+| `devvm restore LABEL` | Replace the disk with that snapshot. A running VM reboots. Incus keeps its current network and configured limits. Check disk capacity after restoring an older snapshot. |
 | `devvm doctor` | Check host enforcement, DNS and HTTPS from the guest, with an advisory (never failing) note on host VS Code Remote-SSH defaults, which the guest can override. Set `DEVVM_CHECKOUT` to the SafeClaude checkout to compare the source and installed allowlists. |
 | `devvm help` | Show all commands. |
 
@@ -312,6 +313,12 @@ then `devvm up`. Use the same directory or `--name PROJECT` throughout. Supply a
 least one flag. Omitted resources keep their settings. Use positive whole numbers
 with units such as MiB or GiB for memory and disk. Disk size is the new total
 capacity and can only grow.
+
+On a directory storage pool, restoring a snapshot from before a disk increase
+can restore the smaller disk while Incus still shows the larger limit. Stop
+the VM and repeat `devvm resize --disk 80GiB` with the desired capacity to
+reapply the limit. Incus may show the equivalent size in bytes. Check
+`lsblk` and `df -h /` after boot to verify the disk and filesystem.
 
 Run `devvm stats` from any directory on the Linux host. It is read-only and needs no guest agent or monitoring stack. It covers SafeClaude VMs in the current project on the local Incus server and, on a cluster, only this host. VMs are identified the same way as for `devvm clean`: by their generated name and matching SafeClaude bridge, including the legacy `devvmbr0` bridge.
 

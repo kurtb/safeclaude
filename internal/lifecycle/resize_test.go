@@ -68,10 +68,11 @@ func TestResize(t *testing.T) {
 	t.Setenv("DEVVM_DISK", "100GiB")
 	for _, tt := range []struct{ args, patch string }{
 		{"--memory 8GiB", `{"config":{"limits.memory":"8GiB"}}`},
-		{"--cpus=2 --disk 40960MiB", `{"config":{"limits.cpu":"2"}}`},
+		{"--cpus=2", `{"config":{"limits.cpu":"2"}}`},
 		{"--disk 80GiB", "{" + root + "}"},
 		{"--cpus 22 --memory 104GiB --disk=80GiB", `{"config":{"limits.cpu":"22","limits.memory":"104GiB"},` + root + "}"},
-		{"--disk 40GiB", ""},
+		{"--disk 40GiB", "{" + strings.Replace(root, "80GiB", "42949672960", 1) + "}"},
+		{"--disk 40960MiB", "{" + strings.Replace(root, "80GiB", "40960MiB", 1) + "}"},
 	} {
 		t.Run(tt.args, func(t *testing.T) {
 			d, _, log, _ := testHostWithIncus(t, `case "$1 $2" in
@@ -86,9 +87,7 @@ exit 0`)
 			d.stdout = &out
 			err := runOnHost(t, d, "resize", strings.Fields(tt.args)...)
 			want := "remote get-default\nproject get-current local:\nquery " + path + "\n"
-			if tt.patch != "" {
-				want += "query --wait -X PATCH --data-file - " + path + "\n" + tt.patch
-			}
+			want += "query --wait -X PATCH --data-file - " + path + "\n" + tt.patch
 			if err != nil || log() != want || !strings.Contains(out.String(), testVM) {
 				t.Fatalf("resize: %v, output %q, calls %s, want %s", err, out.String(), log(), want)
 			}

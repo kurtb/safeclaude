@@ -168,10 +168,15 @@ GUEST
   if devvm resize --cpus 1 --disk 9GiB >"$project/resize.log" 2>&1; then exit 1; fi
   grep -F 'cannot shrink' "$project/resize.log"
   [[ $(incus config get "$name" limits.cpu) == 2 ]]
+  devvm snapshot before-growth
   devvm resize --cpus 1 --memory 2560MiB --disk 11GiB
   [[ $(incus config get "$name" limits.cpu) == 1 ]]
   [[ $(incus config get "$name" limits.memory) == 2560MiB ]]
   [[ $(incus config device get "$name" root size) == 11GiB ]]
+  # A disk-only restore can leave a 10 GiB disk under an 11 GiB quota.
+  devvm restore before-growth
+  devvm resize --disk 11GiB
+  incus snapshot delete "$name" before-growth
   devvm resize --memory 3GiB
   devvm up </dev/null
   [[ $(incus exec "$name" -T -- nproc) == 1 ]]
