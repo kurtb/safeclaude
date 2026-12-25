@@ -47,7 +47,14 @@ func (f *fixture) commandStub(out io.Writer, env []string, name string, args ...
 	f.calls = append(f.calls, strings.Join(append([]string{name}, args...), " "))
 	switch name {
 	case "install":
-		if !slices.Equal(args[1:5], []string{"-o", "root", "-g", "root"}) || args[5] != "-m" || args[7] != "--" {
+		group := "root"
+		if args[8] == f.path(runtimeDir+"/sizing.lock") {
+			group = "incus-admin"
+			if args[0] != "-d" || args[6] != "0750" {
+				f.t.Fatalf("unsafe sizing lock: %v", args)
+			}
+		}
+		if !slices.Equal(args[1:5], []string{"-o", "root", "-g", group}) || args[5] != "-m" || args[7] != "--" {
 			f.t.Fatalf("missing install owner, mode or operand separator: %v", args)
 		}
 		mode, err := strconv.ParseUint(args[6], 8, 32)

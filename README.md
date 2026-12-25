@@ -56,6 +56,33 @@ If downloads reset under load, see [proxy connection limits](vm/QUICKSTART.md#pr
 
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
 
+## Size a project VM
+
+On the Incus host, use `devvm up --cpus 6 --memory 12GiB --disk 80GiB` to create a VM with those resources. For an existing VM, save your work, exit the guest and run these commands from the same project directory. If you created it with `--name PROJECT`, repeat that option on each command.
+
+```bash
+devvm stop
+devvm resize --cpus 6 --memory 12GiB --disk 80GiB
+devvm up
+```
+
+Specify only the resources you want to change. CPU and memory can increase or decrease. The disk can only grow. Use `sudo` consistently if that's how you run `devvm`.
+
+**Inside Multipass**, stop the project VM first. If the outer VM also needs more resources, exit Multipass and run the following on its host before resizing the project VM. Choose sizes that leave room for each host OS.
+
+```bash
+mp=INSTANCE_NAME
+multipass stop "$mp"
+multipass set "local.$mp.cpus=8"
+multipass set "local.$mp.memory=16G"
+# Optional, only to grow a smaller disk
+# multipass set "local.$mp.disk=120G"
+multipass start "$mp"
+multipass shell "$mp"
+```
+
+Return to the project directory inside Multipass, run `devvm resize`, then `devvm up`. See the [quickstart](vm/QUICKSTART.md#resize-a-project-vm) to check the guest's new disk and filesystem sizes.
+
 ## Forward a guest port on demand
 
 Open a tunnel any time after guest setup. Each listener binds to loopback, so other machines cannot connect to it directly. Other users on the same machine can reach it. Forward only services you trust.
@@ -102,6 +129,15 @@ Open <http://127.0.0.1:3000> on the Mac. To use a different Mac port, change onl
 ## Upgrade or repair
 
 Repeat the one-liner to upgrade the host. A saved v1.6.0 or newer script reinstalls its original version. The release lock rejects a downgrade after a newer successful install during the same boot. Your Incus storage, VMs and guest clones persist.
+
+The installer requires the `incus-admin` group provided by Incus. It creates
+`/usr/local/lib/devvm/sizing.lock` for root and that group. Every project VM
+start, including plain `devvm up`, and every resize needs this directory.
+If it's missing, rerun the host installer. If access is denied, run as root
+with `sudo` or use an authorized `incus-admin` session.
+
+If a start overlaps a resize or two resizes overlap on the same host, the
+second command fails immediately. Retry when the first operation finishes.
 
 If installation was interrupted or a network helper is missing, rerun the installer before starting guests. Run `devvm allow --refresh` on the host to update running VMs. The next `devvm up` also applies the policy. Run `devvm upgrade` from each project checkout to update that guest’s tools.
 

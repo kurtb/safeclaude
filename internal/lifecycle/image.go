@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -84,11 +85,11 @@ func envOr(key, fallback string) string {
 }
 
 func (d driver) createIfAbsent(ctx context.Context, net string) error {
-	if d.probe(ctx, "info", d.name) {
+	if d.size == (sizing{}) && d.probe(ctx, "info", d.name) {
 		return nil
 	}
 	src := ubuntuImage
-	disk := envOr("DEVVM_DISK", "40GiB")
+	disk := cmp.Or(d.size.disk, envOr("DEVVM_DISK", "40GiB"))
 	remote, err := d.output(ctx, "remote", "get-default")
 	if err == nil && remote == "local" && fitsBaseDisk(ctx, disk) {
 		im, err := d.localBaseImage(ctx)
@@ -100,8 +101,10 @@ func (d driver) createIfAbsent(ctx context.Context, net string) error {
 	}
 	fmt.Fprintf(d.stdout, "Creating %s (stopped) ...\n", d.name)
 	// Initialize stopped: enforcement is installed and checked before first boot.
-	return d.incus(ctx, "init", src, d.name, "--vm", "-c", "limits.cpu="+envOr("DEVVM_CPUS", "4"),
-		"-c", "limits.memory="+envOr("DEVVM_MEMORY", "8GiB"), "-d", "root,size="+disk,
+	cpus := cmp.Or(d.size.cpus, envOr("DEVVM_CPUS", "4"))
+	memory := cmp.Or(d.size.memory, envOr("DEVVM_MEMORY", "8GiB"))
+	return d.incus(ctx, "init", src, d.name, "--vm", "-c", "limits.cpu="+cpus,
+		"-c", "limits.memory="+memory, "-d", "root,size="+disk,
 		"-c", "boot.autostart=false", "--network", net)
 }
 

@@ -53,6 +53,12 @@ The v1.4.0 and v1.5.0 installers require Git and GitHub CLI 2.72.0 or later. Sta
 
 Repeat the one-liner to upgrade the host. A saved copy of the new script pins its original version. Existing project VMs keep their storage and guest clones. Skip Incus initialization on an already configured host. Use `devvm upgrade` from a project checkout to update that guest's tools.
 
+The host installer requires the `incus-admin` group provided by Incus. It
+creates `/usr/local/lib/devvm/sizing.lock` for root and that group. All
+project VM starts and resizes need it. Rerun the host installer if the directory
+is missing. For permission errors, use `sudo` or an authorized `incus-admin`
+session.
+
 You can also run `sudo ./vm/install-host.sh` from a trusted checkout or `sudo ./devvm/install-host.sh` from a verified, unpacked release bundle. The installer refreshes APT and installs the latest stable Incus and required host packages on Ubuntu 22.04/24.04/26.04 and Debian 13 (amd64 or arm64). It uses the [signed Zabbly stable channel](https://github.com/zabbly/incus#stable-repository) as a host package publisher. The installer checks the provenance of Incus, HAProxy and the named enforcement packages: each APT index offering them must have a Release file signed by the distribution archive keyring or, for Incus, the pinned Zabbly key over HTTPS. Sources marked `trusted=yes`, and mirrors or proxies that re-sign Release files with their own key, fail the check. APT resolves their dependencies using the host’s configured repositories. A configured Incus host can keep its existing storage and profile. Run `incus storage list` before initializing an existing host.
 
 Checkout and archive installs execute scripts from the distribution directory as root. Use a checkout or release you trust and keep that directory under your control during installation. Regular CLI use loads the installed, root-owned runtime. The installer retains an existing host-configured Zabbly stable repository and its `Signed-By` setting. When adding the repository itself, it verifies the published primary key fingerprint and scopes the key with `Signed-By`.
@@ -106,6 +112,39 @@ and opens a shell as `dev`. Use the same command for your next session.
 attach to a running VM without starting it or cloning the repo.
 If Incus's guest agent times out during a cold boot, check `incus list` and retry
 `devvm up` on the same VM.
+
+### Resize a project VM
+
+Use the same Incus account as for `devvm up`. A resize requires exclusive
+access across all projects on the host. If a start and a resize or two
+resizes overlap, the second command fails immediately. Retry after the
+first operation finishes.
+
+For a new VM, choose resources at first launch with `devvm up --cpus 6 --memory 12GiB --disk 80GiB`. Use plain `devvm up` on later launches.
+
+For an existing VM, save your work and exit the guest. On the Incus host, in the same project directory, run `devvm stop`. If you used `--name PROJECT` at creation, add it to every command. Keep using `sudo` if you use it for Incus access.
+
+If the Incus host runs inside **Multipass** and also needs resizing, exit it now. On the outer host, check capacity with `free -h` and `df -h`. Pick the instance from `multipass list`. Stop it, change its resources, then start it again. Leave room for Ubuntu and Incus before allocating RAM and disk to the inner VM.
+
+```bash
+mp=INSTANCE_NAME
+multipass stop "$mp"
+multipass set "local.$mp.cpus=8"
+multipass set "local.$mp.memory=16G"
+# Optional, only if growing the outer disk to 120G
+# multipass set "local.$mp.disk=120G"
+multipass start "$mp"
+multipass shell "$mp"
+```
+
+Back on the Incus host, return to the project directory. Specify any combination of flags. CPU and RAM can go up or down. Both Multipass and project disks can only grow.
+
+```bash
+devvm resize --cpus 6 --memory 12GiB --disk 80GiB
+devvm up
+```
+
+Inside the guest, check `nproc`, `free -h`, `lsblk` and `df -h /`. If the disk grew but the filesystem still shows the old capacity, the guest partition or filesystem may need expansion.
 
 ## Phase 3 — verify the boundary (do this before trusting it)
 

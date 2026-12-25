@@ -31,6 +31,9 @@ export DEVVM_MEMORY=3GiB DEVVM_CPUS=2 DEVVM_DISK=10GiB
 if [[ $mode == container ]]; then
   devvm allow --refresh
   incus init images:ubuntu/24.04/cloud "$name" --network devvmbr0 -c boot.autostart=false
+  devvm up </dev/null
+else
+  DEVVM_CPUS=1 devvm up --cpus 2 --memory 3GiB --disk 10GiB </dev/null
 fi
 assert_guest_binary() {
   local host guest
@@ -38,7 +41,6 @@ assert_guest_binary() {
   guest=$(incus exec "$name" -T -- sha256sum /usr/local/bin/devvm-guest)
   [[ ${host%% *} == "${guest%% *}" ]]
 }
-devvm up </dev/null
 case "$mode" in
   vm) type=virtual-machine ;;
   container) type=container ;;
@@ -158,6 +160,28 @@ GUEST
   [[ $(incus config device get "$name" eth0 network) == "$net" ]]
   incus exec "$name" -T -- rm "$marker"
   incus snapshot delete "$name" restore-check
+  if devvm resize --cpus 1 >"$project/resize.log" 2>&1; then exit 1; fi
+  grep -F 'devvm stop' "$project/resize.log"
+  devvm stop
+  if devvm up --cpus 1 </dev/null >"$project/resize.log" 2>&1; then exit 1; fi
+  grep -F 'devvm resize' "$project/resize.log"
+  if devvm resize --cpus 1 --disk 9GiB >"$project/resize.log" 2>&1; then exit 1; fi
+  grep -F 'cannot shrink' "$project/resize.log"
+  [[ $(incus config get "$name" limits.cpu) == 2 ]]
+  devvm snapshot before-growth
+  devvm resize --cpus 1 --memory 2560MiB --disk 11GiB
+  [[ $(incus config get "$name" limits.cpu) == 1 ]]
+  [[ $(incus config get "$name" limits.memory) == 2560MiB ]]
+  [[ $(incus config device get "$name" root size) == 11GiB ]]
+  # A disk-only restore can leave a 10 GiB disk under an 11 GiB quota.
+  devvm restore before-growth
+  devvm resize --disk 11GiB
+  incus snapshot delete "$name" before-growth
+  devvm resize --memory 3GiB
+  devvm up </dev/null
+  [[ $(incus exec "$name" -T -- nproc) == 1 ]]
+  [[ $(incus config get "$name" limits.memory) == 3GiB ]]
+  incus exec "$name" -T -- lsblk -bdno SIZE | grep -Fx 11811160064
   if [[ ${DEVVM_TEST_GUEST_TOOLS:-0} == 1 ]]; then
     "$root/test/guest-tools-live.sh" "$name"
   fi

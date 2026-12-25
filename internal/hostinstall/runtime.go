@@ -46,7 +46,7 @@ var runtimeAssets = []asset{
 func (i *installer) installRuntime() error {
 	dirs := []string{runtimeDir, runtimeDir + "/lib", runtimeDir + "/host"}
 	checkDirs := append([]string{"/usr/local", "/usr/local/bin", "/usr/local/lib"}, dirs...)
-	for _, dir := range append(checkDirs, runtimeDir+"/drivers") {
+	for _, dir := range append(checkDirs, runtimeDir+"/drivers", runtimeDir+"/sizing.lock") {
 		if err := checkDir(i.path(dir), uint32(i.uid)); err != nil {
 			return err
 		}
@@ -64,6 +64,11 @@ func (i *installer) installRuntime() error {
 		if err := i.makeDir(i.path(dir)); err != nil {
 			return err
 		}
+	}
+	// Keep the lock inode stable across upgrades. Only Incus administrators
+	// should be able to hold a lock that could prevent other operators starting VMs.
+	if err := i.command("install", "-d", "-o", "root", "-g", "incus-admin", "-m", "0750", "--", i.path(runtimeDir+"/sizing.lock")); err != nil {
+		return err
 	}
 	// Install independent copies atomically so a caller using an older unit
 	// can still select its operation by executable path during daemon-reload.

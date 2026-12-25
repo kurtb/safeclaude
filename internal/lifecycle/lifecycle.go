@@ -47,12 +47,13 @@ var (
 type driver struct {
 	cli               incus.Client
 	host              HostFiles
+	size              sizing
 	name, repo, vmDir string
 	stdin             io.Reader
 	stdout, stderr    io.Writer
 }
 
-// Run handles a driver invocation: VERB NAME REPO VMDIR [LABEL].
+// Run handles a driver invocation: VERB NAME REPO VMDIR [ARGS...].
 // For an interactive shell on standard streams it replaces the process with Incus.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) < 4 || args[1] == "" || args[3] == "" {
@@ -60,19 +61,30 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	verb, name := args[0], args[1]
 	var label string
-	if verb == "snapshot" || verb == "restore" {
+	var size sizing
+	switch verb {
+	case "ensure", "up", "resize":
+		if err := size.parse(args[4:]); err != nil {
+			return err
+		}
+		if verb == "resize" && size == (sizing{}) {
+			return errors.New("specify --cpus N, --memory SIZE or --disk SIZE")
+		}
+	case "snapshot", "restore":
 		if len(args) != 5 || !snapshotLabel.MatchString(args[4]) {
 			return errors.New("missing or invalid snapshot label")
 		}
 		label = args[4]
-	} else if len(args) != 4 {
-		return fmt.Errorf("unexpected argument for %s: %s", verb, args[4])
+	default:
+		if len(args) != 4 {
+			return fmt.Errorf("unexpected argument for %s: %s", verb, args[4])
+		}
 	}
 	cli, err := incus.Find()
 	if err != nil {
 		return err
 	}
-	d := driver{cli: cli, host: Installed, name: name, repo: args[2], vmDir: args[3],
+	d := driver{cli: cli, host: Installed, size: size, name: name, repo: args[2], vmDir: args[3],
 		stdin: stdin, stdout: stdout, stderr: stderr}
 	switch verb {
 	case "ensure":
@@ -86,6 +98,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return d.shell(ctx)
 	case "stop":
 		return d.incus(ctx, "stop", name)
+	case "resize":
+		return d.resize(ctx)
 	case "rm":
 		return d.remove(ctx)
 	case "snapshot":
@@ -189,7 +203,13 @@ func (d driver) start(ctx context.Context, create bool) (string, error) {
 		return "", err
 	}
 	if !running {
-		if err := d.incus(ctx, "start", d.name); err != nil {
+		lock, err := d.sizingLock(syscall.LOCK_SH)
+		if err != nil {
+			return "", err
+		}
+		err = d.incus(ctx, "start", d.name)
+		lock.Close()
+		if err != nil {
 			return "", err
 		}
 	}
@@ -197,6 +217,10 @@ func (d driver) start(ctx context.Context, create bool) (string, error) {
 }
 
 func (d driver) ensure(ctx context.Context) error {
+	// Reject creation-only flags before preparing the project's networks.
+	if d.size != (sizing{}) && d.probe(ctx, "info", d.name) {
+		return fmt.Errorf("%s already exists; use devvm resize while stopped or devvm up without sizing flags", d.name)
+	}
 	base, err := d.start(ctx, true)
 	if err != nil {
 		return err

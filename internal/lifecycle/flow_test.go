@@ -95,6 +95,9 @@ func testHostWithIncus(t *testing.T, override string) (d driver, state string, c
 		"#!/bin/sh\necho \"egress $*\" >> \"$INCUS_TEST_LOG\"\ntest ! -e \"$INCUS_TEST_STATE/fail-egress\"\n", 0o755)
 
 	vmDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(host.Dir, "sizing.lock"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	oldCheck := checkService
 	t.Cleanup(func() { checkService = oldCheck })
 	checkService = func(context.Context) error {

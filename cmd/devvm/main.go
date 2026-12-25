@@ -29,7 +29,8 @@ import (
 const help = `Usage: devvm [COMMAND] [--name PROJECT]
 With no command, create or start the project's VM and enter a shell.
 
-  up                 Same as running devvm with no command
+  up [SIZING]        Create or resume the VM and enter a shell
+  resize SIZING      Change a stopped VM's CPU, RAM or disk size
   shell              Attach to a running VM without starting it or cloning
   stop               Stop the VM
   rm                 Delete the VM and all of its snapshots
@@ -51,8 +52,10 @@ With no command, create or start the project's VM and enter a shell.
   allow --refresh    Reapply host egress rules
 
 By default the current directory identifies the VM. Use the same --name on later
-commands to select a named VM. For a new VM, set DEVVM_CPUS (default 4),
-DEVVM_MEMORY (8GiB) or DEVVM_DISK (40GiB). Existing VMs keep their sizing.
+commands to select a named VM. SIZING accepts --cpus N, --memory SIZE and
+--disk SIZE (grow only), for example: devvm resize --cpus 6 --memory 12GiB
+On up, sizing flags are for creation only and override DEVVM_CPUS (default 4),
+DEVVM_MEMORY (8GiB) and DEVVM_DISK (40GiB).
 cp pull refuses guest files over DEVVM_CP_MAX bytes (default 1073741824).
 With the installed CLI, set DEVVM_CHECKOUT to a safeclaude checkout for
 doctor to compare its base allowlist against the installed one.
@@ -109,7 +112,12 @@ func parse(args []string) (invocation, error) {
 		}
 	case "cp":
 		// The driver checks the copy direction and paths.
-	case "up", "shell", "stop", "rm", "list", "upgrade", "doctor", "ssh-config", "help", "--help", "-h":
+	case "up", "resize":
+		// The lifecycle driver validates sizing before contacting Incus.
+		if len(inv.args) > 0 && !strings.HasPrefix(inv.args[0], "--") {
+			return inv, fmt.Errorf("devvm %s: unexpected argument: %s", inv.verb, inv.args[0])
+		}
+	case "shell", "stop", "rm", "list", "upgrade", "doctor", "ssh-config", "help", "--help", "-h":
 		if len(inv.args) != 0 {
 			return inv, fmt.Errorf("devvm %s: unexpected argument: %s", inv.verb, inv.args[0])
 		}
@@ -367,10 +375,10 @@ func run(dir string, args []string, goos, versionPath string) int {
 				fmt.Fprintln(os.Stderr, "devvm: removed credentials from the origin URL before using it. Keep Git tokens in a credential helper, not in the remote URL.")
 			}
 		}
-		if status := runNative(dir, "ensure", name, origin, nil); status != 0 {
+		if status := runNative(dir, "ensure", name, origin, inv.args); status != 0 {
 			return status
 		}
-		inv.verb = "shell"
+		return runNative(dir, "shell", name, "", nil)
 	}
 	return runNative(dir, inv.verb, name, "", inv.args)
 }

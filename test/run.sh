@@ -52,6 +52,7 @@ cp "$scratch"/{passwd,group} /etc
 ip link set lo up
 echo 'nameserver 127.0.0.1' > /etc/resolv.conf
 mkdir -p /etc/systemd/system /usr/local/lib/devvm "$scratch/bin"
+mkdir -m 0750 /usr/local/lib/devvm/sizing.lock
 network=/usr/local/lib/devvm/devvm-host-network
 install -m 0755 "$cli" "$network"
 for alias in host-egress.sh host-firewall.sh; do

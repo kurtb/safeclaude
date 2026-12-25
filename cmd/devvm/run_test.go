@@ -318,6 +318,37 @@ func TestMissingWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestSizingDispatch(t *testing.T) {
+	dir := hostWithout(t, nil)
+	original := runLifecycle
+	t.Cleanup(func() { runLifecycle = original })
+	var stages [][]string
+	runLifecycle = func(_ context.Context, args []string, _ io.Reader, _, _ io.Writer) error {
+		stages = append(stages, args)
+		return nil
+	}
+	name := projectName(dir, "example")
+	for _, tt := range []struct {
+		args []string
+		want [][]string
+	}{
+		{[]string{"resize", "--cpus", "22", "--name", "example", "--memory", "104GiB"},
+			[][]string{{"resize", name, "", dir, "--cpus", "22", "--memory", "104GiB"}}},
+		{[]string{"resize", "--memory=4GiB"},
+			[][]string{{"resize", projectName(dir, ""), "", dir, "--memory=4GiB"}}},
+		{[]string{"--name", "example", "up", "--disk", "80GiB"},
+			[][]string{{"ensure", name, "", dir, "--disk", "80GiB"}, {"shell", name, "", dir}}},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			stages = nil
+			status, _, stderr := capture(t, func() int { return run(dir, tt.args, "linux", "") })
+			if status != 0 || !slices.EqualFunc(stages, tt.want, slices.Equal[[]string]) {
+				t.Fatalf("status %d, stderr %q, stages %q", status, stderr, stages)
+			}
+		})
+	}
+}
+
 func TestUpHandsSanitizedOriginToEnsureThenShell(t *testing.T) {
 	dir := hostWithout(t, map[string]string{"git": `#!/bin/sh
 test -n "$TEST_ORIGIN" || exit 2

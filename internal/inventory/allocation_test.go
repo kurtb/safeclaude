@@ -38,8 +38,8 @@ func TestByteSize(t *testing.T) {
 		{"1KB", unknown}, {"1.5GiB", unknown}, {"100EB", unknown},
 	} {
 		t.Run(tt.value, func(t *testing.T) {
-			if got := byteSize(tt.value); got != tt.want {
-				t.Errorf("byteSize(%q) = %d, want %d", tt.value, got, tt.want)
+			if got := ByteSize(tt.value); got != tt.want {
+				t.Errorf("ByteSize(%q) = %d, want %d", tt.value, got, tt.want)
 			}
 		})
 	}
