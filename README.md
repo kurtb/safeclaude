@@ -189,6 +189,91 @@ If you verified `devvm.tar.gz`, extract it in a private directory with `tar -xzf
 
 The commit check rejects an older signed archive swapped into a newer release. To avoid trusting the tag itself, use the release commit SHA from another source you trust. Releases through v1.2.0 are unsigned; v1.3.0 has online attestations but no downloadable provenance bundle. Its installer only checks the checksum: to verify v1.3.0, check `devvm.tar.gz` directly, signing in to `gh` and omitting `--bundle release-provenance.json`.
 
+## Architecture
+
+SafeClaude is one Go binary with no third-party modules. It runs in three places: as your user, as root on the host, and inside the guest. The guest is untrusted, so the host enforces all network policy.
+
+### How it runs
+
+```mermaid
+flowchart LR
+  subgraph host["Linux host"]
+    cli["devvm<br/>host CLI"]
+    incus["Incus daemon<br/>VMs, disks, bridges"]
+    helper["devvm-host-network<br/>root helper"]
+    dns["dnsmasq<br/>allowlist-only DNS"]
+    nft["nftables<br/>default-deny firewall"]
+    proxy["HAProxy<br/>allowlist by name"]
+    subgraph vm["Project VM (untrusted)"]
+      guest["devvm-guest<br/>setup and tools"]
+      agents["agents, Docker<br/>and your clone"]
+    end
+  end
+  web["Allowlisted sites"]
+
+  cli -->|incus CLI| incus
+  cli -->|sudo apply| helper
+  incus -->|configures| dns
+  incus -->|runs| vm
+  helper -->|loads rules| nft
+  helper -->|writes config| proxy
+  vm ==>|all traffic| nft
+  nft ==>|ports 80 and 443| proxy
+  nft -->|DNS| dns
+  proxy ==>|resolves the name itself| web
+```
+
+`devvm`, `devvm-guest` and `devvm-host-network` are copies of the same executable. [cmd/devvm](cmd/devvm/main.go) chooses the behavior from the file name; `dispatch` in that file lists every accepted name, including the release verifier and older script names. The name grants no authority: each privileged operation checks that it is running as root.
+
+Running `devvm` in a project directory does the following:
+
+1. **Identify the project.** Derive the VM name from the directory path and read the Git origin, removing any embedded credentials.
+2. **Prepare the network.** Create a bridge for this project with no NAT and allowlist-only DNS.
+3. **Create the VM, stopped.** Use the prepared base image if there is one, otherwise stock Ubuntu.
+4. **Check isolation.** Require exactly one managed root disk and one project network card, with no `raw.*` Incus config.
+5. **Apply egress policy.** Run the root helper through sudo to load the firewall, then the proxy.
+6. **Start and enter.** Boot the VM if needed, clone a public HTTPS origin inside it once the `dev` user exists, and open a shell.
+
+`prepare` in [network.go](internal/lifecycle/network.go) covers steps 2 to 5. It also maintains the older shared bridge and checks the host DNS service. All of this finishes before a new VM first boots.
+
+### Go packages
+
+Arrows mean "imports". This shows every first-party import in non-test code.
+
+```mermaid
+flowchart TD
+  cmd["cmd/devvm"]
+  cmd --> release & operator & inventory & lifecycle & guest & hostinstall & hostnet & incus
+  release --> hostinstall & vm
+  hostinstall --> preflight
+  operator --> lifecycle & guestdoctor & preflight & incus & guestout & devlogin
+  lifecycle --> hostnet & preflight & incus & guestout & devlogin
+  inventory --> incus
+  guest --> guestdoctor & devlogin
+  guestdoctor --> devlogin
+```
+
+| Package | Responsibility |
+|---|---|
+| [cmd/devvm](cmd/devvm) | Parses commands, edits the allowlist and dispatches to the other packages |
+| [lifecycle](internal/lifecycle) | Creates, starts, enters, snapshots and removes VMs; builds the base image |
+| [operator](internal/operator) | `doctor`, `ssh-config` and `cp` |
+| [inventory](internal/inventory) | `clean` and `stats` across project VMs |
+| [incus](internal/incus) | Runs the Incus CLI, limits output size and checks VM isolation |
+| [hostnet](internal/hostnet) | Validates the allowlist; renders and applies firewall and proxy policy as root |
+| [release](internal/release) | Verifies and installs a release as root |
+| [hostinstall](internal/hostinstall) | Installs host packages, runtime files and systemd units |
+| [preflight](internal/preflight) | Checks host package versions, signatures and conflicting services |
+| [guest](internal/guest) | Provisions the VM: Docker, the `dev` user, Claude Code and optional tools |
+| [guestdoctor](internal/guestdoctor) | Checks tools, DNS and HTTPS from inside the VM |
+| [guestout](internal/guestout) | Removes terminal control characters from non-interactive guest output |
+| [devlogin](internal/devlogin) | Builds commands that run as `dev` in the VM |
+| [vm](vm) | Embeds the network policy, service files and shell adapters in the binary |
+
+Three standalone tools stay out of the release: [coverage](test/coverage) enforces 100% statement coverage, [release-scan](test/release-scan) blocks a release with open security findings, and [release-version](test/release-version) chooses the next tag.
+
+To learn the code, start with [main.go](cmd/devvm/main.go), then [lifecycle.go](internal/lifecycle/lifecycle.go), the [firewall template](internal/hostnet/firewall.nft.tmpl) and the [proxy policy](vm/proxy/haproxy.cfg). The [boundary model](vm/README.md#boundary-model-linux-driver) explains the network rules and their limits.
+
 ## Build from source
 
 Use a trusted checkout and the Go version in [go.mod](go.mod). To compile the CLI and try its help locally as a normal user, run these commands on Linux.
