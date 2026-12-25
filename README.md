@@ -130,6 +130,15 @@ Open <http://127.0.0.1:3000> on the Mac. To use a different Mac port, change onl
 
 Repeat the one-liner to upgrade the host. A saved v1.6.0 or newer script reinstalls its original version. The release lock rejects a downgrade after a newer successful install during the same boot. Your Incus storage, VMs and guest clones persist.
 
+The installer requires the `incus-admin` group provided by Incus. It creates
+`/usr/local/lib/devvm/sizing.lock` for root and that group. Every project VM
+start, including plain `devvm up`, and every resize needs this directory.
+If it's missing, rerun the host installer. If access is denied, run as root
+with `sudo` or use an authorized `incus-admin` session.
+
+If a start overlaps a resize or two resizes overlap on the same host, the
+second command fails immediately. Retry when the first operation finishes.
+
 If installation was interrupted or a network helper is missing, rerun the installer before starting guests. Run `devvm allow --refresh` on the host to update running VMs. The next `devvm up` also applies the policy. Run `devvm upgrade` from each project checkout to update that guest’s tools.
 
 If validation fails, correct the reported allowlist line and repeat the refresh. When only root can read the local list, DNS validation may prompt for sudo, including during `devvm doctor`.
