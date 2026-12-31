@@ -25,10 +25,28 @@ const (
 	maxIDOutput      = 32
 )
 
-func (c commands) sshConfig(ctx context.Context, args []string) (err error) {
+func (c commands) ssh(ctx context.Context, verb string, args []string) error {
 	if len(args) != 0 {
-		return errors.New("usage: devvm ssh-config [--name NAME]")
+		return fmt.Errorf("usage: devvm %s [--name NAME]", verb)
 	}
+	if err := c.prepareSSH(ctx); err != nil {
+		return err
+	}
+	options := fmt.Sprintf(sshOptions, c.name)
+	if verb == "ssh-config" {
+		_, err := fmt.Fprintf(c.stdout, "Host %s\n%s", c.name, options)
+		return err
+	}
+	// Supply the same options directly, leaving stdin free for the session.
+	argv := []string{"-F", "none"}
+	for line := range strings.Lines(options) {
+		argv = append(argv, "-o", strings.TrimSpace(line))
+	}
+	return c.command(ctx, "ssh", append(argv, c.name)...).Run()
+}
+
+// Release the state lock before starting an interactive session.
+func (c commands) prepareSSH(ctx context.Context) (err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve SSH state directory: %w", err)
@@ -73,11 +91,7 @@ func (c commands) configureSSH(ctx context.Context, state string, lock *os.File)
 	if err := check.Run(); err != nil {
 		return errors.New("invalid guest SSH host key")
 	}
-	if err := pinHostKey(filepath.Join(state, "known_hosts"), c.name, hostKey); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(c.stdout, sshConfig, c.name)
-	return err
+	return pinHostKey(filepath.Join(state, "known_hosts"), c.name, hostKey)
 }
 
 func (c commands) identity(ctx context.Context, path string) (string, error) {
@@ -138,8 +152,7 @@ func saveHostKeyPin(f *os.File, pin string) error {
 	return nil
 }
 
-const sshConfig = `Host %[1]s
-    User dev
+const sshOptions = `    User dev
     ProxyCommand incus exec -T %[1]s -- /usr/sbin/sshd -i -f /etc/ssh/devvm_sshd_config
     IdentityFile ~/.ssh/devvm/%[1]s/identity
     IdentitiesOnly yes
@@ -159,7 +172,7 @@ var (
 	byteCap = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
 )
 
-const copyUsage = "usage: devvm cp push HOST_FILE /GUEST_FILE | devvm cp pull /GUEST_FILE HOST_FILE"
+const copyUsage = "usage: devvm cp push HOST_FILE /GUEST_FILE | devvm cp pull /GUEST_FILE HOST_FILE | devvm cp archive /GUEST_DIR HOST.tar.gz"
 
 func (c commands) copyFile(ctx context.Context, args []string) error {
 	if len(args) != 3 {
@@ -168,20 +181,20 @@ func (c commands) copyFile(ctx context.Context, args []string) error {
 	direction, host, guest := args[0], args[1], args[2]
 	switch direction {
 	case "push":
-	case "pull":
+	case "pull", "archive":
 		host, guest = guest, host
 	default:
 		return errors.New(copyUsage)
 	}
 	// Absolute paths cannot be parsed as operators by either GNU test expression.
-	if !strings.HasPrefix(guest, "/") || strings.HasSuffix(guest, "/") ||
+	if !strings.HasPrefix(guest, "/") || (direction != "archive" && strings.HasSuffix(guest, "/")) ||
 		host == "" || host == "-" || strings.HasSuffix(host, "/") {
 		return errors.New(copyUsage)
 	}
 	if direction == "push" {
 		return c.push(ctx, host, guest)
 	}
-	return c.pull(ctx, host, guest)
+	return c.pull(ctx, host, guest, direction == "archive")
 }
 
 func (c commands) push(ctx context.Context, host, guest string) error {
@@ -209,7 +222,7 @@ func (c commands) push(ctx context.Context, host, guest string) error {
 	return nil
 }
 
-func (c commands) pull(ctx context.Context, host, guest string) (err error) {
+func (c commands) pull(ctx context.Context, host, guest string, archive bool) (err error) {
 	maxText := os.Getenv("DEVVM_CP_MAX")
 	if maxText == "" {
 		maxText = "1073741824"
@@ -224,7 +237,10 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 		return fmt.Errorf("inspect pull destination: %w", err)
 	}
 	// The guest can change the path after this advisory check; receive caps the actual stream.
-	if c.guest(ctx, "test", "-f", guest, "-a", "!", "-L", guest).Run() != nil {
+	source := []string{"cat", "--", guest}
+	if archive {
+		source = []string{"runuser", "-u", "dev", "--", "tar", "-czf", "-", "-C", guest, "--", "."}
+	} else if c.guest(ctx, "test", "-f", guest, "-a", "!", "-L", guest).Run() != nil {
 		return errors.New("pull requires a regular guest file, not a directory or symlink")
 	}
 
@@ -239,7 +255,7 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 	// Preserve the parent's literal path through symlinks and '..'.
 	staged := dir + "/file"
-	if err := c.stagePull(ctx, staged, guest, maxBytes); err != nil {
+	if err := c.stagePull(ctx, staged, source, maxBytes); err != nil {
 		return err
 	}
 	// Publish only a complete regular file, without replacing the destination.
@@ -249,12 +265,12 @@ func (c commands) pull(ctx context.Context, host, guest string) (err error) {
 	return nil
 }
 
-func (c commands) stagePull(ctx context.Context, staged, guest string, maxBytes int64) error {
+func (c commands) stagePull(ctx context.Context, staged string, source []string, maxBytes int64) error {
 	f, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("create staged pull file: %w", err)
 	}
-	cmd := c.guest(ctx, "cat", "--", guest)
+	cmd := c.guest(ctx, source...)
 	cmd.Stdin, cmd.Stdout = nil, nil
 	copyErr := receive(cmd, f, maxBytes)
 	if copyErr == nil {

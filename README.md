@@ -56,6 +56,18 @@ If downloads reset under load, see [proxy connection limits](vm/QUICKSTART.md#pr
 
 To start over, run `devvm clean` on the host to preview all SafeClaude VMs and dedicated bridges in the current local Incus project. `devvm clean --yes` permanently deletes the listed resources, including snapshots and guest clones.
 
+## Connect and export files
+
+Use a dedicated Linux host or a Linux VM with nested KVM and access to `/dev/kvm`. Your laptop can be an SSH client. Run these commands in the project directory on the Incus host after guest setup, adding the same `--name PROJECT` you used at launch.
+
+```bash
+devvm ssh
+# After exiting the guest, export the directory contents to a new file
+devvm cp archive /home/dev/workspace ./workspace.tar.gz
+```
+
+`devvm ssh` sets up the project key, pins the guest host key and logs in as `dev` over the Incus socket. The archive streams directly from the guest with a 1 GiB compressed limit by default. [See the quickstart](vm/QUICKSTART.md#edit-from-the-host) for remote access, larger exports and single files.
+
 ## Size a project VM
 
 On the Incus host, use `devvm up --cpus 6 --memory 12GiB --disk 80GiB` to create a VM with those resources. For an existing VM, save your work, exit the guest and run these commands from the same project directory. If you created it with `--name PROJECT`, repeat that option on each command.

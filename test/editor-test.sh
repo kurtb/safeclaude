@@ -13,6 +13,7 @@ trap cleanup EXIT
 ssh_vm() { ssh -F "$tmp/config" -o BatchMode=yes "$@" "$name"; }
 must_fail() { if "$@"; then echo 'unexpected success' >&2; exit 1; fi; }
 
+printf 'id -un\nexit\n' | editor ssh | grep -Fx dev >/dev/null
 editor ssh-config > "$tmp/config"
 editor ssh-config | cmp - "$tmp/config"
 (
@@ -45,6 +46,10 @@ cmp "$tmp/input" "$tmp/output"
 must_fail editor cp pull "$guest/has space" "$tmp/output"
 must_fail editor cp push "$tmp/input" "$guest/has space"
 incus exec "$name" -- ln -s 'has space' "$guest/symlink"
+editor cp archive "$guest" "$tmp/export.tar.gz"
+tar -xOzf "$tmp/export.tar.gz" './has space' | cmp - "$tmp/input"
+tar -tzf "$tmp/export.tar.gz" | grep -Fx './symlink' >/dev/null
+must_fail editor cp archive "$guest" "$tmp/export.tar.gz"
 must_fail editor cp pull "$guest/symlink" "$tmp/not-created"
 [[ ! -e "$tmp/not-created" && ! -L "$tmp/not-created" ]]
 echo 'PASS: binary round trip, dev ownership, private modes, no overwrite or symlink import'

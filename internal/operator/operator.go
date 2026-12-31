@@ -1,5 +1,5 @@
 // Package operator implements the host commands that inspect or reach into a
-// running guest: doctor, ssh-config and cp.
+// running guest: doctor, ssh, ssh-config and cp.
 package operator
 
 import (
@@ -43,8 +43,8 @@ func Run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	}
 	c := commands{host: installedHost, name: args[1], vmDir: args[3], stdin: stdin, stdout: stdout, stderr: stderr}
 	switch args[0] {
-	case "ssh-config":
-		return c.sshConfig(ctx, args[4:])
+	case "ssh", "ssh-config":
+		return c.ssh(ctx, args[0], args[4:])
 	case "cp":
 		return c.copyFile(ctx, args[4:])
 	case "doctor":
