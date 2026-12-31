@@ -126,12 +126,28 @@ esac
     StrictHostKeyChecking yes
     UpdateHostKeys no
 `
+	put(t, filepath.Join(bin, "ssh"), `#!/bin/sh
+set -eu
+[ "$1 $2" = "-F none" ]
+shift 2
+while [ "$1" = -o ]; do
+    printf '    %s\n' "$2"
+    shift 2
+done
+[ "$#" = 1 ] && [ "$1" = devvm-demo-12345678 ] || exit 1
+exit 42
+`, 0o700)
 	for _, version := range []string{"legacy", "upgraded"} {
 		t.Run(version, func(t *testing.T) {
 			t.Setenv("TEST_GUEST_CLI", map[string]string{"upgraded": "yes"}[version])
 			got, stderr, err := run(t, "ssh-config")
 			if err != nil || stderr != "" || got != wantConfig {
 				t.Fatalf("ssh-config stdout = %q, stderr = %q, err = %v; want stdout = %q", got, stderr, err, wantConfig)
+			}
+			got, stderr, err = run(t, "ssh")
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 42 || stderr != "" || got != strings.TrimPrefix(wantConfig, "Host devvm-demo-12345678\n") {
+				t.Fatalf("ssh options = %q, stderr = %q, err = %v", got, stderr, err)
 			}
 			if _, err := os.Lstat(staging); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("staged helper not cleaned: %v", err)

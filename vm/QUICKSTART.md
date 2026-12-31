@@ -305,7 +305,15 @@ settings, the proxy is still using the old resolver: on the host, run
 
 To reach a web app from your browser, [forward a guest port on demand](../README.md#forward-a-guest-port-on-demand). The guide also covers connecting through a remote SSH host and Multipass.
 
-Run `devvm ssh-config` in the project directory after guest setup. It prints an OpenSSH host entry with a dedicated identity and a pinned guest host key. Save it in a per-project SSH config fragment and include that file from `~/.ssh/config` before any `Host *` defaults. Connect with VS Code Remote-SSH using the printed host name. Set `remote.SSH.localServerDownload` to `always` for host-side VS Code Server downloads. SSH runs over the local Incus socket. The guest needs no network SSH listener.
+From the project directory on the Incus host, run `devvm ssh` to log in as `dev` on the running guest. Include the same `--name PROJECT` as at launch if applicable. This runs SSH setup on each connection and keeps the dedicated identity and host key pin under `~/.ssh/devvm/`. Install `openssh-client` on the host if `ssh` or `ssh-keygen` is missing. If the pin changes, verify that you replaced the VM before removing the indicated pin and retrying.
+
+From a laptop with SSH access to the Linux host, substitute your host and project path below. For a remote Multipass instance, use `ssh -J user@outer-host -t ubuntu@MULTIPASS_IP` for the first hop to the Incus host.
+
+```bash
+ssh -t user@linux-host 'cd ~/projects/myproject && devvm ssh'
+```
+
+For editor integration, run `devvm ssh-config` in the project directory after guest setup. It prints an OpenSSH host entry with a dedicated identity and a pinned guest host key. Save it in a per-project SSH config fragment and include that file from `~/.ssh/config` before any `Host *` defaults. Connect with VS Code Remote-SSH using the printed host name. Set `remote.SSH.localServerDownload` to `always` for host-side VS Code Server downloads. SSH runs over the local Incus socket. The guest needs no network SSH listener.
 
 ### VS Code settings for devvm hosts
 
@@ -335,6 +343,16 @@ These values are defaults, not enforcement. While you're connected, VS Code appl
 - Forward a guest port only when you started it yourself. Close any port you didn't start in the **Ports** view, and close each port you started when you're done.
 
 Leave `remote.SSH.remoteServerListenOnSocket` off; the guest refuses Unix-socket forwarding. `devvm doctor` prints an advisory line that reports only whether a host profile sets these defaults. It never fails on them, doesn't read guest settings, and can't tell which instance or profile a connection uses or which accounts are signed in. After updating devvm, rerun `devvm ssh-config` so a running VM gets the current guest SSH settings.
+
+### Transfer files
+
+To export a directory, run the following on the Incus host. Choose a new destination outside the project.
+
+```bash
+devvm cp archive /home/dev/workspace/myproject/dist ~/build.tar.gz
+```
+
+The guest runs tar as `dev` and streams the directory contents, including hidden files, through Incus. The host saves a private file without extracting it. Treat the archive as guest-controlled data. The default 1 GiB cap applies to compressed bytes. For a 4 GiB cap, prefix the command with `DEVVM_CP_MAX=4294967296`. To retrieve the result from your laptop, run `scp user@linux-host:build.tar.gz .` or `scp -J user@outer-host ubuntu@MULTIPASS_IP:build.tar.gz .`.
 
 For one file, use `devvm cp push HOST_FILE /absolute/guest/path` or `devvm cp pull /absolute/guest/path HOST_FILE`. Choose a regular source file (not a symlink) and a new destination path. Both commands work without configuring SSH. A pull stops at 1 GiB by default, because the guest controls the file; set `DEVVM_CP_MAX` to a byte count to change the cap. An oversized pull fails and leaves no host file.
 

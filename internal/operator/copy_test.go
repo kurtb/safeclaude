@@ -90,7 +90,7 @@ func TestPullHostErrors(t *testing.T) {
 			}
 		})
 	}
-	if err := (commands{}).stagePull(t.Context(), "file", "/eight bytes", 8); !errors.Is(err, os.ErrExist) {
+	if err := (commands{}).stagePull(t.Context(), "file", nil, 8); !errors.Is(err, os.ErrExist) {
 		t.Errorf("stage over existing file = %v, want EEXIST", err)
 	}
 	if data, err := os.ReadFile("file"); err != nil || string(data) != "original" {
@@ -192,5 +192,48 @@ func TestReceiveStopsOnWriteFailure(t *testing.T) {
 	}
 	if err := incus.Kill(cmd.Process); err != nil {
 		t.Errorf("Kill on completed transfer = %v", err)
+	}
+}
+
+func TestArchive(t *testing.T) {
+	bin := mockPath(t)
+	put(t, filepath.Join(bin, "incus"), `#!/bin/sh
+set -eu
+[ "$1 $2 $3 $4 $5 $6 $7 $8" = "exec -T devvm-demo-12345678 -- runuser -u dev --" ]
+shift 8
+[ "$#" = 7 ]
+[ "$1 $2 $3 $4" = "tar -czf - -C" ]
+[ "$5" = "/build output/" ]
+[ "$6 $7" = "-- ." ]
+printf archive
+exit "$TAR_STATUS"
+`, 0o700)
+	for _, tc := range []struct {
+		name, limit, status string
+		success             bool
+	}{
+		{"complete", "7", "0", true},
+		{"over cap", "6", "0", false},
+		{"tar failed", "7", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DEVVM_CP_MAX", tc.limit)
+			t.Setenv("TAR_STATUS", tc.status)
+			dir := t.TempDir()
+			dst := filepath.Join(dir, "build.tar.gz")
+			_, _, err := run(t, "cp", "archive", "/build output/", dst)
+			if (err == nil) != tc.success {
+				t.Fatalf("archive: %v", err)
+			}
+			if !tc.success {
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+					t.Fatalf("leftovers = %v, err = %v", entries, err)
+				}
+				return
+			}
+			if data, err := os.ReadFile(dst); err != nil || string(data) != "archive" {
+				t.Fatalf("archive = %q, err = %v", data, err)
+			}
+		})
 	}
 }

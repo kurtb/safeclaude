@@ -58,7 +58,7 @@ esac
 	if err := c.push(t.Context(), host, "/tmp/new"); err == nil {
 		t.Error("push() succeeded after a failed guest precheck")
 	}
-	if err := c.pull(t.Context(), filepath.Join(dir, "new"), "/tmp/file"); err == nil {
+	if err := c.pull(t.Context(), filepath.Join(dir, "new"), "/tmp/file", false); err == nil {
 		t.Error("pull() succeeded after a failed guest precheck")
 	}
 	// stderr of probe, mkdir, helper and cleanup; both streams of the cp prechecks

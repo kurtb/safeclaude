@@ -65,7 +65,7 @@ Run the separate two-VM check to verify isolation between live projects.
 | `stop`, `rm`, `snapshot`, `restore` | Operator; project and snapshot label where applicable | Correct target, status and restored disk state: `internal/lifecycle`, `test/incus-integration.sh` |
 | `upgrade`, `rebuild-image` | Operator; existing VM or private image, guest payload | Repeatable setup, clean image and distinct clones: `internal/lifecycle`, `test/incus-integration.sh` |
 | `list`, `stats`, `clean` | Operator; Incus inventory, optional `clean --yes` | VM filtering, resource totals and preview before deletion: `cmd/devvm`, `internal/inventory`, `test/incus-integration.sh` |
-| `doctor`, `ssh-config`, `cp push`, `cp pull` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
+| `doctor`, `ssh`, `ssh-config`, `cp push`, `cp pull`, `cp archive` | Operator; project, public key or file paths | Diagnostic failures, usable SSH config, bounded copy and interruption cleanup: `internal/operator`, `test/editor-test.sh` |
 | `allow`, `allow --rm`, `allow --refresh` | Host user; exact names, privileged writes and refresh | List/add/remove behavior and failed refresh diagnostics: `cmd/devvm`, `test/run.sh` |
 | `devvm-host-network apply`, `firewall [--restore]` and legacy names | Host root; trusted policy and saved rules | Real allow/deny behavior and restore after nftables changes: `test/egress-test.sh`, `test/incus-integration.sh` |
 | `install.sh`, `devvm install`, `devvm-release`, `install-host.sh`, `devvm __install-host` | Host user verifies release; root applies it. Trusted checkout or authenticated bundle; package check can run unprivileged | Reject incorrect checksums before sudo and after staging; clean install, upgrade and reinstall: `test/release-install-test.sh`, `internal/hostinstall`, `ci/install-on-runner.sh` |
@@ -163,7 +163,7 @@ root-only Unix socket on the host; see [proxy connection limits](QUICKSTART.md#p
 
 Clone-only: `devvm` reads the current folder's git remote and the guest clones it
 into `/home/dev/workspace`; nothing is mounted from the host. Edit the clone
-in-guest with `devvm`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer a single file with `devvm cp`. `devvm cp pull` caps the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
+in-guest with `devvm` or `devvm ssh`, connect VS Code Remote-SSH with `devvm ssh-config`, or transfer files with `devvm cp`. Both `devvm cp pull` and `devvm cp archive` cap the host copy at `DEVVM_CP_MAX` bytes (default 1 GiB). See the [editor setup](QUICKSTART.md#edit-from-the-host).
 
 **The guest is a fresh dev machine.** If you've built a private local base image
 with `devvm rebuild-image`, new VMs start with the base tools installed. Without

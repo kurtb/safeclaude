@@ -43,9 +43,11 @@ With no command, create or start the project's VM and enter a shell.
   install            Install this release on the host (requires root)
   rebuild-image      Build a private local base image for new VMs
   doctor             Check host enforcement, guest tools and allowlisted HTTPS
+  ssh                Set up SSH and log in as dev over Incus
   ssh-config         Print an SSH config for the running guest
   cp push HOST_FILE /GUEST_FILE   Copy a single file into the guest
   cp pull /GUEST_FILE HOST_FILE   Copy a single file to a new host path
+  cp archive /GUEST_DIR HOST.tar.gz  Save directory contents as a new gzip tar archive
   help               Show this help
   allow [HOST ...]   List base and local domains or add hosts machine-wide
   allow --rm HOST ...  Remove extras
@@ -56,7 +58,7 @@ commands to select a named VM. SIZING accepts --cpus N, --memory SIZE and
 --disk SIZE (grow only), for example: devvm resize --cpus 6 --memory 12GiB
 On up, sizing flags are for creation only and override DEVVM_CPUS (default 4),
 DEVVM_MEMORY (8GiB) and DEVVM_DISK (40GiB).
-cp pull refuses guest files over DEVVM_CP_MAX bytes (default 1073741824).
+cp pull and cp archive refuse transfers over DEVVM_CP_MAX bytes (default 1073741824).
 With the installed CLI, set DEVVM_CHECKOUT to a safeclaude checkout for
 doctor to compare its base allowlist against the installed one.
 `
@@ -117,7 +119,7 @@ func parse(args []string) (invocation, error) {
 		if len(inv.args) > 0 && !strings.HasPrefix(inv.args[0], "--") {
 			return inv, fmt.Errorf("devvm %s: unexpected argument: %s", inv.verb, inv.args[0])
 		}
-	case "shell", "stop", "rm", "list", "upgrade", "doctor", "ssh-config", "help", "--help", "-h":
+	case "shell", "stop", "rm", "list", "upgrade", "doctor", "ssh", "ssh-config", "help", "--help", "-h":
 		if len(inv.args) != 0 {
 			return inv, fmt.Errorf("devvm %s: unexpected argument: %s", inv.verb, inv.args[0])
 		}
@@ -308,7 +310,7 @@ func runNative(dir, verb, name, repo string, args []string) int {
 			return 128 + int(syscall.SIGINT)
 		}
 		return driverStatus(verb, err)
-	case "doctor", "ssh-config":
+	case "doctor", "ssh", "ssh-config":
 		return driverStatus(verb, operator.Run(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
 	default:
 		return driverStatus(verb, runLifecycle(ctx, driverArgs, os.Stdin, os.Stdout, os.Stderr))
